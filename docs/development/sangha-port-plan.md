@@ -14,9 +14,11 @@
 > - The Rust → Cyrius mapping (§1.2, §7) comes from the Cyrius 6.7.18 guide, the stdlib source and vidya's examples.
 >   Probes against the installed toolchain checked it on 2026-12-02. It does not come from sibling ports.
 >
-> ▶ **Start on Cyrius 6.7.18** once the maintainer has decided P1–P13 (§0.2).
+> ▶ **On Cyrius 6.7.18.**
 >
-> 🟡 **Status:** drafted 2026-12-02. Waiting for decisions on P1–P13. Nothing is ported.
+> 🟡 **Status:** planned 2026-12-02. The maintainer **accepted P1–P13** (§0.2) the same day ("Accept all"), and
+> ADR 004 records them. **M0 part 1 is done** (steps 0–2 and the base of step 3, 2026-12-02); next: M0 part 2
+> (steps 4–7: the math check, the oracle tooling, the constants, the harness).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -26,7 +28,7 @@
 | Cyrius toolchain | **6.7.18** (installed, latest; every sibling pins it) | `~/.cyrius/current`, `cyrius --version` |
 | Cyrius libraries | stdlib: f64 builtins, `alloc`/`freelist`/arena, `overflow`, `str`/`fmt`, **bayan** (JSON reader), `assert`, `bench`. Vendored: the correctly rounded primitives from **pramana** `src/crmath.cyr` + `crmath_ext.cyr` (P4: the only sibling set with `log1p`), **fmtf** (impetus's shortest-digit printer, via rasayan's `scripts/vendor_fmtf.py`), the f64 sort/select stand-in from pramana `src/sort.cyr` (§1.2 row 8) | `~/.cyrius/current/lib`, sibling repos |
 | Spec's math | `exp` (3 call sites), `ln` (4), `exp_m1` (1), `ln_1p` (1), `powi` (1, Rust std → compiler-rt `__powidf2`), `sqrt` (3), `f64::midpoint` (1), `total_cmp` sort/select (1 sort + 3 selects); `min`/`max`/`clamp` and `clamp01`, whose NaN semantics are load-bearing (§2 item 8). No trig, no `mul_add` | `grep` of non-test `src/` |
-| Dependents | **bhava** 1.x (Rust): optional `sociology` feature → `sangha = { version = "1", default-features = false }`, 20 call shapes in `src/sociology.rs`. **kiran**/**joshua**: no local repo; check crates.io reverse dependencies at M0 step 0. agnosai (Cyrius) and bodh don't depend on sangha. **No Cyrius consumer yet.** | `~/Repos/*/Cargo.toml`, `cyrius.cyml` |
+| Dependents | **bhava** 1.x (Rust): optional `sociology` feature → `sangha = { version = "1", default-features = false }`, 20 call shapes in `src/sociology.rs`. crates.io lists **bhava 2.0.0** (`^1`) as the only reverse dependency (checked 2026-12-02, M0 step 0): kiran and joshua don't depend on it there. agnosai (Cyrius) and bodh don't depend on sangha. **No Cyrius consumer yet.** | `~/Repos/*/Cargo.toml`, crates.io API |
 | Target | sangha **2.0.0**, Cyrius | this document |
 
 ---
@@ -49,9 +51,9 @@
 - **The maintainer does all git, including staging and stash.** Each verified milestone part ends with a summary and
   a request to commit before the next part starts.
 
-### 0.2 Proposed: P1–P13, for the maintainer to accept, amend or reject
+### 0.2 Accepted 2026-12-02 (maintainer: "Accept all")
 
-ADR 004 records the accepted set. ADRs 005–008 follow at M0 step 2. sangha's existing ADRs 001–003 stay and are
+ADR 004 records P1–P13. ADRs 005–008 follow at M0 step 2. sangha's existing ADRs 001–003 stay and are
 re-read at M0 step 2: 001 (flat modules) and 003 (bitmask coalitions) carry over unchanged, and 002 (adjacency slices)
 becomes P8.
 
@@ -323,13 +325,20 @@ Nothing observable is dropped beyond §3.3 row 13.
    - Re-run `./scripts/bench-history.sh` at the tag **on a quiet machine**. The record's last point (`cd60991-dirty`)
      caught a load spike on five rows (influence, group, collective). That run becomes the Rust column of
      `docs/benchmarks-rust-v-cyrius.md`, a frozen record, since no Rust runs afterwards.
+     *As run (2026-12-02):* the shared machine had no quiet window. The rerun at `3cfbb35` (code identical to the tag)
+     came out clean where the old run was loaded, but load rose to 8.4 over its last groups (contagion, trust). The
+     Rust column is therefore the per-row minimum of the two full runs, with the provenance in that file.
    - Check crates.io reverse dependencies (kiran, joshua) and record them in the header table.
    - Record the spec's environment (rustc 1.100.0, x86_64) for history only: no golden value depends on it (P3).
 1. **Back up, then scaffold.**
    - Copy `CLAUDE.md`, `docs/development/roadmap.md` and this plan aside first. `cyrius port` overwrites `CLAUDE.md` and
      the roadmap, pins `version = "0.1.0"` and leaves `bench` out of `[test] stdlib`. The dry run on a scratch copy of
      sangha mentioned none of this **[P]** (issue `cyrius-port-clobbers-project-docs-and-omits-bench`).
-   - Run `cyrius port --dry-run .`, then `cyrius port .`. It moves the Rust tree into `rust-old/`.
+   - Remove `target/` (cargo's build output, untracked): the scaffold moves it silently.
+   - Run `cyrius port --dry-run .`, then `cyrius port .`. It moves the Rust tree into `rust-old/`. A rehearsal on a
+     scratch copy (2026-12-02) showed it also moves `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml`,
+     `benchmarks.md` and `bench-history.csv`. It writes `docs/adr/README.md` and `template.md` over existing ones, and
+     its stubs need doc comments and `bench` in `[test] stdlib` before `cyrius audit` passes.
    - Move by hand into `rust-old/`: `scripts/bench-history.sh`, `benchmarks.md`, `bench-history.csv`,
      `docs/architecture/overview.md`, `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml` and the Rust
      workflows (`rust-old/.github/workflows/`). Add `rust-old/LINES_OF_SOURCE.txt`.
@@ -608,7 +617,7 @@ The roadmap holds the post-port work by release.
 
 | Milestone | Status | Golden rows | Reference tests | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold | ⏳ waiting for P1–P13 | — | — | Rust record to re-run quietly at `1.1.0` | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
+| M0 Prep + scaffold | 🟡 **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. Next: part 2, steps 4–7 | — | — | Rust column final (39); Cyrius: the scaffold's no-op | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
 | M1 Foundation | ⏳ | — | 0 of 18 (error 11, math 7) | — | |
 | M2 Scalar models | ⏳ | — | 0 of 109 unit (+ integration rows) | — | |
 | M3 Social networks | ⏳ | — | 0 of 62 unit | — | |

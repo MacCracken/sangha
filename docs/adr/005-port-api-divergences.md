@@ -1,0 +1,64 @@
+# ADR-005: API Differences Between sangha 1.1.0 (Rust) and 2.0.0 (Cyrius)
+
+**Status**: Accepted
+**Date**: 2026-12-02
+
+## Context
+
+The port keeps 1.1.0's behaviour (ADR-004), but some Rust shapes have no direct Cyrius form:
+- strings in errors;
+- `Option` and `Vec` returns;
+- types that own vectors;
+- `usize`;
+- generic closures.
+
+The spec also leaves a few results unspecified, and `powi` is not correctly rounded. Each difference needs a written
+mapping, so that golden rows, the migration guide and consumers all read the same rule.
+
+## Decision
+
+The rows below are the 2.0.0 API differences. **Rows are appended, never renumbered.** A change to a row is an
+"Amended <date>" note under the table. Each row names how golden rows compare it.
+
+| # | Rust 1.1.0 | Cyrius 2.0.0 | Golden comparison |
+|---|---|---|---|
+| 1 | `SanghaError` with four variants (`InvalidNetwork`, `InvalidPopulation`, `SimulationFailed`, `ComputationError`) and `String` payloads | `SNG_ERR_*` codes, append-only, in the value-form `Result`. Cyrius-only codes follow the four: `OUT_OF_MEMORY`, `BUFFER_TOO_SMALL`, `DESERIALIZE`. The failure's detail goes to an error record (parameter name, index, requirement, value), and `sng_error_message` renders 1.1.0's Display text from it, byte for byte, with f64s in Rust's Display form. `sng_error_name` gives the variant name. M0 probe 8 decides where the record lives. | code and message, class A; `SanghaError`'s JSON, class A |
+| 2 | `Option<T>` returns and fields | Per family: an index or −1 (`condorcet_winner`, `VoteResult.winner`); a found flag with an out-pointer (`get_trust`, `shortest_path`); `SNG_STRATEGY_NONE` for `Option<Strategy>`. | presence class A, value per its class |
+| 3 | `Vec<…>` results | A caller buffer `(out, cap)` with the count when the length is known in advance (`SNG_ERR_BUFFER_TOO_SMALL` when `cap` is short). Otherwise, a freelist-owned handle with `_drop`. | element by element |
+| 4 | Types that own vectors: `SocialNetwork`, `TrustNetwork`, `CoalitionGame`, `CoalitionStructure`, `RankedBallot`, `VoteResult`, `PublicGoodsOutcome`, `ShapleyValues` | Freelist-owned handles: `sng_<type>_new(&out, …)` returns a code, plus accessors and `sng_<type>_drop` (ADR-008). | fields per class |
+| 5 | `usize` parameters (counts, indices, rounds, sizes) | i64. Negative values are refused with `SNG_ERR_*`. Values ≥ 2⁶³, which Rust accepted, cannot be passed; 1.1.0's tests at `usize::MAX` run at `i64::MAX` or expect the refusal. | code, class A |
+| 6 | `SocialNetwork::new` and `TrustNetwork::new` panic when allocation fails (documented) | Every allocating constructor returns a code. | class A |
+| 7 | `iterated_prisoners_dilemma` generic over `FnMut(Option<Strategy>) -> Strategy` | A function pointer plus a context pointer for each strategy. | the round histories, class T |
+| 8 | `powi(δ, n)`: compiler-rt `__powidf2` (repeated squaring, not correctly rounded), or libm `pow` under `no_std` | The correctly rounded `pow(δ, n)` (ADR-006). A δ whose `δⁿ` lies within an ulp of 0.5 may take the other branch of `repeated_game_discount`. | class C against the accurate value |
+| 9 | `wisdom_of_crowds` with `TrimmedMean`: the kept values are summed in the order `select_nth_unstable_by` leaves them, which the Rust implementation chooses | Summed in ascending total order. | class B |
+| 10 | The sign of a zero from `f64::max`/`min` on ±0: Rust doesn't specify it | IEEE 754-2019 `maximum`/`minimum`: `max(−0, +0) = +0`, `min(−0, +0) = −0`. The Median's `fold(…, f64::max)` and the steps' `.max(0.0)` floors follow it. | the zero's sign, enforced |
+| 11 | Tuple and fixed-array fields (`[[(f64, f64); 2]; 2]`, `(usize, f64)`, `(f64, f64)`) | Consecutive fields in row-major order; tuple returns as declared multi-returns. | per field |
+| 12 | `#[derive(PartialEq)]` | `sng_<type>_eq` for the handle types (row 4). Plain structs are compared field by field. | class A |
+| 13 | `#[derive(Debug)]` (`{:?}` text) | Not carried: JSON is the stable text form. | — |
+
+Not differences, so no rows: `#[inline]`, `#[must_use]` (which becomes `#must_use`), `#[non_exhaustive]` (which
+becomes append-only enum values), `Clone`/`Copy`, the `no_std` machinery and the libm shim.
+
+## Consequences
+
+**Positive**:
+- Every difference is written down once. The golden rows, `docs/guides/migration-2.0.md` (M7) and bhava's port all
+  read this table.
+- Rows 9 and 10 give one defined result on every target, where 1.1.0's last bits were whatever its build chose.
+
+**Negative**:
+- Consumers move from Rust shapes to codes, buffers and handles. The migration guide covers each row.
+- Rows 8–10 can change last bits relative to 1.1.0 for a small set of inputs; the rows that move are named in
+  `port-parity.md` as they are found.
+
+**Neutral**:
+- More rows will follow as the milestones meet them. Each is appended with its date.
+
+## Alternatives considered
+
+- **Error codes only, no messages** (rasayan, pramana). Rejected (P13): 1.1.0's messages name the failing element,
+  and its tests assert them.
+- **Carry `Debug`** (pramana did, as its D12). Not carried: nothing in sangha's consumers reads it. A later release
+  can add it without breaking anything.
+- **Transcribe rustc's `select_nth_unstable` to reproduce row 9's order.** Rejected: about 300 lines that reproduce
+  an implementation detail, not a specified result.

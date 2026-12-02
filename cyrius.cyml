@@ -1,0 +1,19 @@
+[package]
+name = "sangha"
+version = "${file:VERSION}"
+description = "Sociology engine for social networks, game theory, and group dynamics (Cyrius port of sangha 1.1.0)"
+license = "GPL-3.0-only"
+language = "cyrius"
+cyrius = "6.7.18"
+
+[build]
+entry = "src/main.cyr"
+output = "build/sangha"
+
+# Every stdlib module the code uses must be listed: an unlisted one resolves silently from the toolchain.
+# The scaffold's list until M1, which sets the library's own (port plan §4 step 3).
+[deps]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args"]
+
+[test]
+stdlib = ["assert", "bench"]

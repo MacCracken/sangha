@@ -3,6 +3,9 @@
 **Status**: Accepted
 **Date**: 2026-03-30
 
+**Carried into the Cyrius port by [ADR-008](008-adjacency-pool-and-ownership.md)** (2026-12-02): the slice
+becomes one adjacency type, `SngAdjacency`, that keeps each node's insertion order.
+
 ## Context
 
 Several modules (`contagion`, `trust`) need network topology as input. Importing `network::SocialNetwork` would break the flat architecture (ADR-001). We needed a way to pass graph data without cross-module coupling.

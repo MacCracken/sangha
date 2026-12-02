@@ -1,8 +1,15 @@
-# Build artifacts
-/target/
+# Build output
+/build/
 
-# Library crate lock file
-Cargo.lock
+# The frozen Rust 1.1.0 crate (rust-old/): the functional spec, read as text and never built (ADR-004). A cargo build
+# left over from before the port must never be committed, and neither is its lock (a library crate's, never tracked).
+/rust-old/target/
+/rust-old/Cargo.lock
+/rust-old/**/__pycache__/
+/rust-old/coverage/
+
+# The reference tooling (scripts/oracle/, Python and MPFR)
+/scripts/**/__pycache__/
 
 # Editor / IDE
 *.swp
@@ -20,14 +27,9 @@ Thumbs.db
 *.pdb
 core
 core.*
-
-# Coverage
-lcov.info
-tarpaulin-report.html
-coverage/
-
-# Benchmark output
-criterion/
+*.core
+*.profraw
+*.profdata
 
 # Claude Code
 .claude/
@@ -35,9 +37,5 @@ criterion/
 # Environment / secrets
 .env
 .env.*
-
-# Property testing regressions
-proptest-regressions/
-
-# Supply chain cache
-supply-chain/.cache/
+*.pem
+*.key

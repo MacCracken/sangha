@@ -1,5 +1,15 @@
 # Roadmap
 
+## v2.0.0 — the Cyrius port (in progress)
+
+sangha ports to Cyrius; Rust 1.1.0 is the last Rust release and the functional spec, frozen in `rust-old/`. The plan of
+record is [`sangha-port-plan.md`](sangha-port-plan.md) (P1–P13 accepted 2026-12-02; ADRs 004–008), and progress is in
+[`state.md`](state.md). Milestones: M0 prep and scaffold, M1 foundation, M2 scalar models, M3 social networks, M4
+collective choice and coordination, M5 coalitions and trust, M6 contagion, M7 release 2.0.0.
+
+After 2.0.0: 2.0.x changes no API (retiring `rust-old/`, bhava's move, the upstream conversions); 2.1.x takes the known
+model limitations below, each as its own decision; the v1.2/v1.3 feature lists below carry over as 2.2.x onward.
+
 ## v1.1.0 (released 2026-12-01)
 
 - MSRV 1.100, dependency refresh, genuine `no_std + alloc` support; unused

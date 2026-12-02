@@ -1,89 +1,71 @@
 # Contributing to Sangha
 
-Thank you for considering a contribution! This document covers the development workflow, coding standards, testing, and review process.
+Thank you for considering a contribution! sangha is mid-port from Rust to Cyrius. The Cyrius library (2.0.0) is built
+in `src/` against the frozen Rust 1.1.0 crate in `rust-old/`, its functional spec. Never edit `rust-old/`: the Rust
+1.x contribution guide is `rust-old/CONTRIBUTING.md`, kept for the record.
+
+## Development Workflow
+
+1. Fork and clone the repository
+2. Create a feature branch from `main`
+3. Make your changes (Cyrius sources in `src/`)
+4. Run the cleanliness check below
+5. Open a pull request
 
 ## Prerequisites
 
-- Rust stable (MSRV: 1.100)
-- `cargo-llvm-cov` for coverage: `cargo install cargo-llvm-cov`
-- `cargo-audit` for security: `cargo install cargo-audit`
-- `cargo-deny` for supply chain: `cargo install cargo-deny`
+- The Cyrius toolchain at the version pinned in `cyrius.cyml` (`[package].cyrius`)
+- Python 3 with MPFR (`libmpfr.so.6`), for the reference tooling in `scripts/oracle/` (from M0 step 5). No Rust
+  toolchain is needed (ADR-004)
 
-## Development Setup
+## Cleanliness check
 
-```bash
-git clone https://github.com/MacCracken/sangha.git
-cd sangha
-rustup show
-make check
+```sh
+cyrius deps --locked
+cyrius build src/main.cyr build/sangha
+cyrius test                 # warning-free, not just passing
+cyrius test --bounds
+cyrius bench
+cyrius audit                # fmt, lint, docs, tests, bench — check its exit status, never pipe it through tail
+python3 -I -B scripts/oracle/gen.py --check .   # golden rows and generated data current (from M0 step 5)
+python3 -I -B scripts/oracle/validate.py .       # every golden row against a second, independent model
 ```
 
-## Makefile Targets
+Every change to the port is checked against the golden rows, whose values are accurate (ADR-004: the algorithm in
+binary64 with correctly rounded primitives; see the [port plan](docs/development/sangha-port-plan.md), §5).
 
-| Target | Description |
-|--------|-------------|
-| `make check` | Full lint + test + audit (default) |
-| `make fmt` | Check formatting |
-| `make clippy` | Lint with `-D warnings` |
-| `make test` | Run all tests (`--all-features` + `--no-default-features`) |
-| `make audit` | Security advisory scan |
-| `make deny` | License + supply chain check |
-| `make bench` | Run benchmarks, update `bench-history.csv` and `benchmarks.md` |
-| `make coverage` | Generate HTML coverage report |
-| `make coverage-check` | Enforce 70% minimum coverage |
-| `make doc` | Build docs with `-D warnings` |
-| `make build` | Release build |
-| `make clean` | Clean build artifacts |
+## Porting a Module
 
-## Git Workflow
+Modules port in the order of the [port plan](docs/development/sangha-port-plan.md) (§6), one milestone part at a time:
 
-- Branch from `main`
-- One logical change per commit
-- Use conventional commit messages: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `ci:`
-- PR against `main` with a clear description
+1. Create `src/<module>.cyr` and add it to the `[lib]` module list in `cyrius.cyml` in dependency order (no `src/`
+   file includes another). Domain modules use only the foundation layer, never each other (ADR-001, ADR-008).
+2. Generated constants come from `rust-old/`'s source text (`scripts/oracle/gen.py`, checked by `validate.py`).
+   Never type them by hand.
+3. Public names carry the `sng_` / `SNG_` / `Sng` prefix, private helpers `_sng_` (ADR-004, P6).
+4. Add golden parity rows (`tests/golden/<module>.tsv`), single-step and trajectory rows for stateful code, the
+   module's Rust tests as `.tcyr` tests (with `# rust <file>: <test>` markers), and a `.bcyr` twin for every Rust
+   benchmark.
+5. Any deliberate difference from sangha 1.1.0's behaviour gets an ADR-005 row.
 
-## Adding a New Module
+## Code Style
 
-1. Create `src/{module}.rs` following the flat module pattern
-2. Add `pub mod {module};` to `src/lib.rs` (alphabetical order)
-3. Implement types + functions + unit tests
-4. Run `make check` (fmt, clippy, test, audit)
-5. Add benchmarks to `benches/benchmarks.rs`
-6. Add 1-2 integration tests to `tests/integration.rs`
-7. Run `make bench` to record baselines
-8. Update `docs/architecture/overview.md` module map
-
-## Code Conventions
-
-- **`#[non_exhaustive]`** on all public enums and structs
-- **`#[must_use]`** on all pure functions
-- **`#[inline]`** on short hot-path functions (single formula)
-- **`Serialize + Deserialize`** on all types (serde)
-- **Serde roundtrip test** for every serializable type
-- **`validate()`** method on types with fallible constructors
-- **Zero `unwrap`/`panic`** in library code
-- **`Result<T, SanghaError>`** for all fallible operations
-- **Validation at entry**: use `validate_finite`, `validate_positive`, `validate_non_negative`
-- **Doc comments** on all public items with `# Errors` section on fallible functions
+- `cyrius fmt` and `cyrius lint` clean; `cyrius doc --check`: every public fn documented
+- Append-only enums (`SNG_` members); `#must_use` on pure functions
+- No aborts in library code: no `+?`, `-?`, `*?`, `assert_fatal`, `result_unwrap`, `vec_push`/`vec_get`/`vec_set`
+- Every caller-sized allocation checked, and per-call scratch from the pool (ADR-008)
+- See `CLAUDE.md` for the f64 hygiene rules and the toolchain workarounds
 
 ## Testing
 
-```bash
-make test              # all features + no-default-features
-make bench             # criterion benchmarks with history tracking
-make coverage          # HTML coverage report
-make coverage-check    # enforce 70% floor
-```
+- `.tcyr` tests in `tests/`, run by `cyrius test`, warning-free; `cyrius test --bounds`
+- The golden corpus, replayed by the parity harness on x86_64 ELF, PE and aarch64
+- Target: 80%+ coverage (`cyrius coverage --exec`)
 
-Every new function needs:
-- Happy-path test with known reference values
-- Edge-case tests (empty input, zero, single element, boundary)
-- Error-path tests (invalid parameters, NaN, out of bounds)
-- Serde roundtrip test for any new types
+## Commits
 
-## Benchmarks
-
-Every computationally meaningful function needs a criterion benchmark. Run `make bench` before and after changes to detect regressions. The script tracks history in `bench-history.csv` and generates `benchmarks.md`.
+- Use conventional-style messages: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `ci:`
+- One logical change per commit
 
 ## License
 

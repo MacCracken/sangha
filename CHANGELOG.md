@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — 2.0.0, the Cyrius port
+
+sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the last Rust release. It stays frozen in
+`rust-old/` as the functional spec and on crates.io for Rust consumers. Plan of record:
+[`docs/development/sangha-port-plan.md`](docs/development/sangha-port-plan.md).
+
+### Added
+
+- The port plan, and ADRs [004](docs/adr/004-cyrius-port-accuracy-reference.md) (the method: Rust as the functional
+  spec, accuracy as the reference, no Rust in the tooling), [005](docs/adr/005-port-api-divergences.md) (API
+  differences), [006](docs/adr/006-correctly-rounded-primitives.md) (correctly rounded primitives),
+  [007](docs/adr/007-serde-compatible-json.md) (serde-compatible JSON) and
+  [008](docs/adr/008-adjacency-pool-and-ownership.md) (adjacency, scratch pool, fallible allocation).
+- M0 part 1: the Cyrius scaffold (`cyrius port`, Cyrius 6.7.18), `cyrius.cyml`, the vendored stdlib (`lib/`) and
+  `cyrius.lock`, `docs/development/state.md`, the Cyrius CI, a Cyrius getting-started guide, and
+  `docs/benchmarks-rust-v-cyrius.md` with the final Rust 1.1.0 column (39 benchmarks).
+
+### Changed
+
+- The Rust crate, its scripts, benchmark record, CI and Rust-era guides moved to `rust-old/`.
+
 ## [1.1.0] - 2026-12-01
 
 P(-1) audit release: toolchain and dependency refresh, genuine `no_std`

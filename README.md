@@ -4,6 +4,10 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
+> 🟡 **Porting to Cyrius.** This repository is mid-port: the Cyrius library (2.0.0) is being built in `src/` against
+> the frozen Rust **1.1.0** crate in [`rust-old/`](rust-old/), which stays on [crates.io](https://crates.io/crates/sangha)
+> for Rust consumers. Progress: [state](docs/development/state.md) · [port plan](docs/development/sangha-port-plan.md).
+
 ## Key Capabilities
 
 - **Social Networks**: Watts-Strogatz small-world, Barabasi-Albert scale-free, BFS shortest path, average path length, betweenness centrality, clustering coefficient, degree distribution, density
@@ -20,6 +24,9 @@ Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecos
 - **Inequality**: Gini coefficient, Lorenz curve
 
 ## Quick Start
+
+The Rust 1.1.0 API (crates.io). The Cyrius API arrives with the port (`sng_*` names, ADR-005); its guide
+lands at M7.
 
 ```rust
 use sangha::{population, inequality, game_theory, coalition, collective, trust};
@@ -49,7 +56,9 @@ let prob = collective::jury_theorem(0.6, 101).unwrap();
 assert!(prob > 0.97);
 ```
 
-## Feature Flags
+## Feature Flags (Rust 1.1.0)
+
+The Cyrius port has one `[lib]` bundle and no feature split.
 
 | Feature | Default | Description |
 |---------|---------|-------------|
