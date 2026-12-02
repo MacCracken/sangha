@@ -1,0 +1,175 @@
+# parity.tcyr — replays the golden corpus (tests/golden/*.tsv) against the port.
+#
+# Port plan §4 step 7, adapted from rasayan 2.0.1's tests/parity.tcyr (ushma's, kimiya's, itself tanmatra's). Format
+# and comparison rules: scripts/oracle/README.md. The module list is tests/golden/modules.txt. Every golden value is
+# the accurate one (ADR-004: binary64 with correctly rounded primitives, MPFR, in the source's operation order). The
+# replay machinery is tests/parity_core.cyr and tests/ulp.cyr; this file holds the dispatchers.
+#
+# Every row of every module is one of:
+# - ok: every output matched within its class (A bit-identical, NaN matching any NaN; B <= 2 ulp; C 0 ulp against
+#   the accurate value once a bound is set; D relative <= 1e-12; a zero carries the reference's sign in every class);
+# - FAILED: an output differs; the first 10 per module are printed with the row's note and both bit patterns;
+# - measured: class C with no bound set yet for its function (the ulp distance is recorded, not gated);
+# - accepted: a divergence an ADR-005 row accepts (_par_accepted); none yet;
+# - pending: its module or function has no Cyrius code yet (no dispatcher entry).
+#
+# The exit code is the number of modules with a failure.
+#
+# What is wired up at M0 part 2b:
+# - `const` and `literal` rows (module `constants`): src/constants.cyr, by Rust name. An unknown name is a defect
+#   (-1, so the row fails), never a pending row: every constant is generated;
+# - `math` rows of the IEEE builtins: `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), class A on every target.
+# Pending until M1 (port plan §6): the `lcg` module (src/math.cyr's Lcg) and the other `math` rows (the correctly
+# rounded primitives of ADR-006 and the Rust-semantics helpers, probe 1's in waiting).
+
+include "tests/ulp.cyr"
+include "src/constants.cyr"
+include "tests/parity_core.cyr"
+
+# The Rust variant name of an error code. No src/error.cyr until M1, so no row produces one yet.
+#must_use
+fn _par_error_name(code): i64 {
+    return "unknown";
+}
+
+# ── const and literal rows ──────────────────────────────────────────────────────────
+# Input `s:<path>`: a `const` item's Rust path (`<module>::<NAME>`, or `<module>::<fn>::<NAME>` inside a fn), or a
+# pinned literal's site name (scripts/oracle/gen.py's PINNED). The Cyrius names follow src/constants.cyr's header.
+
+# 1, appending the f64 x, when [np, np + nl) is `name`.
+fn _par_cf(np, nl, name, x: f64): i64 {
+    if (_par_eq(np, nl, name) != 1) { return 0; }
+    _par_got_f(x);
+    return 1;
+}
+
+# 1, appending the integer v, when [np, np + nl) is `name`.
+fn _par_ci(np, nl, name, v): i64 {
+    if (_par_eq(np, nl, name) != 1) { return 0; }
+    _par_got_i(v);
+    return 1;
+}
+
+# One `const` or `literal` row.
+fn _par_const(): i64 {
+    if (_par_in_n != 1 || load64(_par_in_k) != 115) { return 0 - 1; }
+    var np = load64(_par_in_v);
+    var nl = load64(_par_in_l);
+    # The const items (8).
+    if (_par_ci(np, nl, "coalition::MAX_PLAYERS", _SNG_MAX_PLAYERS) == 1) { return 1; }
+    if (_par_ci(np, nl, "contagion::power_iteration::MAX_ITER", _SNG_POWER_ITERATION_MAX_ITER) == 1) { return 1; }
+    if (_par_cf(np, nl, "contagion::power_iteration::TOL", _SNG_POWER_ITERATION_TOL) == 1) { return 1; }
+    if (_par_cf(np, nl, "math::next_f64::SCALE", _SNG_NEXT_F64_SCALE) == 1) { return 1; }
+    if (_par_ci(np, nl, "network::UNREACHED", _SNG_UNREACHED) == 1) { return 1; }
+    if (_par_ci(np, nl, "network::SMALL_NEIGHBORHOOD", _SNG_SMALL_NEIGHBORHOOD) == 1) { return 1; }
+    if (_par_eq(np, nl, "network::DUNBAR_LAYERS") == 1) {
+        _par_got_seq(SNG_DUNBAR_LAYERS_LEN);
+        var k = 0;
+        while (k < SNG_DUNBAR_LAYERS_LEN) {
+            _par_got_i(SNG_DUNBAR_LAYERS[k]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(np, nl, "trust::trust_propagation::UNSEEN") == 1) {
+        _par_got_seq(2);
+        var lo: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_0;
+        var hi: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_1;
+        _par_got_f(lo);
+        _par_got_f(hi);
+        return 1;
+    }
+    # The pinned literals (10).
+    if (_par_cf(np, nl, "coalition::is_core_stable::tolerance_scale", _SNG_CORE_TOLERANCE_SCALE) == 1) { return 1; }
+    if (_par_cf(np, nl, "coordination::public_goods_round::endowment_rel", _SNG_ENDOWMENT_REL_TOLERANCE) == 1) {
+        return 1;
+    }
+    if (_par_cf(np, nl, "coordination::public_goods_round::endowment_abs", _SNG_ENDOWMENT_ABS_TOLERANCE) == 1) {
+        return 1;
+    }
+    if (_par_cf(np, nl, "contagion::SisState::new::sum_tolerance", _SNG_SIS_SUM_TOLERANCE) == 1) { return 1; }
+    if (_par_ci(np, nl, "math::Lcg::next_u64::multiplier", _SNG_LCG_MULTIPLIER) == 1) { return 1; }
+    if (_par_ci(np, nl, "math::Lcg::next_u64::increment", _SNG_LCG_INCREMENT) == 1) { return 1; }
+    if (_par_ci(np, nl, "network::default_seed", _SNG_DEFAULT_SEED) == 1) { return 1; }
+    if (_par_ci(np, nl, "network::local_clustering::mask_limit", _SNG_CLUSTERING_MASK_LIMIT) == 1) { return 1; }
+    if (_par_eq(np, nl, "game_theory::prisoners_dilemma::payoffs") == 1) {
+        _par_got_seq(_SNG_PRISONERS_DILEMMA_LEN);
+        var j = 0;
+        while (j < _SNG_PRISONERS_DILEMMA_LEN) {
+            var cell: f64 = _SNG_PRISONERS_DILEMMA[j];
+            _par_got_f(cell);
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_cf(np, nl, "std::f64::EPSILON", _SNG_F64_EPSILON) == 1) { return 1; }
+    return 0 - 1;
+}
+
+# ── math rows ───────────────────────────────────────────────────────────────────────
+
+# One `math` row: the IEEE builtins now; the rest pending until M1.
+fn _par_math(fp, fl): i64 {
+    if (_par_in_n < 1 || load64(_par_in_k) != 102) { return 0; }
+    var x: f64 = _par_in(0);
+    if (_par_eq(fp, fl, "f64::sqrt") == 1) {
+        var r: f64 = f64_sqrt(x);
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::abs") == 1) {
+        var a: f64 = f64_abs(x);
+        _par_got_f(a);
+        return 1;
+    }
+    return 0;
+}
+
+# ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
+
+# Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
+fn _par_dispatch(mp, ml, fp, fl): i64 {
+    _par_got_n = 0;
+    if (_par_eq(fp, fl, "const") == 1 || _par_eq(fp, fl, "literal") == 1) { return _par_const(); }
+    if (_par_eq(mp, ml, "math") == 1) { return _par_math(fp, fl); }
+    return 0;
+}
+
+# No class-C function is wired up yet (M1 sets 0 ulp for every one, ADR-006).
+fn _par_c_bound(fp, fl): i64 {
+    return 0 - 1;
+}
+
+# No ADR-005 row accepts a divergence yet.
+fn _par_accepted(fp, fl, ip, il): i64 {
+    return 0;
+}
+
+# Accepted rows are printed one by one.
+fn _par_accepted_quiet(adr): i64 {
+    return 0;
+}
+
+# A printed accepted row gets its got / want bit pair.
+fn _par_accepted_bits(adr): i64 {
+    return 1;
+}
+
+# No module-specific summary lines yet.
+fn _par_module_done(mp, ml) {
+    return 0;
+}
+
+# Every module is replayed here.
+fn _par_skip(mp, ml): i64 {
+    return 0;
+}
+
+# No shadow comparisons yet.
+fn _par_shadows(mp, ml, fp, fl, cls) {
+    return 0;
+}
+
+alloc_init();
+var exit_code = _par_main();
+sys_exit_group(exit_code);

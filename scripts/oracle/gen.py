@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The golden-row generator (ADR-004).
 
-    python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/<module>.tsv and tests/golden/modules.txt
+    python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/*.tsv, modules.txt and src/constants.cyr
     python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory; every file must be byte-identical
 
 The reference is accuracy: each row's outputs are its function evaluated in binary64, in the operation order of
@@ -11,13 +11,17 @@ functional spec, read as text (rustsrc.py); no Rust is compiled or run. The Cyri
 the parity harness replays every row against, and validate.py is an independent model of every row.
 
 Modules (in tests/golden/modules.txt order):
-- constants: every `const` item of rust-old/src, class A (with a completeness proof against an independent count);
+- constants: every `const` item of rust-old/src, class A (with a completeness proof against an independent count),
+  and the inline literals the port needs by name (`literal` rows: every exponent-notation float, proved complete, the
+  Lcg's step, the default seed, the clustering mask limit, the prisoner's dilemma, f64::EPSILON); src/constants.cyr
+  is written from the same values;
 - lcg: the seeded generator of src/math.rs (P10): raw-word streams, `next_f64` and `next_index` streams, and FNV-1a
   digests of 10^6 words, class A;
 - math: the primitives sangha calls through Rust std at special values, its call sites' argument ranges and seeded
   grids: `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C, correctly rounded; ADR-006), `sqrt`, `max`, `min`, `clamp`,
   `total_cmp`, `abs` (class A), `midpoint` and the −0.0-seeded `sum` (class B).
 """
+import decimal
 import math
 import pathlib
 import re
@@ -167,6 +171,57 @@ def tokens_of(v):
     return out
 
 
+# Inline literals the port needs by name (port plan §4 step 6): every exponent-notation float literal in the library
+# code (the Cyrius lexer has none), the Lcg's step, the default seed, the clustering mask limit and the prisoner's
+# dilemma. Each is read from a pinned snippet of rust-old/src that must occur exactly once.
+# (site, Cyrius name, module, [(snippet, literal)], doc)
+PINNED = [
+    ("coalition::is_core_stable::tolerance_scale", "_SNG_CORE_TOLERANCE_SCALE", "coalition",
+     [("let tolerance = 1e-9 * grand_value.abs().max(abs_sum).max(1.0);", "1e-9")],
+     "`is_core_stable`: the tolerance is this times max(1, |v(N)|, sum |a_i|)."),
+    ("coordination::public_goods_round::endowment_rel", "_SNG_ENDOWMENT_REL_TOLERANCE", "coordination",
+     [("if c > game.endowment * (1.0 + 1e-9) + 1e-15 {", "1e-9")],
+     "`public_goods_round`: a contribution may exceed the endowment by this relative amount..."),
+    ("coordination::public_goods_round::endowment_abs", "_SNG_ENDOWMENT_ABS_TOLERANCE", "coordination",
+     [("if c > game.endowment * (1.0 + 1e-9) + 1e-15 {", "1e-15")],
+     "... plus this absolute amount."),
+    ("contagion::SisState::new::sum_tolerance", "_SNG_SIS_SUM_TOLERANCE", "contagion",
+     [("if (total - 1.0).abs() > 1e-6 {", "1e-6")],
+     "`SisState::new`: s + i may differ from 1 by at most this."),
+    ("math::Lcg::next_u64::multiplier", "_SNG_LCG_MULTIPLIER", "math",
+     [(".wrapping_mul(6_364_136_223_846_793_005)", "6_364_136_223_846_793_005")],
+     "The Lcg's multiplier (Knuth's MMIX)."),
+    ("math::Lcg::next_u64::increment", "_SNG_LCG_INCREMENT", "math",
+     [(".wrapping_add(1_442_695_040_888_963_407)", "1_442_695_040_888_963_407")],
+     "The Lcg's increment (Knuth's MMIX)."),
+    ("network::default_seed", "_SNG_DEFAULT_SEED", "network",
+     [("watts_strogatz_with_seed(n, k, beta, 42)", "42"), ("barabasi_albert_with_seed(n, m, 42)", "42")],
+     "The seed of `watts_strogatz` and `barabasi_albert` (the unseeded entry points)."),
+    ("network::local_clustering::mask_limit", "_SNG_CLUSTERING_MASK_LIMIT", "network",
+     [("if k <= 64 {", "64")],
+     "`local_clustering`: up to this many neighbours, linked pairs are marked in a u64 mask."),
+]
+
+# The prisoner's dilemma's payoff cells, row-major (row = player 1's strategy, Cooperate then Defect), each a
+# (player 1, player 2) pair: eight f64s.
+PD_ROWS = ["[(3.0, 3.0), (0.0, 5.0)],", "[(5.0, 0.0), (1.0, 1.0)],"]
+
+
+def pinned_value(module, sites):
+    values = {rustsrc.pinned(module, snippet, literal) for snippet, literal in sites}
+    if len(values) != 1:
+        raise SystemExit(f"gen: {module}.rs: the pinned sites disagree: {sorted(values)}")
+    return values.pop()
+
+
+def prisoners_dilemma():
+    cells = []
+    for row in PD_ROWS:
+        rustsrc.require("game_theory", row)
+        cells += [float(x) for x in re.findall(r"\d+\.\d+", row)]
+    return cells
+
+
 def gen_constants():
     m = g.Module("constants")
     total = 0
@@ -179,7 +234,109 @@ def gen_constants():
             m.row("const", "A", [g.s(path)], tokens_of(rustsrc.eval_const(ty, expr)), extra=f"{ty} = {expr}")
     if total == 0:
         raise SystemExit("gen: no constants read")
+    # The completeness proof for exponent literals: every one in the library code is a pinned site's.
+    pinned_exp = sorted(lit for site in PINNED for _, lit in site[3] if re.search(r"[eE]", lit))
+    found = sorted(lit for module in rustsrc.modules() for lit in rustsrc.exponent_literals(module))
+    if pinned_exp != found:
+        raise SystemExit(f"gen: exponent literals in the source {found}, pinned {pinned_exp}")
+    for site, _name, module, sites, doc in PINNED:
+        m.row("literal", "A", [g.s(site)], tokens_of(pinned_value(module, sites)), extra=doc)
+    m.row("literal", "A", [g.s("game_theory::prisoners_dilemma::payoffs")], tokens_of(prisoners_dilemma()),
+          extra="row-major (player 1, player 2) pairs")
+    m.row("literal", "A", [g.s("std::f64::EPSILON")], tokens_of(sys.float_info.epsilon),
+          extra="Rust's f64::EPSILON (2^-52), used by collective's tie tests")
     return m
+
+
+# ── src/constants.cyr ──
+
+def positional(x):
+    """The shortest round-trip digits of x, written positionally (the Cyrius lexer has no exponent form)."""
+    if x != x or math.isinf(x):
+        raise ValueError(x)
+    r = repr(x)
+    if "e" not in r and "E" not in r:
+        return r
+    d = decimal.Decimal(r)
+    text = format(d, "f")
+    if "." not in text:
+        text += ".0"
+    if float(text) != x:
+        raise SystemExit(f"gen: {text} does not round-trip to {r}")
+    return text
+
+
+def cy_name(path, public):
+    parts = path.split("::")
+    if public:
+        return "SNG_" + parts[-1]
+    return "_SNG_" + "_".join(p.upper() for p in parts[1:])
+
+
+def cy_value(v):
+    if isinstance(v, float):
+        if math.isinf(v):
+            return "1.0 / 0.0" if v > 0 else "-1.0 / 0.0"
+        return positional(v)
+    return str(i64(v))
+
+
+def gen_constants_cyr():
+    out = [
+        "# sangha — constants",
+        "#",
+        "# GENERATED from sangha 1.1.0's source (rust-old/, the functional spec, read as text) by",
+        "# scripts/oracle/gen.py. Do not edit: regenerate with `python3 -I -B scripts/oracle/gen.py --write .`.",
+        "# Checked by scripts/oracle/validate.py; every value is pinned by tests/golden/constants.tsv and replayed by",
+        "# tests/parity.tcyr.",
+        "#",
+        "# Each f64 is the shortest decimal that round-trips to the source's value, written positionally: the Cyrius",
+        "# lexer has no exponent notation, and its decimal literals are correctly rounded.",
+        "#",
+        "# Names: a `pub const NAME` is SNG_NAME; a private top-level const is _SNG_NAME; a const inside a fn is",
+        "# _SNG_<FN>_<NAME>; a tuple's elements get _0, _1; an array is a `var` with its length as <NAME>_LEN. An",
+        "# inline literal the port needs by name (pinned in gen.py) has the name given there.",
+        "",
+    ]
+    names = set()
+
+    def emit(name, value, comment, rust):
+        if name in names:
+            raise SystemExit(f"gen: duplicate Cyrius name {name}")
+        names.add(name)
+        out.extend(f"# {line}" for line in comment)
+        out.append(f"# Rust: {rust}")
+        if isinstance(value, list):
+            kind = "f64" if isinstance(value[0], float) else "i64"
+            out.append(f"var {name}: {kind}[{len(value)}] = {{{', '.join(cy_value(x) for x in value)}}};")
+            names.add(name + "_LEN")
+            out.append(f"const {name}_LEN = {len(value)};")
+        else:
+            out.append(f"const {name} = {cy_value(value)};")
+        out.append("")
+
+    for module in rustsrc.modules():
+        for path, ty, expr in rustsrc.const_items(module):
+            leaf = path.split("::")[-1]
+            public = re.search(rf"^pub const {leaf}:", rustsrc.library(module), re.M) is not None
+            value = rustsrc.eval_const(ty, expr)
+            scope = path.split("::")
+            where = f"inside `{scope[1]}`" if len(scope) == 3 else "at module level"
+            doc = rustsrc.doc_paragraph(module, rf"const {leaf}:") or [f"`{expr}`, {where} (no doc comment)."]
+            rust = f"sangha::{path}" if public else f"{path} (private)"
+            if isinstance(value, tuple):
+                for k, x in enumerate(value):
+                    emit(f"{cy_name(path, public)}_{k}", x, [f"Element {k} of `{expr}`, {where}."], rust)
+            else:
+                emit(cy_name(path, public), value, doc, rust)
+    for site, name, module, sites, doc in PINNED:
+        emit(name, pinned_value(module, sites), [doc], f"{site} (inline literal)")
+    emit("_SNG_PRISONERS_DILEMMA", prisoners_dilemma(),
+         ["`prisoners_dilemma()`'s payoff cells, row-major (row = player 1's strategy, Cooperate then Defect), each",
+          "a (player 1, player 2) pair."], "game_theory::prisoners_dilemma::payoffs (inline literal)")
+    emit("_SNG_F64_EPSILON", sys.float_info.epsilon, ["Rust's `f64::EPSILON` (2^-52): collective's tie tests."],
+         "std::f64::EPSILON")
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 # ── lcg (sangha 1.1.0 src/math.rs, P10) ──
@@ -331,10 +488,12 @@ GENERATORS = {"constants": gen_constants, "lcg": gen_lcg, "math": gen_math}
 
 
 def render_all():
+    """Every file gen.py owns, by path relative to the root, and each golden module's row count."""
     mods = {name: fn() for name, fn in GENERATORS.items()}
-    files = {f"{name}.tsv": mod.render(mpfr.VERSION, REGENERATE) for name, mod in mods.items()}
-    files["modules.txt"] = "# sangha golden corpus: one module per line; tests/parity.tcyr replays each\n" + \
-        "".join(f"{name}\n" for name in GENERATORS)
+    files = {f"tests/golden/{name}.tsv": mod.render(mpfr.VERSION, REGENERATE) for name, mod in mods.items()}
+    files["tests/golden/modules.txt"] = "# sangha golden corpus: one module per line; tests/parity.tcyr replays " \
+        "each\n" + "".join(f"{name}\n" for name in GENERATORS)
+    files["src/constants.cyr"] = gen_constants_cyr()
     return files, {name: len(mod) for name, mod in mods.items()}
 
 
@@ -352,15 +511,16 @@ def main(argv):
         print(__doc__.split("\n\n")[1])
         return 2
     mpfr.self_checks()
+    rustsrc.set_root(argv[2])
     files, counts = render_all()
     bad = 0
-    for fname, content in files.items():
-        path = pathlib.Path(argv[2]) / "tests" / "golden" / fname
+    for rel, content in files.items():
+        path = pathlib.Path(argv[2]) / rel
         if argv[1] == "--write":
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
         elif not path.exists() or not same_corpus(path.read_text(), content):
-            print(f"gen: tests/golden/{fname} is not what gen.py writes")
+            print(f"gen: {rel} is not what gen.py writes")
             bad += 1
     summary = ", ".join(f"{k} {v}" for k, v in counts.items())
     verb = "wrote" if argv[1] == "--write" else ("current" if not bad else "STALE")

@@ -17,8 +17,9 @@
 > ▶ **On Cyrius 6.7.18.**
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted P1–P13** (§0.2) the same day ("Accept all"), and
-> ADR 004 records them. **M0 part 1 is done** (steps 0–2 and the base of step 3), and **part 2a** (step 4, the
-> core of step 5), both 2026-12-02. Next: part 2b (step 6, the generated constants; step 7, the parity harness).
+> ADR 004 records them. Done 2026-12-02: **M0 part 1** (steps 0–2 and the base of step 3), **part 2a** (step 4, the
+> core of step 5) and **part 2b** (step 6, the generated constants; step 7, the parity harness). Next: part 3
+> (step 8, `scripts/gates.sh` and the three-target baselines; step 9, the probes; step 10, the upstream drafts).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -167,8 +168,11 @@ carry an `UPSTREAM(Ln)` note and a row in the §8 ledger (pramana ADR 008).
    - Barabási-Albert's `m = 1` targets node 0 while the stub list is empty.
    - Unseeded entry points use seed 42.
    - Rows: raw streams (40 seeds × 256 words plus 10⁶-draw digests, as pramana), whole adjacencies for small `n`,
-     and FNV fingerprints for large `n`. 1.1.0's three Barabási-Albert fingerprints must hold:
-     `(100, 3, 42)`, `(50, 2, 7)`, `(30, 5, 123)`.
+     and fingerprints for large `n`. 1.1.0's three Barabási-Albert fingerprints must hold:
+     `(100, 3, 42)`, `(50, 2, 7)`, `(30, 5, 123)`. Its test helper (`network.rs` tests, `fingerprint`) is not textbook
+     FNV-1a, though its comment says so. It XORs whole `(i << 32) | j` words, not bytes, into
+     `h ← (h ^ w) · 1099511628211` from `1469598103934665603`, a digit short of FNV's offset basis. M3 transcribes
+     it as written (found at M0 part 2b).
 3. **Exponential and quadratic structures under caps.**
    - `CoalitionGame` holds 2ⁿ values (`MAX_PLAYERS` = 20, so 8 MiB of f64).
    - Shapley uses the weight recurrence `w[s] = w[s−1] · s / (n − s)`. Core stability uses subset sums
@@ -380,9 +384,19 @@ Nothing observable is dropped beyond §3.3 row 13.
    - the LCG constants and seed 42;
    - the prisoner's dilemma payoffs and the private thresholds (`SMALL_NEIGHBORHOOD` = 16, the 64-neighbour mask
      limit).
+
+   *As built (part 2b):* `gen.py` writes `src/constants.cyr`. It holds the 8 `const` items and 10 inline literals,
+   each read from a pinned snippet that must occur exactly once. Every exponent-notation float literal in the
+   library code is pinned; the scan found 4 (`1e-9` twice, `1e-15`, `1e-6`), two more than this list named. Two
+   completeness proofs back it, one per Python model. `validate.py` reads the file back under its own name table, and
+   the harness replays every value.
 7. **Parity harness.** Copy `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr` from rasayan.
    - Each row ends ok, FAILED, measured, accepted or pending; the exit code is the number of failing modules.
    - Class T is compared bit-exact, and every float class enforces the zero's sign.
+
+   *As built (part 2b):* `ulp.cyr` is unchanged and `parity_core.cyr` changes only in its header and summary line;
+   rasayan's corrected-oracle path stays inert (validate.py refuses a `.cr.tsv` file). `parity.tcyr` answers the
+   `constants` rows and the IEEE-builtin `math` rows; everything else is pending until M1.
 8. **Baselines** on x86_64 ELF, x86_64 PE (wine) and aarch64 (qemu).
    - Run one target at a time and check for the summary line: wine truncates output under load and still exits 0.
    - `scripts/gates.sh` (rasayan's six stages: reference, build, tests on every target, hygiene, probes, bookkeeping)
@@ -620,7 +634,7 @@ The roadmap holds the post-port work by release.
 
 | Milestone | Status | Golden rows | Reference tests | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold | 🟡 **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. **Part 2a done 2026-12-02**: step 4, probe 1 (1,173 lines identical on ELF, aarch64, PE; the stdlib's `f64_max`/`f64_min` differ from Rust on NaN and ±0, so the port's helpers are needed); step 5's core, `scripts/oracle/` with two independent models in agreement and a CI reference job (`exact.py`, `cr_verify.py` move to M1). Next: part 2b, steps 6–7 | `constants` 8, `lcg` 262, `math` 24,518 (24,788; 3.0 MB) | — | Rust column final (39); Cyrius: the scaffold's no-op | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
+| M0 Prep + scaffold | 🟡 **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. **Part 2a done 2026-12-02**: step 4, probe 1 (1,173 lines identical on ELF, aarch64, PE; the stdlib's `f64_max`/`f64_min` differ from Rust on NaN and ±0, so the port's helpers are needed); step 5's core, `scripts/oracle/` with two independent models in agreement and a CI reference job (`exact.py`, `cr_verify.py` move to M1). Next: part 2b, steps 6–7 | `constants` 18, `lcg` 262, `math` 24,518 (24,798; 3.0 MB) | — | Rust column final (39); Cyrius: the scaffold's no-op. **Part 2b done 2026-12-02**: step 6, `src/constants.cyr` generated (8 consts, 10 pinned literals, two completeness proofs); step 7, the harness (1,087 ok, 0 failed, 23,711 pending, the same on ELF, `--bounds`, aarch64 and PE; it fails as it should on a wrong constant and a flipped golden bit); gen.py now reads the spec under its argument. Next: part 3, steps 8–10 | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
 | M1 Foundation | ⏳ | — | 0 of 18 (error 11, math 7) | — | |
 | M2 Scalar models | ⏳ | — | 0 of 109 unit (+ integration rows) | — | |
 | M3 Social networks | ⏳ | — | 0 of 62 unit | — | |

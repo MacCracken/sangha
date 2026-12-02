@@ -25,6 +25,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   aarch64 and PE); the reference tooling (`scripts/oracle/`: the format-1 codec, the MPFR binding, the Rust-source
   reader, `gen.py`, the independent `validate.py`); the first golden modules (`constants`, `lcg`, `math`: 24,788
   rows); the CI `reference` job (Python and MPFR, no Rust); `docs/development/port-parity.md`.
+- M0 part 2b: `src/constants.cyr`, generated from the Rust text (8 consts, 10 pinned inline literals, every
+  exponent-notation literal proved covered) and checked by `validate.py`; the parity harness (`tests/parity.tcyr`,
+  `tests/parity_core.cyr`, `tests/ulp.cyr`), replaying the corpus on x86_64, aarch64 and PE.
 
 ### Changed
 

@@ -95,4 +95,40 @@ be this machine's 4.2.2. A header recording 4.2.1 passes both.
 Not yet: `exact.py` (each row's distance from the exact answer) arrives at M1 with the first module rows. For the
 class-C and class-A rows of part 2a the distance is 0 by construction (one correctly rounded operation, or exact);
 the `midpoint` and `sum` rows round more than once, and their distance is the first thing it will report.
+
+## 2. Generated constants and the parity harness (M0 steps 6–7, part 2b, 2026-12-02)
+
+**`src/constants.cyr`** is written by `gen.py` from the Rust text. It holds 8 `const` items and 10 inline literals:
+the core tolerance's `1e-9`, the endowment check's `1e-9` and `1e-15`, the SIS sum's `1e-6`, the Lcg's multiplier
+and increment, the default seed 42 (both call sites read, and required to agree), the clustering mask limit 64, the
+prisoner's dilemma's eight cells, and `f64::EPSILON`. Each literal comes from a pinned snippet that must occur
+exactly once in the source, or generation stops. f64s are written positionally from their shortest round-trip
+digits; the infinities as `±1.0 / 0.0`.
+
+Two completeness proofs, one in each model:
+- every `const` item has a row;
+- every exponent-notation float literal in the library code is a pinned row's value. The scan found 4: the plan
+  listed 2, and the endowment check's two were not on it.
+
+A mutation test added `* 1e-3` to a scratch copy of `group.rs`; both models refused it. validate.py also refuses a
+wrong value in the constants file and any `.cr.tsv` correction file.
+
+The test found a defect, now fixed: `gen.py --check` read the spec beside the script rather than under its root
+argument, so the scratch copy's change went unseen. `rustsrc.set_root` now takes the argument.
+
+**The harness** (`tests/parity.tcyr`, with rasayan's `parity_core.cyr` and `ulp.cyr`). `ulp.cyr` is unchanged;
+`parity_core.cyr` differs only in its header and summary line. rasayan's corrected-oracle path stays inert: no
+`.cr.tsv` exists or may exist. At M0 it answers the `const` and `literal` rows from `src/constants.cyr`, and
+`f64::sqrt` and `f64::abs` from the IEEE builtins.
+
+| Target | Result |
+|---|---|
+| x86_64 ELF (`cyrius test`) | 1,087 ok, 0 failed, 0 measured, 23,711 pending, 0 accepted |
+| x86_64 ELF, bounds-checked (`--bounds`) | the same |
+| aarch64 (`--aarch64`, qemu) | the same |
+| x86_64 PE (`--win`, wine) | the same |
+
+`sqrt` matches the accurate value on all 1,029 rows on every target, so the builtin is the IEEE correctly rounded
+`sqrt` everywhere, as port plan §7.1 assumed. The harness fails when it should: on a scratch copy with one constant
+changed and one golden `sqrt` bit flipped, it reported both rows and exited 2, one per failing module.
 `cr_verify.py` (the vendored primitives against MPFR) arrives at M1 with the vendoring (ADR-006).

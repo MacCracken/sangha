@@ -16,4 +16,4 @@ output = "build/sangha"
 stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math"]
 
 [test]
-stdlib = ["assert", "bench"]
+stdlib = ["assert", "bench", "overflow"]

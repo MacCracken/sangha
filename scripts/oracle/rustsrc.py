@@ -16,6 +16,13 @@ SRC = ROOT / "rust-old" / "src"
 M64 = (1 << 64) - 1
 
 
+def set_root(root):
+    """Read the spec under `root` (gen.py's argument) rather than beside this file."""
+    global ROOT, SRC
+    ROOT = pathlib.Path(root).resolve()
+    SRC = ROOT / "rust-old" / "src"
+
+
 def modules():
     """The library's source files, by module name, in name order."""
     return sorted(p.stem for p in SRC.glob("*.rs"))
@@ -255,3 +262,61 @@ def _typed(ty, v):
             raise SystemExit(f"rustsrc: {v!r} does not fit {ty}")
         return tuple(_typed(t, x) for t, x in zip(parts, v))
     raise SystemExit(f"rustsrc: no constant type {ty}")
+
+
+# ── pinned literals ──
+
+STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+EXP_FLOAT_RE = re.compile(r"(?<![\w.])\d[\d_]*(?:\.\d[\d_]*)?[eE][+-]?\d+(?:_?f64)?\b")
+
+
+def require(module, snippet):
+    """Stop unless `snippet` occurs exactly once in the module's library text (comments removed, whitespace runs
+    collapsed). Returns the snippet as compared."""
+    flat = " ".join(library(module).split())
+    want = " ".join(snippet.split())
+    if flat.count(want) != 1:
+        raise SystemExit(f"rustsrc: {module}.rs: the pinned snippet {snippet!r} occurs {flat.count(want)} times")
+    return want
+
+
+def pinned(module, snippet, literal):
+    """The value of `literal` inside `snippet`, which must occur exactly once in the module's library text, with
+    `literal` exactly once inside it."""
+    want = require(module, snippet)
+    if want.count(literal) != 1:
+        raise SystemExit(f"rustsrc: {literal!r} is not exactly once in {snippet!r}")
+    return _number(literal)
+
+
+def exponent_literals(module):
+    """Every float literal written with an exponent in the module's library code (outside strings and `const`
+    items): the forms the Cyrius lexer can't read, each of which must be pinned (the completeness proof)."""
+    code = STRING_RE.sub('""', library(module))
+    code = CONST_RE.sub("", code)
+    return EXP_FLOAT_RE.findall(code)
+
+
+def doc_paragraph(module, item_re):
+    """The first paragraph of the `///` doc comment above the first line matching `item_re`, or []."""
+    lines = text(module).split("\n")
+    at = next((k for k, line in enumerate(lines) if re.search(item_re, line)), None)
+    if at is None:
+        raise SystemExit(f"rustsrc: {module}.rs: no line matches {item_re!r}")
+    docs = []
+    k = at
+    while k > 0:
+        k -= 1
+        s = lines[k].strip()
+        if s.startswith("#["):
+            continue
+        if not s.startswith("///"):
+            break
+        docs.append(s[3:].strip())
+    docs.reverse()
+    para = []
+    for d in docs:
+        if not d:
+            break
+        para.append(d)
+    return para

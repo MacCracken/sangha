@@ -9,7 +9,9 @@ of rust-old/src (brace-depth scoping and Python's `ast` for constant expressions
 indentation and recursive descent), its own MPFR binding (fresh variables per call, `mpfr_check_range` before
 `mpfr_subnormalize`), and its own statements of Rust 1.100's f64 semantics and of the Lcg. The golden outputs must be
 exactly the recomputed ones (a NaN matches any NaN, as in class A); every function must have a model; the constants
-must cover every `const` item of the source. Exit 0 when every row agrees, 1 otherwise.
+must cover every `const` item of the source, the `literal` rows every exponent-notation literal, and
+src/constants.cyr must hold every one of those values under its Cyrius name (a name table stated here); no
+`*.cr.tsv` correction file may exist. Exit 0 when every row agrees, 1 otherwise.
 """
 import ast
 import ctypes
@@ -264,6 +266,156 @@ def const_tokens(ty, value):
     raise ValueError(f"validate: unsupported constant type {ty}")
 
 
+# ── the inline literals, read independently ──
+
+def lib_text(module):
+    """The library part of a source file (before its `#[cfg(test)]`), `//` comments dropped, whitespace collapsed."""
+    text = (SRC / f"{module}.rs").read_text()
+    text = text[:text.find("\n#[cfg(test)]")] if "\n#[cfg(test)]" in text else text
+    return " ".join(re.sub(r"//[^\n]*", "", text).split())
+
+
+def one(module, pattern):
+    """The single match of `pattern` in a module's library text (a second or missing match is an error)."""
+    hits = re.findall(pattern, lib_text(module))
+    if len(hits) != 1:
+        raise ValueError(f"validate: {module}.rs: {pattern!r} matches {len(hits)} times")
+    return hits[0]
+
+
+def rust_float(t):
+    return float(t.replace("_", "").removesuffix("f64"))
+
+
+def rust_int(t):
+    return int(t.replace("_", ""))
+
+
+def literal_value(site):
+    if site == "coalition::is_core_stable::tolerance_scale":
+        return rust_float(one("coalition", r"let tolerance = ([\d.eE+-]+) \* grand_value"))
+    if site == "coordination::public_goods_round::endowment_rel":
+        return rust_float(one("coordination", r"game\.endowment \* \(1\.0 \+ ([\d.eE+-]+)\)"))
+    if site == "coordination::public_goods_round::endowment_abs":
+        return rust_float(one("coordination", r"\(1\.0 \+ [\d.eE+-]+\) \+ ([\d.eE+-]+) \{"))
+    if site == "contagion::SisState::new::sum_tolerance":
+        return rust_float(one("contagion", r"\(total - 1\.0\)\.abs\(\) > ([\d.eE+-]+) \{"))
+    if site == "math::Lcg::next_u64::multiplier":
+        return rust_int(one("math", r"\.wrapping_mul\(([\d_]+)\)"))
+    if site == "math::Lcg::next_u64::increment":
+        return rust_int(one("math", r"\.wrapping_add\(([\d_]+)\)"))
+    if site == "network::default_seed":
+        a = rust_int(one("network", r"watts_strogatz_with_seed\(n, k, beta, (\d+)\)"))
+        b = rust_int(one("network", r"barabasi_albert_with_seed\(n, m, (\d+)\)"))
+        if a != b:
+            raise ValueError(f"validate: the two default seeds differ: {a}, {b}")
+        return a
+    if site == "network::local_clustering::mask_limit":
+        return rust_int(one("network", r"if k <= (\d+) \{ let mut seen = 0u64;"))
+    if site == "game_theory::prisoners_dilemma::payoffs":
+        body = one("game_theory", r"pub fn prisoners_dilemma\(\) -> PayoffMatrix \{(.*?)\} \}")
+        cells = re.findall(r"\(([\d.]+), ([\d.]+)\)", body)
+        return [float(x) for pair in cells for x in pair]
+    if site == "std::f64::EPSILON":
+        return 2.0 ** -52
+    raise KeyError(site)
+
+
+def exponent_literals_in_source():
+    """{module: [literal]} for every exponent-notation float literal in library code, outside strings and consts."""
+    out = {}
+    for path in sorted(SRC.glob("*.rs")):
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', lib_text(path.stem))
+        code = re.sub(r"\bconst [A-Z][A-Z0-9_]*\s*:[^;]*;", "", code)
+        found = re.findall(r"(?<![\w.])[0-9][0-9_]*(?:\.[0-9_]+)?[eE][+-]?[0-9]+", code)
+        if found:
+            out[path.stem] = sorted(found)
+    return out
+
+
+# The Cyrius name of every constants.tsv row (stated here, not derived from gen.py's rule).
+CYRIUS_NAMES = {
+    "coalition::MAX_PLAYERS": ["_SNG_MAX_PLAYERS"],
+    "contagion::power_iteration::MAX_ITER": ["_SNG_POWER_ITERATION_MAX_ITER"],
+    "contagion::power_iteration::TOL": ["_SNG_POWER_ITERATION_TOL"],
+    "math::next_f64::SCALE": ["_SNG_NEXT_F64_SCALE"],
+    "network::UNREACHED": ["_SNG_UNREACHED"],
+    "network::SMALL_NEIGHBORHOOD": ["_SNG_SMALL_NEIGHBORHOOD"],
+    "network::DUNBAR_LAYERS": ["SNG_DUNBAR_LAYERS"],
+    "trust::trust_propagation::UNSEEN": ["_SNG_TRUST_PROPAGATION_UNSEEN_0", "_SNG_TRUST_PROPAGATION_UNSEEN_1"],
+    "coalition::is_core_stable::tolerance_scale": ["_SNG_CORE_TOLERANCE_SCALE"],
+    "coordination::public_goods_round::endowment_rel": ["_SNG_ENDOWMENT_REL_TOLERANCE"],
+    "coordination::public_goods_round::endowment_abs": ["_SNG_ENDOWMENT_ABS_TOLERANCE"],
+    "contagion::SisState::new::sum_tolerance": ["_SNG_SIS_SUM_TOLERANCE"],
+    "math::Lcg::next_u64::multiplier": ["_SNG_LCG_MULTIPLIER"],
+    "math::Lcg::next_u64::increment": ["_SNG_LCG_INCREMENT"],
+    "network::default_seed": ["_SNG_DEFAULT_SEED"],
+    "network::local_clustering::mask_limit": ["_SNG_CLUSTERING_MASK_LIMIT"],
+    "game_theory::prisoners_dilemma::payoffs": ["_SNG_PRISONERS_DILEMMA"],
+    "std::f64::EPSILON": ["_SNG_F64_EPSILON"],
+}
+
+
+def cyrius_constants():
+    """{name: value} from src/constants.cyr: `const N = <int | decimal | ±1.0 / 0.0>;` and
+    `var N: T[k] = {…};` (decimals read with Python's correctly rounded float())."""
+    vals = {}
+    for line in (ROOT / "src" / "constants.cyr").read_text().split("\n"):
+        m = re.fullmatch(r"const (\w+) = (.+);", line)
+        a = re.fullmatch(r"var (\w+): (i64|f64)\[(\d+)\] = \{(.*)\};", line)
+        if m:
+            text = m.group(2)
+            if text in ("1.0 / 0.0", "-1.0 / 0.0"):
+                vals[m.group(1)] = math.inf if text[0] != "-" else -math.inf
+            elif re.fullmatch(r"-?\d+", text):
+                vals[m.group(1)] = int(text)
+            elif re.fullmatch(r"-?\d+\.\d+", text):
+                vals[m.group(1)] = float(text)
+            else:
+                raise ValueError(f"validate: src/constants.cyr: unreadable value {text!r}")
+        elif a:
+            items = [x.strip() for x in a.group(4).split(",")]
+            if len(items) != int(a.group(3)):
+                raise ValueError(f"validate: src/constants.cyr: {a.group(1)} has {len(items)} items")
+            vals[a.group(1)] = [float(x) if a.group(2) == "f64" else int(x) for x in items]
+            if vals.get(a.group(1) + "_LEN", len(items)) != len(items):
+                raise ValueError(f"validate: src/constants.cyr: {a.group(1)}_LEN disagrees")
+        elif line.startswith(("const ", "var ")):
+            raise ValueError(f"validate: src/constants.cyr: unreadable line {line!r}")
+    return vals
+
+
+def flat_tokens(value):
+    if isinstance(value, float):
+        return [f"f:{to_bits(value):016x}"]
+    if isinstance(value, int):
+        return [f"i:{as_i64(value)}"]
+    return [f"v:{len(value)}"] + [t for x in value for t in flat_tokens(x)]
+
+
+def check_constants_file(rows):
+    """Every constants.tsv row's value, read back from src/constants.cyr under its Cyrius name(s)."""
+    errs = []
+    vals = cyrius_constants()
+    used = set()
+    for key, outs in rows:
+        names = CYRIUS_NAMES.get(key)
+        if names is None:
+            errs.append(f"src/constants.cyr: no Cyrius name for {key}")
+            continue
+        if len(names) == 1:
+            got = flat_tokens(vals.get(names[0], []))
+        else:
+            got = [f"v:{len(names)}"] + [t for n in names for t in flat_tokens(vals.get(n, []))]
+        used.update(names)
+        if got != outs:
+            errs.append(f"src/constants.cyr: {names} = {got}, golden {outs}")
+    extra = {n for n in vals if not n.endswith("_LEN")} - used
+    if extra:
+        errs.append(f"src/constants.cyr: names no golden row pins: {sorted(extra)}")
+    return errs
+
+
 # ── rows ──
 
 def f_tok(x):
@@ -286,6 +438,8 @@ def model(fn, ins, consts):
         path = ins[0][2:]
         ty, expr = consts[path]
         return const_tokens(ty, eval_rust_expr(expr))
+    if fn == "literal":
+        return flat_tokens(literal_value(ins[0][2:]))
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]
@@ -343,6 +497,7 @@ def check_module(name, consts):
         errs.append(f"{name}: header says {head[4]!r}, file has {len(rows)} rows")
     bad = 0
     const_seen = set()
+    const_rows = []
     for k, row in enumerate(rows, start=6):
         cols = row.split("\t")
         if len(cols) != 5 or cols[1] not in ("A", "B", "C", "D", "T"):
@@ -354,6 +509,8 @@ def check_module(name, consts):
         outs = [] if outs == ["-"] else outs
         if fn == "const":
             const_seen.add(ins[0][2:])
+        if fn in ("const", "literal"):
+            const_rows.append((ins[0][2:], outs))
         want = model(fn, ins, consts)
         if want is None:
             errs.append(f"{name}:{k}: no model for {fn}")
@@ -362,12 +519,25 @@ def check_module(name, consts):
             bad += 1
             if bad <= 5:
                 errs.append(f"{name}:{k}: {fn} {cols[2]}: golden {cols[3][:120]} model {' '.join(want)[:120]}")
-    if name == "constants" and const_seen != set(consts):
-        errs.append(f"constants: rows cover {sorted(const_seen)}, the source has {sorted(consts)}")
+    if name == "constants":
+        if const_seen != set(consts):
+            errs.append(f"constants: rows cover {sorted(const_seen)}, the source has {sorted(consts)}")
+        # Every exponent-notation literal of the source is a pinned literal row's value.
+        pinned = sorted(to_bits(tok_f(o[0])) for k, o in const_rows if k not in consts and o[0].startswith("f:"))
+        for module, lits in exponent_literals_in_source().items():
+            for lit in lits:
+                if to_bits(rust_float(lit)) not in pinned:
+                    errs.append(f"constants: {module}.rs's literal {lit} has no literal row")
+        errs.extend(check_constants_file(const_rows))
     return bad + (len(errs) if bad == 0 else 0), len(rows), errs
 
 
 def main():
+    corrections = sorted(p.name for p in GOLDEN.glob("*.cr.tsv"))
+    if corrections:
+        print(f"validate: correction files exist ({', '.join(corrections)}): ADR-004 has the accurate value as the"
+              " reference, so no golden row is ever corrected after the fact")
+        return 1
     consts, count = source_consts()
     if len(consts) != count:
         print(f"validate: {count} const items, {len(consts)} distinct paths")

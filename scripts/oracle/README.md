@@ -26,8 +26,13 @@ Always run with `-I -B`: `-I` keeps the working directory off the import path, a
   `const` item, and a constant evaluator for exactly the forms sangha uses. Anything else stops the generator.
 - **`gen.py`** — the generator: each module's input vectors and their accurate outputs. `--check` compares bytes.
 - **`validate.py`** — an independent model of every row: its own token reader, its own reader of the Rust source
-  (brace-depth scoping, Python's `ast`), its own MPFR binding, its own statement of Rust's f64 semantics and of the
-  `Lcg`. It shares no code with gen.py. Two readings agreeing at 0 ulp is the proof (ADR-004).
+  (brace-depth scoping, Python's `ast`, its own regexes for the literal sites), its own MPFR binding, its own
+  statement of Rust's f64 semantics and of the `Lcg`. It shares no code with gen.py. Two readings agreeing at 0 ulp
+  is the proof (ADR-004). It also reads `src/constants.cyr` back under its own name table, and fails if a `.cr.tsv`
+  correction file exists.
+
+gen.py also writes **`src/constants.cyr`** (port plan §4 step 6): every constant row's value under its Cyrius name,
+f64s as positional decimals.
 
 ## Format 1
 
@@ -61,11 +66,11 @@ statement (with the MPFR version), the regenerate command, the column names, and
 
 A zero must carry the reference's sign in every class.
 
-## Modules (M0 part 2a)
+## Modules (M0 parts 2a, 2b)
 
 | Module | Rows | What |
 |---|---|---|
-| `constants` | 8 | every `const` item of `rust-old/src` (class A), with a completeness proof: the rows are checked against an independent count of `const` items, in gen.py and again in validate.py |
+| `constants` | 18 | every `const` item of `rust-old/src` (8 `const` rows) and the inline literals the port needs by name (10 `literal` rows, each read from a pinned snippet), class A. Two completeness proofs: every `const` item and every exponent-notation float literal of the library code has a row, in gen.py and again in validate.py |
 | `lcg` | 262 | the `Lcg` of `src/math.rs` (P10): 40 seeds × 256 raw words, 40 × 32 `next_f64`, 16 seeds × 11 moduli × 32 `next_index`, and FNV-1a digests of 10⁶ words for 6 seeds. A u64 word is an `i:` token of its i64 bits |
 | `math` | 24,518 | `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C) at special values, sangha's argument ranges (the jury's log-factorials and terms, conformity's `exp(−0.5 n)`, the discount's `expm1(n · log1p(δ − 1))`, δⁿ on both sides of 0.5) and seeded grids; `sqrt`, `abs`, `max`, `min`, `clamp`, `total_cmp` (A); `midpoint` and the −0.0-seeded `sum` (B) |
 

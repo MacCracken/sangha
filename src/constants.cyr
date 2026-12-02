@@ -1,0 +1,93 @@
+# sangha — constants
+#
+# GENERATED from sangha 1.1.0's source (rust-old/, the functional spec, read as text) by
+# scripts/oracle/gen.py. Do not edit: regenerate with `python3 -I -B scripts/oracle/gen.py --write .`.
+# Checked by scripts/oracle/validate.py; every value is pinned by tests/golden/constants.tsv and replayed by
+# tests/parity.tcyr.
+#
+# Each f64 is the shortest decimal that round-trips to the source's value, written positionally: the Cyrius
+# lexer has no exponent notation, and its decimal literals are correctly rounded.
+#
+# Names: a `pub const NAME` is SNG_NAME; a private top-level const is _SNG_NAME; a const inside a fn is
+# _SNG_<FN>_<NAME>; a tuple's elements get _0, _1; an array is a `var` with its length as <NAME>_LEN. An
+# inline literal the port needs by name (pinned in gen.py) has the name given there.
+
+# Largest supported player count (`2^20` coalition values, 8 MiB).
+# Rust: coalition::MAX_PLAYERS (private)
+const _SNG_MAX_PLAYERS = 20;
+
+# `1000`, inside `power_iteration` (no doc comment).
+# Rust: contagion::power_iteration::MAX_ITER (private)
+const _SNG_POWER_ITERATION_MAX_ITER = 1000;
+
+# `1e-10`, inside `power_iteration` (no doc comment).
+# Rust: contagion::power_iteration::TOL (private)
+const _SNG_POWER_ITERATION_TOL = 0.0000000001;
+
+# `1.0 / (1u64 << 53) as f64`, inside `next_f64` (no doc comment).
+# Rust: math::next_f64::SCALE (private)
+const _SNG_NEXT_F64_SCALE = 0.00000000000000011102230246251565;
+
+# Sentinel distance for nodes a BFS has not reached.
+# Rust: network::UNREACHED (private)
+const _SNG_UNREACHED = -1;
+
+# Largest adjacency list that [`local_clustering`] handles with a direct
+# pair test rather than sort + binary search.
+# Rust: network::SMALL_NEIGHBORHOOD (private)
+const _SNG_SMALL_NEIGHBORHOOD = 16;
+
+# Dunbar's number layers: typical social group sizes.
+# Rust: sangha::network::DUNBAR_LAYERS
+var SNG_DUNBAR_LAYERS: i64[4] = {5, 15, 50, 150};
+const SNG_DUNBAR_LAYERS_LEN = 4;
+
+# Element 0 of `(f64::NEG_INFINITY, f64::INFINITY)`, inside `trust_propagation`.
+# Rust: trust::trust_propagation::UNSEEN (private)
+const _SNG_TRUST_PROPAGATION_UNSEEN_0 = -1.0 / 0.0;
+
+# Element 1 of `(f64::NEG_INFINITY, f64::INFINITY)`, inside `trust_propagation`.
+# Rust: trust::trust_propagation::UNSEEN (private)
+const _SNG_TRUST_PROPAGATION_UNSEEN_1 = 1.0 / 0.0;
+
+# `is_core_stable`: the tolerance is this times max(1, |v(N)|, sum |a_i|).
+# Rust: coalition::is_core_stable::tolerance_scale (inline literal)
+const _SNG_CORE_TOLERANCE_SCALE = 0.000000001;
+
+# `public_goods_round`: a contribution may exceed the endowment by this relative amount...
+# Rust: coordination::public_goods_round::endowment_rel (inline literal)
+const _SNG_ENDOWMENT_REL_TOLERANCE = 0.000000001;
+
+# ... plus this absolute amount.
+# Rust: coordination::public_goods_round::endowment_abs (inline literal)
+const _SNG_ENDOWMENT_ABS_TOLERANCE = 0.000000000000001;
+
+# `SisState::new`: s + i may differ from 1 by at most this.
+# Rust: contagion::SisState::new::sum_tolerance (inline literal)
+const _SNG_SIS_SUM_TOLERANCE = 0.000001;
+
+# The Lcg's multiplier (Knuth's MMIX).
+# Rust: math::Lcg::next_u64::multiplier (inline literal)
+const _SNG_LCG_MULTIPLIER = 6364136223846793005;
+
+# The Lcg's increment (Knuth's MMIX).
+# Rust: math::Lcg::next_u64::increment (inline literal)
+const _SNG_LCG_INCREMENT = 1442695040888963407;
+
+# The seed of `watts_strogatz` and `barabasi_albert` (the unseeded entry points).
+# Rust: network::default_seed (inline literal)
+const _SNG_DEFAULT_SEED = 42;
+
+# `local_clustering`: up to this many neighbours, linked pairs are marked in a u64 mask.
+# Rust: network::local_clustering::mask_limit (inline literal)
+const _SNG_CLUSTERING_MASK_LIMIT = 64;
+
+# `prisoners_dilemma()`'s payoff cells, row-major (row = player 1's strategy, Cooperate then Defect), each
+# a (player 1, player 2) pair.
+# Rust: game_theory::prisoners_dilemma::payoffs (inline literal)
+var _SNG_PRISONERS_DILEMMA: f64[8] = {3.0, 3.0, 0.0, 5.0, 5.0, 0.0, 1.0, 1.0};
+const _SNG_PRISONERS_DILEMMA_LEN = 8;
+
+# Rust's `f64::EPSILON` (2^-52): collective's tie tests.
+# Rust: std::f64::EPSILON
+const _SNG_F64_EPSILON = 0.0000000000000002220446049250313;
