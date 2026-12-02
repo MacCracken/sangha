@@ -1,0 +1,335 @@
+# Probe 3 (port plan §4 step 9, P9, ADR-008): fallible allocation and checked sizes.
+#
+#   cyrius build scripts/probes/p3_alloc.cyr build/probes/p3_alloc && ./build/probes/p3_alloc
+#
+# sangha 1.1.0 reports an allocation it can't make as an error ("cannot allocate N elements"), never a panic, and
+# computes caller-sized products with checked arithmetic. In Cyrius `*?` exits the process and `vec_push` aborts, so
+# the port uses a checked-size helper and a counted wrapper around the freelist. This probe checks, exit 1 on any
+# failure:
+# - the checked size helpers at the overflow edges (n^2 for Condorcet at n = 3037000499 and 3037000500, 2 * m * n
+#   for the Barabasi-Albert stubs, 2^20 * 8 for a 20-player game);
+# - the freelist refusing impossible requests with 0 (no abort): 2^40, 2^62 and 2^63 - 1 bytes, and a size <= 0;
+# - fault injection: the counted wrapper refuses its k-th allocation, for every k across a 50-node build; each refusal
+#   must surface as a refused build with every block it took freed;
+# - all-or-nothing add_edge: with the second reservation refused, both nodes' lists are exactly as before.
+# The adjacency is probe 2's form A (per-node arrays), the one ADR-008 takes.
+
+# ── output ──
+
+# Print a C string.
+fn p3_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# Print a signed integer in decimal.
+fn p3_dec(n) {
+    var buf[24];
+    var k = 23;
+    var neg = 0;
+    if (n < 0) { neg = 1; }
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n != 0) {
+        var d = n % 10;
+        if (d < 0) { d = 0 - d; }
+        store8(&buf + k, 48 + d);
+        k = k - 1;
+        n = n / 10;
+    }
+    if (neg == 1) {
+        store8(&buf + k, 45);
+        k = k - 1;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+# End a line.
+fn p3_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+var _p3_bad = 0;
+
+# Records one check: prints "p3: ok <what>" or "p3: FAILED <what> (got <got>, want <want>)".
+fn p3_check(what, got, want) {
+    if (got == want) {
+        p3_s("p3: ok ");
+        p3_s(what);
+        p3_nl();
+        return 0;
+    }
+    p3_s("p3: FAILED ");
+    p3_s(what);
+    p3_s(" (got ");
+    p3_dec(got);
+    p3_s(", want ");
+    p3_dec(want);
+    p3_s(")");
+    p3_nl();
+    _p3_bad = _p3_bad + 1;
+    return 0;
+}
+
+# ── checked sizes (pramana's _pmn_sz_add / _pmn_sz_mul) ──
+
+# a + b for sizes a, b >= 0, or -1 past 2^63 - 1 or for a negative operand.
+fn p3_add(a, b) {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a > 9223372036854775807 - b) { return 0 - 1; }
+    return a + b;
+}
+
+# a * b for sizes a, b >= 0, or -1 past 2^63 - 1 or for a negative operand.
+fn p3_mul(a, b) {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a == 0 || b == 0) { return 0; }
+    if (a > 9223372036854775807 / b) { return 0 - 1; }
+    return a * b;
+}
+
+# ── the counted allocator with fault injection ──
+
+var _p3_live = 0;
+var _p3_count = 0;
+var _p3_fail_at = 0 - 1;
+
+# A freelist block of `bytes`, counted while live; 0 when refused, or when this is the injected failure.
+fn p3_alloc(bytes) {
+    if (bytes <= 0) { return 0; }
+    if (_p3_count == _p3_fail_at) {
+        _p3_count = _p3_count + 1;
+        return 0;
+    }
+    _p3_count = _p3_count + 1;
+    var p = fl_alloc(bytes);
+    if (p != 0) { _p3_live = _p3_live + 1; }
+    return p;
+}
+
+# A zeroed counted block (the same injection).
+fn p3_calloc(bytes) {
+    var p = p3_alloc(bytes);
+    if (p == 0) { return 0; }
+    var k = 0;
+    while (k < bytes) {
+        store64(p + k, 0);
+        k = k + 8;
+    }
+    return p;
+}
+
+# Frees a counted block.
+fn p3_free(p) {
+    if (p != 0) {
+        fl_free(p);
+        _p3_live = _p3_live - 1;
+    }
+    return 0;
+}
+
+# ── probe 2's form A ──
+
+# A new graph of n nodes, or 0 when refused.
+fn a_new(n) {
+    var bytes = p3_mul(n, 24);
+    if (bytes < 0) { return 0; }
+    var h = p3_alloc(16);
+    if (h == 0) { return 0; }
+    var nodes = 0;
+    if (n > 0) {
+        nodes = p3_calloc(bytes);
+        if (nodes == 0) {
+            p3_free(h);
+            return 0;
+        }
+    }
+    store64(h, n);
+    store64(h + 8, nodes);
+    return h;
+}
+
+# Room for one more entry in node i's list: 0, or -1 (the list unchanged).
+fn a_reserve(h, i) {
+    var rec = load64(h + 8) + i * 24;
+    var len = load64(rec + 8);
+    var cap = load64(rec + 16);
+    if (len < cap) { return 0; }
+    var want = 4;
+    if (cap > 0) { want = p3_mul(cap, 2); }
+    var bytes = p3_mul(want, 16);
+    if (bytes < 0) { return 0 - 1; }
+    var data = p3_alloc(bytes);
+    if (data == 0) { return 0 - 1; }
+    var old = load64(rec);
+    var k = 0;
+    while (k < len * 2) {
+        store64(data + k * 8, load64(old + k * 8));
+        k = k + 1;
+    }
+    p3_free(old);
+    store64(rec, data);
+    store64(rec + 16, want);
+    return 0;
+}
+
+# Appends (b, w) to node i's list (room reserved).
+fn a_push(h, i, b, w) {
+    var rec = load64(h + 8) + i * 24;
+    var len = load64(rec + 8);
+    var at = load64(rec) + len * 16;
+    store64(at, b);
+    store64(at + 8, w);
+    store64(rec + 8, len + 1);
+    return 0;
+}
+
+# add_edge, all or nothing: 0, or -1.
+fn a_add(h, a, b, w) {
+    if (a_reserve(h, a) != 0) { return 0 - 1; }
+    if (a != b) {
+        if (a_reserve(h, b) != 0) { return 0 - 1; }
+    }
+    a_push(h, a, b, w);
+    if (a != b) { a_push(h, b, a, w); }
+    return 0;
+}
+
+# Node i's degree.
+fn a_deg(h, i) {
+    return load64(load64(h + 8) + i * 24 + 8);
+}
+
+# A digest of node i's entries (order and contents).
+fn a_digest(h, i) {
+    var rec = load64(h + 8) + i * 24;
+    var data = load64(rec);
+    var len = load64(rec + 8);
+    var d = len;
+    var k = 0;
+    while (k < len * 2) {
+        d = d * 1099511628211 + load64(data + k * 8);
+        k = k + 1;
+    }
+    return d;
+}
+
+# Frees the graph.
+fn a_drop(h) {
+    if (h == 0) { return 0; }
+    var n = load64(h);
+    var nodes = load64(h + 8);
+    var i = 0;
+    while (i < n) {
+        p3_free(load64(nodes + i * 24));
+        i = i + 1;
+    }
+    p3_free(nodes);
+    p3_free(h);
+    return 0;
+}
+
+var _p3_rng = 0;
+
+# A 50-node, three-edges-per-node build (probe 2's BA-like workload): the handle, or 0 when an allocation was
+# refused, in which case everything it took is freed.
+fn p3_build() {
+    var h = a_new(50);
+    if (h == 0) { return 0; }
+    _p3_rng = 7;
+    var v = 3;
+    while (v < 50) {
+        var j = 0;
+        while (j < 3) {
+            _p3_rng = _p3_rng * 6364136223846793005 + 1442695040888963407;
+            var t = (_p3_rng >> 33) % v;
+            if (a_add(h, v, t, 0x3FF0000000000000) != 0) {
+                a_drop(h);
+                return 0;
+            }
+            j = j + 1;
+        }
+        v = v + 1;
+    }
+    return h;
+}
+
+# Every check; the exit code is 1 if one failed.
+fn main() {
+    alloc_init();
+    # Checked sizes at the edges.
+    p3_check("n^2 at n = 3037000499 fits", p3_mul(3037000499, 3037000499), 9223372030926249001);
+    p3_check("n^2 at n = 3037000500 overflows", p3_mul(3037000500, 3037000500), 0 - 1);
+    p3_check("2^20 values * 8 bytes", p3_mul(1048576, 8), 8388608);
+    p3_check("2 * m * n stubs at the edge", p3_mul(p3_mul(2, 3), 1537228672809129301), 9223372036854775806);
+    p3_check("2 * m * n stubs past the edge", p3_mul(p3_mul(2, 3), 1537228672809129302), 0 - 1);
+    p3_check("a negative count", p3_mul(0 - 5, 8), 0 - 1);
+    p3_check("size sum past 2^63 - 1", p3_add(9223372036854775807, 1), 0 - 1);
+    p3_check("a_new(2^61) refused by the size check", a_new(2305843009213693952), 0);
+    # The freelist refuses impossible requests with 0.
+    p3_check("fl_alloc(2^40) refused", fl_alloc(1099511627776), 0);
+    p3_check("fl_alloc(2^62) refused", fl_alloc(4611686018427387904), 0);
+    p3_check("fl_alloc(2^63 - 1) refused", fl_alloc(9223372036854775807), 0);
+    p3_check("fl_alloc(0) refused", fl_alloc(0), 0);
+    p3_check("fl_alloc(-8) refused", fl_alloc(0 - 8), 0);
+    # Fault injection over a whole build: every allocation index in turn.
+    _p3_fail_at = 0 - 1;
+    _p3_count = 0;
+    var full = p3_build();
+    var total = _p3_count;
+    p3_check("an unfaulted build succeeds", full != 0, 1);
+    a_drop(full);
+    p3_check("no block live after the drop", _p3_live, 0);
+    var leaks = 0;
+    var refused = 0;
+    var k = 0;
+    while (k < total) {
+        _p3_fail_at = k;
+        _p3_count = 0;
+        var h = p3_build();
+        if (h == 0) { refused = refused + 1; } else { a_drop(h); }
+        if (_p3_live != 0) { leaks = leaks + 1; }
+        k = k + 1;
+    }
+    _p3_fail_at = 0 - 1;
+    p3_s("p3: fault injection at each of ");
+    p3_dec(total);
+    p3_s(" allocations: ");
+    p3_dec(refused);
+    p3_s(" builds refused, ");
+    p3_dec(leaks);
+    p3_s(" leaked");
+    p3_nl();
+    p3_check("every injected failure refuses the build", refused, total);
+    p3_check("no injected failure leaks a block", leaks, 0);
+    # All or nothing: node 1 has room, node 0's next entry needs a new block, and that allocation is refused.
+    var g = a_new(4);
+    a_add(g, 0, 2, 0x3FF0000000000000);
+    a_add(g, 0, 3, 0x3FF0000000000000);
+    a_add(g, 0, 1, 0x3FF0000000000000);
+    a_add(g, 0, 2, 0x3FF0000000000000);
+    var d0 = a_digest(g, 0);
+    var d1 = a_digest(g, 1);
+    _p3_count = 0;
+    _p3_fail_at = 0;
+    var r = a_add(g, 1, 0, 0x4000000000000000);
+    _p3_fail_at = 0 - 1;
+    p3_check("add_edge reports the refusal", r, 0 - 1);
+    p3_check("node 0's list unchanged", a_digest(g, 0) == d0, 1);
+    p3_check("node 1's list unchanged", a_digest(g, 1) == d1, 1);
+    p3_check("node 0 keeps degree 4", a_deg(g, 0), 4);
+    p3_check("node 1 keeps degree 1", a_deg(g, 1), 1);
+    a_drop(g);
+    p3_check("no block live at the end", _p3_live, 0);
+    p3_s("p3_alloc: done");
+    p3_nl();
+    if (_p3_bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

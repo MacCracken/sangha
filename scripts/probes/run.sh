@@ -3,10 +3,16 @@
 #
 #   bash scripts/probes/run.sh            # build every probe, run each on x86_64 ELF, aarch64 (qemu) and PE (wine)
 #
-# Each probe has a Python reference (scripts/probes/<probe>.py: Rust's semantics read from source text, nothing run in
-# Rust). A probe must build with no warning line on every target, print its "<probe>: done" line (a wine run can
-# truncate its output under load and still exit 0), and agree with its reference on every "= " line
-# (scripts/probes/compare.py: class A, a NaN matching any NaN). Targets run one at a time.
+# A probe must build with no warning line on every target, exit 0 and print its "<probe>: done" line (a wine run can
+# truncate its output under load and still exit 0). A probe with a Python reference (scripts/probes/<probe>.py:
+# Rust's semantics read from source text, nothing run in Rust) must also agree with it on every "= " line
+# (scripts/probes/compare.py: class A, a NaN matching any NaN); one without checks its own claims and exits 1 when
+# one fails. Targets run one at a time.
+#   p1_math       the math check (step 4)                        reference
+#   p2_adjacency  the adjacency representation (ADR-008)          self-checking; its timings mean something on ELF
+#   p3_alloc      fallible allocation, checked sizes, injection   self-checking
+#   p4_sort       f64 total-order sort and select, integer sort   reference
+#   p5_u128       u128 sums and their conversion to f64           reference
 # Everything is written under build/probes/ (gitignored), never /tmp.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,11 +21,15 @@ OUT=build/probes
 mkdir -p "$OUT"
 FAILED=()
 
-for p in p1_math; do
-    if ! python3 -I -B "scripts/probes/$p.py" > "$OUT/$p.ref" 2> "$OUT/$p.ref.err"; then
-        cat "$OUT/$p.ref.err"
-        FAILED+=("reference $p")
-        continue
+for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128; do
+    ref=0
+    if [ -f "scripts/probes/$p.py" ]; then
+        ref=1
+        if ! python3 -I -B "scripts/probes/$p.py" > "$OUT/$p.ref" 2> "$OUT/$p.ref.err"; then
+            cat "$OUT/$p.ref.err"
+            FAILED+=("reference $p")
+            continue
+        fi
     fi
     for t in elf aarch64 pe; do
         case $t in
@@ -41,7 +51,9 @@ for p in p1_math; do
             FAILED+=("run $p ($t): exit $rc, $(wc -l < "$OUT/$p-$t.out") lines")
             continue
         fi
-        if python3 -I -B scripts/probes/compare.py "$OUT/$p-$t.out" "$OUT/$p.ref" > "$OUT/$p-$t.cmp"; then
+        if [ "$ref" -eq 0 ]; then
+            echo "$p ($t): its own checks pass"
+        elif python3 -I -B scripts/probes/compare.py "$OUT/$p-$t.out" "$OUT/$p.ref" > "$OUT/$p-$t.cmp"; then
             echo "$p ($t): $(tail -1 "$OUT/$p-$t.cmp" | sed 's/^compare: //')"
         else
             cat "$OUT/$p-$t.cmp"

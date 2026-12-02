@@ -13,7 +13,7 @@ output = "build/sangha"
 # Every stdlib module the code uses must be listed: an unlisted one resolves silently from the toolchain.
 # The scaffold's list until M1, which sets the library's own (port plan §4 step 3).
 [deps]
-stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math"]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math", "freelist"]
 
 [test]
 stdlib = ["assert", "bench", "overflow"]

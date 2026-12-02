@@ -132,3 +132,90 @@ argument, so the scratch copy's change went unseen. `rustsrc.set_root` now takes
 `sqrt` everywhere, as port plan §7.1 assumed. The harness fails when it should: on a scratch copy with one constant
 changed and one golden `sqrt` bit flipped, it reported both rows and exited 2, one per failing module.
 `cr_verify.py` (the vendored primitives against MPFR) arrives at M1 with the vendoring (ADR-006).
+
+## 3. Probes 2–5 (M0 step 9, part 3a, 2026-12-02)
+
+All are run by `scripts/probes/run.sh` on x86_64 ELF, aarch64 (qemu) and PE (wine): each builds warning-free and
+passes on all three. The timings below are ELF, under a shared machine's load (7–9), and are measured, not gated.
+
+### Probe 2: the adjacency representation (`p2_adjacency.cyr`; ADR-008 amendment)
+
+Two forms on the freelist, the same operations:
+- **A, per-node arrays:** one `{data, len, cap}` record per node; 16-byte entries in a block that starts at 4
+  entries and doubles.
+- **B, packed chains:** one entry array for the graph, `{neighbour, weight, next}`, with per-node head, tail and
+  degree words.
+
+`add_edge` is all-or-nothing in both (room is reserved before anything is written).
+
+| Pinned, two runs | A | B |
+|---|---|---|
+| build, BA-like (n = 10⁴, m = 3; 20 builds) | 4.4 ms | 5.4–5.6 ms |
+| build, ring (n = 10⁴, k = 10) | 7.3–7.4 ms | 8.2–9.0 ms |
+| BFS, BA-like (50 sources) | 0.90 ms | 1.33–1.37 ms |
+| BFS, ring | 0.78–0.79 ms | 0.90 ms |
+| build + drop, n = 50, m = 3 (10⁵ cycles) | 20 µs | 44 µs |
+
+The two forms agree on every BFS: the same distance sums (2,532,386 and 250,200,000) and the same visit-order hash.
+After 10³ warm-up cycles, 10⁵ build/drop cycles left the bump heap, the freelist arena (chunk and position) and the
+live-block count unchanged, for both forms and on all three targets. **A is taken.**
+
+The first run had two flaws of the probe's own, fixed before the numbers above:
+- the soak's timer was created after the heap reading, which showed a spurious "+72 B";
+- A's BFS called a function per neighbour while B's loop was inline, which made A look 2× slower on the ring.
+
+### Probe 3: fallible allocation and checked sizes (`p3_alloc.cyr`; ADR-008 amendment)
+
+24 checks, all pass:
+- **The checked helpers:**
+  - n² fits at n = 3,037,000,499 and is −1 at 3,037,000,500;
+  - `2 · m · n` is exact at the 2⁶³ − 1 edge and −1 one step past it;
+  - a negative count, and a sum past 2⁶³ − 1, are refused.
+- **The freelist:** `fl_alloc` returns 0 for 2⁴⁰, 2⁶², 2⁶³ − 1, 0 and −8 bytes, on every target (Linux's overcommit
+  heuristic refuses 2⁴⁰).
+- **Fault injection:** a counted wrapper refuses its k-th allocation, for each k of the 87 a 50-node build makes.
+  Every build is refused, and none leaks a block.
+- **`add_edge` all-or-nothing:** with node 1 having room and node 0 needing a new block that is refused, it returns −1,
+  and both lists' digests and degrees are unchanged.
+
+### Probe 4: sorting and selection by total order (`p4_sort.cyr`, reference `p4_sort.py`)
+
+sangha sorts f64 by `total_cmp`, under which equal elements have equal bits. Any correct sort therefore gives one
+sequence and needs no stability rule; pramana's `sort.cyr` orders by `<` and needs one. So the stand-in is sangha's
+own:
+- a merge sort (insertion-sorted runs of 24) on the key `w ^ ((w >>> 63) >> 1)`;
+- a median-of-three quickselect on a copy of the keys;
+- the same merge sort on plain integers for the `usize` neighbour lists.
+
+78 lines identical to Python's `sorted` on all three targets: digests of 12 sorted arrays (0 to 10⁶ elements), their
+k-th elements, and 12 integer sorts. The arrays mix ±0, NaNs of both signs, ±∞, subnormals and many duplicates.
+Timings: 10⁶ f64 sorted in **610 ms** (a call and two key computations per comparison: slow, and noted for M2's Gini
+and Lorenz port, whose benchmarks are 100 and 1,000 elements); a median selected in 23 ms.
+
+### Probe 5: u128 sums and their conversion to f64 (`p5_u128.cyr`, reference `p5_u128.py`)
+
+`average_path_length`'s u128 totals are two words:
+- **Addition** carries through an unsigned compare: `(a ^ 2⁶³) < (b ^ 2⁶³)`.
+- **`as f64`** is written out. Below 2⁶³ it is `f64_from` (already round to nearest, ties to even). Above, it keeps the
+  top 53 bits, compares the rest with half an ulp, and writes the exponent and fraction as bits.
+
+337 lines identical to Python's `float(int)` on all three targets:
+- 33 fixed cases (every tie at 2⁵⁴, 2⁶³ and 2⁶⁴, 2¹⁰⁰ and its ties, 2¹²⁷ and 2¹²⁸ − 1);
+- 300 random 128-bit values;
+- four carrying sums of up to 10⁶ words, with the mean `total / pairs`.
+
+## 4. The gates and the three-target baseline (M0 step 8, part 3a, 2026-12-02)
+
+`scripts/gates.sh` (rasayan's six stages) runs every check one target at a time, with logs in `build/gates/`.
+First full run: **all steps exited 0, 80 s** (55 s of it the probes on three targets).
+
+- **Reference:** the MPFR self-checks, `gen.py --check` (10 s), `validate.py` (10 s).
+- **Build:** 0 warning lines.
+- **Parity:** one identical summary line on ELF, `--bounds`, PE and aarch64 (1,087 ok, 0 failed, 23,711 pending), and
+  identical per-function output.
+- **Hygiene:** bench, `fuzz --poison --bounds`, fmt/lint/doc per file (0 failures), vet, `deps --locked`, audit.
+- **The probes.**
+
+Six steps print SKIP with the milestone that brings their tooling: `cr_verify.py` and `exact.py` (M1); `distlib
+--check` (M1, `[lib]`); coverage (M1, the first public fn); the example (M7); `surface_parity.py` and
+`rust_test_ledger.py` (M1).

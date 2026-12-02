@@ -28,6 +28,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 - M0 part 2b: `src/constants.cyr`, generated from the Rust text (8 consts, 10 pinned inline literals, every
   exponent-notation literal proved covered) and checked by `validate.py`; the parity harness (`tests/parity.tcyr`,
   `tests/parity_core.cyr`, `tests/ulp.cyr`), replaying the corpus on x86_64, aarch64 and PE.
+- M0 part 3a: `scripts/gates.sh` (every check, one target at a time); probes 2–5. The adjacency is per-node arrays
+  (ADR-008 amended). The fallible-allocation pattern is checked sizes plus a counted, fault-injectable freelist
+  wrapper. Sorting is sangha's own total-order sort and select. The u128 path-length sum is two words with its own
+  round-to-nearest conversion.
 
 ### Changed
 

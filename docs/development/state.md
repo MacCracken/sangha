@@ -28,7 +28,9 @@ all"); ADR-004 records them.
 | M0 step 5 — reference tooling | 🟡 part 2a: `scripts/oracle/` (`golden.py`, `mpfr.py`, `rustsrc.py`, `gen.py`, `validate.py`, README); golden `constants` 8, `lcg` 262, `math` 24,518 rows (3.0 MB, committed); validate.py agrees on all 24,788 and catches seeded mutations; CI `reference` job. `exact.py` and `cr_verify.py` come at M1 |
 | M0 step 6 — generated constants | ✅ part 2b: `src/constants.cyr` from `gen.py` (8 `const` items, 10 inline literals from pinned snippets, every exponent-notation literal proved pinned); `validate.py` reads it back under its own name table; golden `constants` 18 rows |
 | M0 step 7 — parity harness | ✅ part 2b: `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr` (rasayan's); 1,087 rows ok, 0 failed, 23,711 pending (LCG and math until M1), identical on x86_64 ELF, `--bounds`, aarch64 and PE; `overflow` in `[test] stdlib` (29 deps locked) |
-| M0 steps 8–10 | ⏳ next (part 3): `scripts/gates.sh` and the three-target baselines, the probes, the upstream drafts |
+| M0 step 8 — gates and baselines | ✅ part 3a: `scripts/gates.sh` (rasayan's six stages): every step exits 0 in 80 s; six SKIPs name their milestone; the parity summary is one line on ELF, `--bounds`, PE and aarch64 |
+| M0 step 9 — probes | 🟡 part 3a: probes 2 (per-node arrays chosen, ADR-008 amended), 3 (checked sizes, the counted fault-injectable allocator), 4 (total-order sort and select), 5 (two-word u128 and its conversion), all green on three targets; `freelist` in `[deps] stdlib` (31 deps locked). Part 3b: probes 6–11 |
+| M0 step 10 — upstream drafts | ⏳ part 3b |
 | M1–M7 | ⏳ |
 
 ## Source
@@ -58,7 +60,8 @@ Nothing ported yet. `src/constants.cyr` is generated (M0 part 2b); `src/main.cyr
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probe 1 (1,173 lines, three targets).
+- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probes 1–5 on three targets (`scripts/probes/run.sh`);
+  `bash scripts/gates.sh` runs everything (80 s).
 - Golden corpus: 24,798 rows in 3 modules (`constants`, `lcg`, `math`). The parity harness (`tests/parity.tcyr`)
   replays them: 1,087 ok (every constant, `sqrt` and `abs`), 0 failed, 23,711 pending until M1.
 

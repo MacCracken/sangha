@@ -1,6 +1,8 @@
 # ADR-008: One Adjacency Type, a Scratch Pool, and Fallible Allocation
 
-**Status**: Accepted. The adjacency representation is settled at M0 probe 2 and recorded here as an amendment.
+**Status**: Accepted. **Amended 2026-12-02 (M0 part 3a):** the adjacency is per-node arrays (probe 2), and the
+allocation pattern is a counted wrapper over the freelist with a checked-size helper (probe 3); see the amendment
+at the end.
 **Date**: 2026-12-02
 
 ## Context
@@ -64,3 +66,37 @@ scratch per call: BFS queues, Brandes arrays, 2ⁿ subset sums, power-iteration 
 - **A CSR snapshot.** Reads are faster, but `add_edge` after a read means a rebuild; it stays open as an internal
   cache if probe 2's numbers call for it.
 - **Plain `alloc` per call.** Rejected: unbounded heap growth in long simulations.
+
+## Amendment, 2026-12-02 (M0 part 3a): probes 2 and 3
+
+**The representation is per-node arrays** (probe 2, `scripts/probes/p2_adjacency.cyr`; `port-parity.md` §3). Each
+node has a `{data, len, cap}` record in one table of n records. Its `(neighbour, weight bits)` entries (16 bytes each)
+live in a freelist block that starts at 4 entries, as Rust's `Vec` does, and doubles; the outgrown block is freed.
+`add_edge` reserves room in both lists before writing either. Probe 2 also built the alternative: one packed entry
+array with per-node insertion-ordered chains. The two agreed on every BFS (distance sums and visit order), but per-node
+arrays were faster on every workload (pinned, under load):
+
+| | per-node arrays | packed chains |
+|---|---|---|
+| build, BA-like (n = 10⁴, m = 3) | 4.4 ms | 5.4–5.6 ms |
+| build, ring (n = 10⁴, k = 10) | 7.3–7.4 ms | 8.2–9.0 ms |
+| BFS, BA-like | 0.90 ms | 1.33–1.37 ms |
+| BFS, ring | 0.78–0.79 ms | 0.90 ms |
+| build + drop, n = 50 | 20 µs | 44 µs |
+
+Both left the bump heap, the freelist arena and the live-block count unchanged over 10⁵ build/drop cycles, on x86_64,
+aarch64 and PE. Per-node arrays are also Rust's own shape (`Vec<Vec<(usize, f64)>>`), so the JSON codecs, the
+validated readers and the contagion functions' `adjacency` map onto them directly.
+
+**Allocation** (probe 3, `scripts/probes/p3_alloc.cyr`). The pattern:
+- size products and sums go through checked helpers that return −1 past 2⁶³ − 1 (pramana's `_pmn_sz_mul` /
+  `_pmn_sz_add`);
+- blocks come from `fl_alloc` through a counted wrapper. The wrapper is also the test hook: it can refuse its k-th
+  allocation.
+
+Results:
+- The freelist returns 0, never aborting, for 2⁴⁰, 2⁶² and 2⁶³ − 1 bytes and for sizes ≤ 0.
+- Refusing each of the 87 allocations of a 50-node build in turn refused the build every time, and leaked nothing.
+- With its second reservation refused, `add_edge` left both lists bit-for-bit as before.
+
+`freelist` (with `mmap`) joins `[deps] stdlib`.

@@ -1,0 +1,579 @@
+# Probe 2 (port plan §4 step 9, P8, ADR-008): the adjacency representation.
+#
+#   cyrius build scripts/probes/p2_adjacency.cyr build/probes/p2_adjacency && ./build/probes/p2_adjacency
+#
+# sangha's SocialNetwork.edges, TrustNetwork.relations and the contagion functions' `adjacency` are all
+# `Vec<Vec<(usize, f64)>>`: per node, a list of (neighbour, weight) in insertion order, an order the algorithms'
+# results depend on. Two Cyrius forms, both on the freelist (fl_alloc / fl_free; the bump heap never frees):
+# - A, per-node arrays: a table of n {data, len, cap} records; each node's entries (neighbour, weight bits: 16 bytes)
+#   in its own block, grown by doubling (the old block freed);
+# - B, packed chains: one entry array of {neighbour, weight bits, next} for the whole graph, grown by doubling, and
+#   per-node head, tail and degree words; a node's entries are a chain in insertion order.
+# Both make `add_edge` all-or-nothing: room for both entries is reserved before either is written, so a refused
+# allocation leaves the lists as they were (ADR-008; Rust's push would abort).
+#
+# Measured (lib/bench.cyr's clock), and checked (exit 1 if a claim fails):
+# - build time of a Barabási-Albert-like graph (n = 10^4, three edges per new node to earlier nodes drawn by the
+#   Lcg) and a ring lattice (n = 10^4, k = 10), 20 builds each;
+# - a BFS (a FIFO queue, neighbours in insertion order) from 50 sources: both forms must give the same distance sums
+#   and the same visit-order hash;
+# - a soak of 10^5 build/drop cycles of a 50-node, three-edges-per-node graph after 10^3 warm-up cycles: the bump heap
+#   (alloc_used), the freelist arena (its chunk and position) and the probe's count of live blocks must not move.
+
+include "lib/bench.cyr"
+
+# ── output ──
+
+# Print a C string.
+fn p2_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# Print a signed integer in decimal.
+fn p2_dec(n) {
+    var buf[24];
+    var k = 23;
+    var neg = 0;
+    if (n < 0) { neg = 1; }
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n != 0) {
+        var d = n % 10;
+        if (d < 0) { d = 0 - d; }
+        store8(&buf + k, 48 + d);
+        k = k - 1;
+        n = n / 10;
+    }
+    if (neg == 1) {
+        store8(&buf + k, 45);
+        k = k - 1;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+# End a line.
+fn p2_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+# ── checked sizes and counted blocks ──
+
+var _p2_live = 0;
+
+# a * b for sizes a, b >= 0, or -1 past 2^63 - 1 (pramana's _pmn_sz_mul).
+fn p2_mul(a, b) {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a == 0 || b == 0) { return 0; }
+    if (a > 9223372036854775807 / b) { return 0 - 1; }
+    return a * b;
+}
+
+# A freelist block of `bytes` (> 0), counted while live; 0 when refused.
+fn p2_alloc(bytes) {
+    if (bytes <= 0) { return 0; }
+    var p = fl_alloc(bytes);
+    if (p != 0) { _p2_live = _p2_live + 1; }
+    return p;
+}
+
+# A zeroed freelist block, counted; 0 when refused.
+fn p2_calloc(bytes) {
+    if (bytes <= 0) { return 0; }
+    var p = fl_calloc(bytes);
+    if (p != 0) { _p2_live = _p2_live + 1; }
+    return p;
+}
+
+# Frees a counted block (0 is a no-op).
+fn p2_free(p) {
+    if (p != 0) {
+        fl_free(p);
+        _p2_live = _p2_live - 1;
+    }
+    return 0;
+}
+
+# Copies n words from src to dst.
+fn p2_copy(dst, src, n) {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k * 8, load64(src + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── A: per-node arrays ──
+# Handle: {n, nodes}. nodes: n records {data, len, cap} (24 bytes). data: cap entries {neighbour, weight} (16 bytes).
+
+# A new graph of n nodes with empty lists, or 0 when refused.
+fn a_new(n) {
+    var bytes = p2_mul(n, 24);
+    if (bytes < 0) { return 0; }
+    var h = p2_alloc(16);
+    if (h == 0) { return 0; }
+    var nodes = 0;
+    if (n > 0) {
+        nodes = p2_calloc(bytes);
+        if (nodes == 0) {
+            p2_free(h);
+            return 0;
+        }
+    }
+    store64(h, n);
+    store64(h + 8, nodes);
+    return h;
+}
+
+# Room for one more entry in node i's list: 0, or -1 when refused (the list unchanged).
+fn a_reserve(h, i) {
+    var rec = load64(h + 8) + i * 24;
+    var len = load64(rec + 8);
+    var cap = load64(rec + 16);
+    if (len < cap) { return 0; }
+    var want = 4;
+    if (cap > 0) { want = p2_mul(cap, 2); }
+    var bytes = p2_mul(want, 16);
+    if (bytes < 0) { return 0 - 1; }
+    var data = p2_alloc(bytes);
+    if (data == 0) { return 0 - 1; }
+    var old = load64(rec);
+    p2_copy(data, old, len * 2);
+    p2_free(old);
+    store64(rec, data);
+    store64(rec + 16, want);
+    return 0;
+}
+
+# Appends (b, w) to node i's list (room reserved).
+fn a_push(h, i, b, w) {
+    var rec = load64(h + 8) + i * 24;
+    var len = load64(rec + 8);
+    var at = load64(rec) + len * 16;
+    store64(at, b);
+    store64(at + 8, w);
+    store64(rec + 8, len + 1);
+    return 0;
+}
+
+# `add_edge(a, b, w)`: (b, w) to a's list and, unless a == b, (a, w) to b's; all or nothing. 0, or -1.
+fn a_add(h, a, b, w) {
+    if (a_reserve(h, a) != 0) { return 0 - 1; }
+    if (a != b) {
+        if (a_reserve(h, b) != 0) { return 0 - 1; }
+    }
+    a_push(h, a, b, w);
+    if (a != b) { a_push(h, b, a, w); }
+    return 0;
+}
+
+# Node i's degree.
+fn a_deg(h, i) {
+    return load64(load64(h + 8) + i * 24 + 8);
+}
+
+# Node i's k-th neighbour.
+fn a_nb(h, i, k) {
+    return load64(load64(load64(h + 8) + i * 24) + k * 16);
+}
+
+# Frees the graph.
+fn a_drop(h) {
+    if (h == 0) { return 0; }
+    var n = load64(h);
+    var nodes = load64(h + 8);
+    var i = 0;
+    while (i < n) {
+        p2_free(load64(nodes + i * 24));
+        i = i + 1;
+    }
+    p2_free(nodes);
+    p2_free(h);
+    return 0;
+}
+
+# ── B: packed chains ──
+# Handle: {n, head, tail, deg, ent, count, cap} (56 bytes). head/tail/deg: n words (head/tail -1 when empty).
+# ent: cap entries {neighbour, weight, next} (24 bytes), next -1 at a chain's end.
+
+# A new graph of n nodes with empty lists, or 0 when refused.
+fn b_new(n) {
+    var words = p2_mul(n, 8);
+    if (words < 0) { return 0; }
+    var h = p2_alloc(56);
+    if (h == 0) { return 0; }
+    var head = 0;
+    var tail = 0;
+    var deg = 0;
+    if (n > 0) {
+        head = p2_alloc(words);
+        tail = p2_alloc(words);
+        deg = p2_calloc(words);
+        if (head == 0 || tail == 0 || deg == 0) {
+            p2_free(head);
+            p2_free(tail);
+            p2_free(deg);
+            p2_free(h);
+            return 0;
+        }
+        var i = 0;
+        while (i < n) {
+            store64(head + i * 8, 0 - 1);
+            store64(tail + i * 8, 0 - 1);
+            i = i + 1;
+        }
+    }
+    store64(h, n);
+    store64(h + 8, head);
+    store64(h + 16, tail);
+    store64(h + 24, deg);
+    store64(h + 32, 0);
+    store64(h + 40, 0);
+    store64(h + 48, 0);
+    return h;
+}
+
+# Room for `more` entries: 0, or -1 when refused (the graph unchanged).
+fn b_reserve(h, more) {
+    var count = load64(h + 40);
+    var cap = load64(h + 48);
+    if (count + more <= cap) { return 0; }
+    var want = 16;
+    if (cap > 0) { want = p2_mul(cap, 2); }
+    if (want < count + more) { want = count + more; }
+    var bytes = p2_mul(want, 24);
+    if (bytes < 0) { return 0 - 1; }
+    var ent = p2_alloc(bytes);
+    if (ent == 0) { return 0 - 1; }
+    var old = load64(h + 32);
+    p2_copy(ent, old, count * 3);
+    p2_free(old);
+    store64(h + 32, ent);
+    store64(h + 48, want);
+    return 0;
+}
+
+# Appends (b, w) to node i's chain (room reserved).
+fn b_push(h, i, b, w) {
+    var ent = load64(h + 32);
+    var e = load64(h + 40);
+    var at = ent + e * 24;
+    store64(at, b);
+    store64(at + 8, w);
+    store64(at + 16, 0 - 1);
+    var tail = load64(h + 16);
+    var t = load64(tail + i * 8);
+    if (t < 0) {
+        store64(load64(h + 8) + i * 8, e);
+    } else {
+        store64(ent + t * 24 + 16, e);
+    }
+    store64(tail + i * 8, e);
+    var deg = load64(h + 24);
+    store64(deg + i * 8, load64(deg + i * 8) + 1);
+    store64(h + 40, e + 1);
+    return 0;
+}
+
+# `add_edge(a, b, w)` on B; all or nothing. 0, or -1.
+fn b_add(h, a, b, w) {
+    var need = 2;
+    if (a == b) { need = 1; }
+    if (b_reserve(h, need) != 0) { return 0 - 1; }
+    b_push(h, a, b, w);
+    if (a != b) { b_push(h, b, a, w); }
+    return 0;
+}
+
+# Frees the graph.
+fn b_drop(h) {
+    if (h == 0) { return 0; }
+    p2_free(load64(h + 8));
+    p2_free(load64(h + 16));
+    p2_free(load64(h + 24));
+    p2_free(load64(h + 32));
+    p2_free(h);
+    return 0;
+}
+
+# ── workloads ──
+
+var _p2_rng = 0;
+
+# The Lcg's next word (P10's MMIX step), for the workloads' draws.
+fn p2_next() {
+    _p2_rng = _p2_rng * 6364136223846793005 + 1442695040888963407;
+    return _p2_rng;
+}
+
+# A Barabási-Albert-like build on form `which` (0 = A, 1 = B): n nodes, m edges from each node v >= m to earlier
+# nodes drawn by the Lcg. The handle, or 0 when refused.
+fn p2_build_ba(which, n, m, seed) {
+    var h = 0;
+    if (which == 0) { h = a_new(n); } else { h = b_new(n); }
+    if (h == 0) { return 0; }
+    _p2_rng = seed;
+    var v = m;
+    while (v < n) {
+        var j = 0;
+        while (j < m) {
+            var t = (p2_next() >> 33) % v;
+            var r = 0;
+            if (which == 0) { r = a_add(h, v, t, 0x3FF0000000000000); } else { r = b_add(h, v, t, 0x3FF0000000000000); }
+            if (r != 0) {
+                if (which == 0) { a_drop(h); } else { b_drop(h); }
+                return 0;
+            }
+            j = j + 1;
+        }
+        v = v + 1;
+    }
+    return h;
+}
+
+# A ring lattice on form `which`: each node linked to the next k / 2 around the ring. The handle, or 0.
+fn p2_build_ring(which, n, k) {
+    var h = 0;
+    if (which == 0) { h = a_new(n); } else { h = b_new(n); }
+    if (h == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var j = 1;
+        while (j <= k / 2) {
+            var r = 0;
+            if (which == 0) {
+                r = a_add(h, i, (i + j) % n, 0x3FF0000000000000);
+            } else {
+                r = b_add(h, i, (i + j) % n, 0x3FF0000000000000);
+            }
+            if (r != 0) {
+                if (which == 0) { a_drop(h); } else { b_drop(h); }
+                return 0;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+# Frees a graph of either form.
+fn p2_drop(which, h) {
+    if (which == 0) { a_drop(h); } else { b_drop(h); }
+    return 0;
+}
+
+var _p2_hash = 0;
+
+# BFS from `src` on form `which` (n nodes; dist and queue: n words each, caller's). The sum of the distances
+# reached; the visit order is folded into _p2_hash.
+fn p2_bfs(which, h, n, src, dist, queue) {
+    var i = 0;
+    while (i < n) {
+        store64(dist + i * 8, 0 - 1);
+        i = i + 1;
+    }
+    store64(dist + src * 8, 0);
+    store64(queue, src);
+    var qh = 0;
+    var qt = 1;
+    var sum = 0;
+    while (qh < qt) {
+        var u = load64(queue + qh * 8);
+        qh = qh + 1;
+        _p2_hash = _p2_hash * 1099511628211 + u;
+        var du = load64(dist + u * 8);
+        sum = sum + du;
+        if (which == 0) {
+            var rec = load64(h + 8) + u * 24;
+            var data = load64(rec);
+            var d = load64(rec + 8);
+            var k = 0;
+            while (k < d) {
+                var w = load64(data + k * 16);
+                if (load64(dist + w * 8) < 0) {
+                    store64(dist + w * 8, du + 1);
+                    store64(queue + qt * 8, w);
+                    qt = qt + 1;
+                }
+                k = k + 1;
+            }
+        } else {
+            var ent = load64(h + 32);
+            var e = load64(load64(h + 8) + u * 8);
+            while (e >= 0) {
+                var w2 = load64(ent + e * 24);
+                if (load64(dist + w2 * 8) < 0) {
+                    store64(dist + w2 * 8, du + 1);
+                    store64(queue + qt * 8, w2);
+                    qt = qt + 1;
+                }
+                e = load64(ent + e * 24 + 16);
+            }
+        }
+    }
+    return sum;
+}
+
+# ── the measurements ──
+
+var _p2_bad = 0;
+var _p2_names: i64[2];
+
+# Prints "p2: <form> <what>: <ns> ns per <unit> (<count>)".
+fn p2_report(which, what, ns, count, unit) {
+    p2_s("p2: ");
+    p2_s(_p2_names[which]);
+    p2_s(" ");
+    p2_s(what);
+    p2_s(": ");
+    p2_dec(ns / count);
+    p2_s(" ns per ");
+    p2_s(unit);
+    p2_s(" (");
+    p2_dec(count);
+    p2_s(")");
+    p2_nl();
+    return 0;
+}
+
+# Times 20 builds of one workload (0 = BA-like, 1 = ring) on one form; the last build is kept for the BFS.
+fn p2_time_build(which, kind) {
+    var b = bench_new("build");
+    var total = 0;
+    var h = 0;
+    var r = 0;
+    while (r < 20) {
+        if (h != 0) { p2_drop(which, h); }
+        bench_start(b);
+        if (kind == 0) { h = p2_build_ba(which, 10000, 3, 42); } else { h = p2_build_ring(which, 10000, 10); }
+        total = total + bench_stop(b);
+        if (h == 0) {
+            p2_s("p2: FAILED: a build was refused");
+            p2_nl();
+            _p2_bad = _p2_bad + 1;
+            return 0;
+        }
+        r = r + 1;
+    }
+    if (kind == 0) { p2_report(which, "build BA n=10^4 m=3", total, 20, "build"); }
+    else { p2_report(which, "build ring n=10^4 k=10", total, 20, "build"); }
+    return h;
+}
+
+# Times 50 BFS runs on a built graph; returns the distance sum (the hash in _p2_hash).
+fn p2_time_bfs(which, h, label) {
+    var n = 10000;
+    var dist = p2_alloc(n * 8);
+    var queue = p2_alloc(n * 8);
+    var b = bench_new("bfs");
+    _p2_hash = 0;
+    var sum = 0;
+    bench_start(b);
+    var s = 0;
+    while (s < 50) {
+        sum = sum + p2_bfs(which, h, n, (s * 197) % n, dist, queue);
+        s = s + 1;
+    }
+    var ns = bench_stop(b);
+    p2_report(which, label, ns, 50, "BFS");
+    p2_free(dist);
+    p2_free(queue);
+    return sum;
+}
+
+# 10^5 build/drop cycles after 10^3 warm-up cycles; fails the probe if any memory measure moved.
+fn p2_soak(which) {
+    var c = 0;
+    while (c < 1000) {
+        p2_drop(which, p2_build_ba(which, 50, 3, c));
+        c = c + 1;
+    }
+    var b = bench_new("soak");
+    var bump = alloc_used();
+    var chunk = _fl_arena;
+    var pos = _fl_arena_pos;
+    var live = _p2_live;
+    bench_start(b);
+    c = 0;
+    while (c < 100000) {
+        var h = p2_build_ba(which, 50, 3, c);
+        if (h == 0) {
+            _p2_bad = _p2_bad + 1;
+            return 0;
+        }
+        p2_drop(which, h);
+        c = c + 1;
+    }
+    var ns = bench_stop(b);
+    p2_report(which, "soak build+drop n=50 m=3", ns, 100000, "cycle");
+    p2_s("p2: ");
+    p2_s(_p2_names[which]);
+    p2_s(" soak: bump heap +");
+    p2_dec(alloc_used() - bump);
+    p2_s(" B, freelist arena chunk ");
+    if (_fl_arena == chunk) { p2_s("same"); } else { p2_s("NEW"); }
+    p2_s(", position +");
+    p2_dec(_fl_arena_pos - pos);
+    p2_s(" B, live blocks +");
+    p2_dec(_p2_live - live);
+    p2_nl();
+    if (alloc_used() != bump || _fl_arena != chunk || _fl_arena_pos != pos || _p2_live != live) {
+        p2_s("p2: FAILED: the soak moved the heap");
+        p2_nl();
+        _p2_bad = _p2_bad + 1;
+    }
+    return 0;
+}
+
+# Every measurement on both forms; exit 1 if a claim fails.
+fn main() {
+    alloc_init();
+    _p2_names[0] = "A per-node arrays";
+    _p2_names[1] = "B packed chains";
+    var sums: i64[4];
+    var hashes: i64[4];
+    var which = 0;
+    while (which < 2) {
+        var h = p2_time_build(which, 0);
+        sums[which * 2] = p2_time_bfs(which, h, "BFS on BA n=10^4");
+        hashes[which * 2] = _p2_hash;
+        p2_drop(which, h);
+        h = p2_time_build(which, 1);
+        sums[which * 2 + 1] = p2_time_bfs(which, h, "BFS on ring n=10^4");
+        hashes[which * 2 + 1] = _p2_hash;
+        p2_drop(which, h);
+        p2_soak(which);
+        which = which + 1;
+    }
+    if (sums[0] != sums[2] || sums[1] != sums[3] || hashes[0] != hashes[2] || hashes[1] != hashes[3]) {
+        p2_s("p2: FAILED: the two forms' BFS differ");
+        p2_nl();
+        _p2_bad = _p2_bad + 1;
+    } else {
+        p2_s("p2: both forms agree: BFS distance sums ");
+        p2_dec(sums[0]);
+        p2_s(" (BA) and ");
+        p2_dec(sums[1]);
+        p2_s(" (ring), identical visit orders");
+        p2_nl();
+    }
+    if (_p2_live != 0) {
+        p2_s("p2: FAILED: blocks still live at the end: ");
+        p2_dec(_p2_live);
+        p2_nl();
+        _p2_bad = _p2_bad + 1;
+    }
+    p2_s("p2_adjacency: done");
+    p2_nl();
+    if (_p2_bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,365 @@
+# Probe 4 (port plan §4 step 9, §1.2 row 8): f64 sorting and selection by total order, and integer sorting, on raw
+# (ptr, n) arrays, against scripts/probes/p4_sort.py.
+#
+#   cyrius build scripts/probes/p4_sort.cyr build/probes/p4_sort && ./build/probes/p4_sort
+#
+# The stdlib's `vec_sort_by` is an unstable introsort over a vec, and `vec_select_nth` aborts on a bad k; neither takes
+# a slice, and there is no total-order comparison. sangha needs:
+# - `sort_unstable_by(f64::total_cmp)` (Gini, Lorenz): here a merge sort on total-order keys. Under total order equal
+#   elements have equal bits, so any correct sort gives the reference's sequence; stability doesn't arise;
+# - `select_nth_unstable_by(k, f64::total_cmp)` (median, trimmed mean): a quickselect on the keys, median of three,
+#   on a scratch copy, so the k-th element is one bit pattern;
+# - `sort_unstable` on usize (clustering's neighbour lists): the same merge sort on plain integers.
+# Lines starting "= " are compared with the reference (scripts/probes/compare.py); "obs " lines are timings.
+
+include "lib/bench.cyr"
+
+var _p4_hexd = "0123456789abcdef";
+
+# Print a 64-bit word as 16 lowercase hex digits.
+fn p4_hex16(w) {
+    var buf[16];
+    var k = 15;
+    while (k >= 0) {
+        store8(&buf + k, load8(_p4_hexd + (w & 15)));
+        w = w >> 4;
+        k = k - 1;
+    }
+    print(&buf, 16);
+    return 0;
+}
+
+# Print a signed integer in decimal.
+fn p4_dec(n) {
+    var buf[24];
+    var k = 23;
+    var neg = 0;
+    if (n < 0) { neg = 1; }
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n != 0) {
+        var d = n % 10;
+        if (d < 0) { d = 0 - d; }
+        store8(&buf + k, 48 + d);
+        k = k - 1;
+        n = n / 10;
+    }
+    if (neg == 1) {
+        store8(&buf + k, 45);
+        k = k - 1;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+# Print a C string.
+fn p4_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p4_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+# ── total order ──
+
+# `f64::total_cmp`'s key for an f64's bits: every bit but the sign flipped for a negative.
+fn p4_key(w) {
+    return w ^ ((w >>> 63) >> 1);
+}
+
+# ── the sort: insertion-sorted runs, then bottom-up merges ──
+
+var _P4_RUN = 24;
+
+# 1 when a sorts strictly before b: by total-order key (mode 0, f64 bits) or by value (mode 1, integers).
+fn p4_less(a, b, mode) {
+    if (mode == 0) {
+        if (p4_key(a) < p4_key(b)) { return 1; }
+        return 0;
+    }
+    if (a < b) { return 1; }
+    return 0;
+}
+
+# Merges src[lo, mid) and src[mid, hi) into dst[lo, hi).
+fn p4_merge(src, dst, lo, mid, hi, mode) {
+    var i = lo;
+    var j = mid;
+    var k = lo;
+    while (i < mid && j < hi) {
+        var a = load64(src + i * 8);
+        var b = load64(src + j * 8);
+        if (p4_less(b, a, mode) == 1) {
+            store64(dst + k * 8, b);
+            j = j + 1;
+        } else {
+            store64(dst + k * 8, a);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    while (i < mid) {
+        store64(dst + k * 8, load64(src + i * 8));
+        i = i + 1;
+        k = k + 1;
+    }
+    while (j < hi) {
+        store64(dst + k * 8, load64(src + j * 8));
+        j = j + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Sorts a[0, n) ascending (mode 0: f64 bits by total order; mode 1: integers), with tmp (n words) as the merge buffer.
+fn p4_sort(a, n, tmp, mode) {
+    if (n < 2) { return 0; }
+    var s = 0;
+    while (s < n) {
+        var e = s + _P4_RUN;
+        if (e > n) { e = n; }
+        var i = s + 1;
+        while (i < e) {
+            var x = load64(a + i * 8);
+            var j = i - 1;
+            while (j >= s && p4_less(x, load64(a + j * 8), mode) == 1) {
+                store64(a + (j + 1) * 8, load64(a + j * 8));
+                j = j - 1;
+            }
+            store64(a + (j + 1) * 8, x);
+            i = i + 1;
+        }
+        s = e;
+    }
+    var src = a;
+    var dst = tmp;
+    var width = _P4_RUN;
+    while (width < n) {
+        var lo = 0;
+        while (lo < n) {
+            var mid = lo + width;
+            if (mid > n) { mid = n; }
+            var hi = lo + 2 * width;
+            if (hi > n) { hi = n; }
+            p4_merge(src, dst, lo, mid, hi, mode);
+            lo = hi;
+        }
+        var t = src;
+        src = dst;
+        dst = t;
+        width = width * 2;
+    }
+    if (src != a) {
+        var k = 0;
+        while (k < n) {
+            store64(a + k * 8, load64(src + k * 8));
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+# The k-th smallest of a[0, n) by total order (0 <= k < n), as its bits: a quickselect on a copy in tmp (n words).
+fn p4_select(a, n, k, tmp) {
+    var i = 0;
+    while (i < n) {
+        store64(tmp + i * 8, p4_key(load64(a + i * 8)));
+        i = i + 1;
+    }
+    var lo = 0;
+    var hi = n - 1;
+    while (lo < hi) {
+        var mid = lo + (hi - lo) / 2;
+        var x = load64(tmp + lo * 8);
+        var y = load64(tmp + mid * 8);
+        var z = load64(tmp + hi * 8);
+        var pivot = y;
+        if ((x <= y && y <= z) || (z <= y && y <= x)) { pivot = y; }
+        elif ((y <= x && x <= z) || (z <= x && x <= y)) { pivot = x; }
+        else { pivot = z; }
+        var l = lo;
+        var r = hi;
+        while (l <= r) {
+            while (load64(tmp + l * 8) < pivot) { l = l + 1; }
+            while (load64(tmp + r * 8) > pivot) { r = r - 1; }
+            if (l <= r) {
+                var t = load64(tmp + l * 8);
+                store64(tmp + l * 8, load64(tmp + r * 8));
+                store64(tmp + r * 8, t);
+                l = l + 1;
+                r = r - 1;
+            }
+        }
+        if (k <= r) {
+            hi = r;
+        } elif (k >= l) {
+            lo = l;
+        } else {
+            lo = k;
+            hi = k;
+        }
+    }
+    var key = load64(tmp + k * 8);
+    return key ^ ((key >>> 63) >> 1);
+}
+
+# ── the arrays (p4_sort.py's rule) ──
+
+var _p4_rng = 0;
+
+# Fills a[0, n) with the tc's f64 bits.
+fn p4_f64_array(a, seed, n) {
+    _p4_rng = seed;
+    var i = 0;
+    while (i < n) {
+        _p4_rng = _p4_rng * 6364136223846793005 + 1442695040888963407;
+        var w = _p4_rng;
+        var kind = w & 7;
+        if (kind == 0) {
+            store64(a + i * 8, 0);
+        } elif (kind == 1) {
+            store64(a + i * 8, 0x8000000000000000);
+        } elif (kind == 2) {
+            store64(a + i * 8, ((w >> 1) & 0x7FFFFFFFFFFFFFFF) | ((w & 1) << 63));
+        } else {
+            var x: f64 = f64_from(((w >> 40) % 100) - 50);
+            store64(a + i * 8, load64(&x));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Fills a[0, n) with the tc's integers in [0, n + 7).
+fn p4_int_array(a, seed, n) {
+    _p4_rng = seed;
+    var i = 0;
+    while (i < n) {
+        _p4_rng = _p4_rng * 6364136223846793005 + 1442695040888963407;
+        store64(a + i * 8, (_p4_rng >> 33) % (n + 7));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The digest of a[0, n).
+fn p4_digest(a, n) {
+    var h = 0xcbf29ce484222325;
+    var i = 0;
+    while (i < n) {
+        h = (h ^ load64(a + i * 8)) * 1099511628211;
+        i = i + 1;
+    }
+    return h;
+}
+
+var _p4_sizes: i64[12] = {0, 1, 2, 3, 10, 24, 25, 100, 1000, 10000, 100000, 1000000};
+
+# Prints the "= select" line for one k.
+fn p4_select_line(a, tc, n, k, tmp) {
+    p4_s("= select ");
+    p4_dec(tc);
+    p4_s(" ");
+    p4_dec(n);
+    p4_s(" ");
+    p4_dec(k);
+    p4_s(" ");
+    p4_hex16(p4_select(a, n, k, tmp));
+    p4_nl();
+    return 0;
+}
+
+# Every tc, then the timings; the done line marks a complete run.
+fn main() {
+    alloc_init();
+    var cap = 1000000;
+    var a = fl_alloc(cap * 8);
+    var b = fl_alloc(cap * 8);
+    var tmp = fl_alloc(cap * 8);
+    if (a == 0 || b == 0 || tmp == 0) {
+        p4_s("p4: cannot allocate");
+        p4_nl();
+        return 1;
+    }
+    var tc = 0;
+    while (tc < 12) {
+        var n = _p4_sizes[tc];
+        p4_f64_array(a, 1000 + tc, n);
+        var i = 0;
+        while (i < n) {
+            store64(b + i * 8, load64(a + i * 8));
+            i = i + 1;
+        }
+        p4_sort(b, n, tmp, 0);
+        p4_s("= sort ");
+        p4_dec(tc);
+        p4_s(" ");
+        p4_dec(n);
+        p4_s(" ");
+        p4_hex16(p4_digest(b, n));
+        p4_nl();
+        if (n > 0) {
+            var last = 0 - 1;
+            var ks: i64[6];
+            ks[0] = 0;
+            ks[1] = n / 10;
+            ks[2] = n / 2 - 1;
+            if (ks[2] < 0) { ks[2] = 0; }
+            ks[3] = n / 2;
+            ks[4] = n - 1 - n / 10;
+            ks[5] = n - 1;
+            # The reference prints each distinct k once, ascending; so does this (the ks are already ascending).
+            var j = 0;
+            while (j < 6) {
+                if (ks[j] > last) {
+                    p4_select_line(a, tc, n, ks[j], tmp);
+                    last = ks[j];
+                }
+                j = j + 1;
+            }
+        }
+        p4_int_array(a, 2000 + tc, n);
+        p4_sort(a, n, tmp, 1);
+        p4_s("= isort ");
+        p4_dec(tc);
+        p4_s(" ");
+        p4_dec(n);
+        p4_s(" ");
+        p4_hex16(p4_digest(a, n));
+        p4_nl();
+        tc = tc + 1;
+    }
+    var bs = bench_new("sort");
+    p4_f64_array(a, 7, cap);
+    bench_start(bs);
+    p4_sort(a, cap, tmp, 0);
+    var ns = bench_stop(bs);
+    p4_s("obs sort 10^6 f64 by total order: ");
+    p4_dec(ns / 1000000);
+    p4_s(" ms");
+    p4_nl();
+    p4_f64_array(a, 7, cap);
+    var bq = bench_new("select");
+    bench_start(bq);
+    p4_select(a, cap, cap / 2, tmp);
+    ns = bench_stop(bq);
+    p4_s("obs select the median of 10^6: ");
+    p4_dec(ns / 1000000);
+    p4_s(" ms");
+    p4_nl();
+    fl_free(a);
+    fl_free(b);
+    fl_free(tmp);
+    p4_s("p4_sort: done");
+    p4_nl();
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);
