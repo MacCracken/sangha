@@ -1,0 +1,73 @@
+# scripts/oracle — sangha's reference: golden rows and their checks
+
+The reference is **accuracy** (ADR-004). Every golden value is its function evaluated in binary64, in the operation
+order of sangha 1.1.0's source, with every primitive correctly rounded (MPFR). It is never an implementation's printed
+bits. `rust-old/` is the **functional spec**: these tools read its source as text and run no Rust. There is no cargo
+step, crate or binary anywhere in the tooling. The parity harness (`tests/parity.tcyr`, from M0 step 7) replays every
+row against the Cyrius port, the second implementation.
+
+```sh
+python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/*.tsv and modules.txt
+python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory; every file byte-identical
+python3 -I -B scripts/oracle/validate.py .        # every golden row against an independent model
+python3 -I -B scripts/oracle/mpfr.py              # the MPFR binding's self-checks
+```
+
+Needs Python 3 (standard library only) and MPFR (`libmpfr.so.6`; `apt install libmpfr6`), called through ctypes.
+Always run with `-I -B`: `-I` keeps the working directory off the import path, and `-B` writes no `__pycache__`.
+
+## Files
+
+- **`golden.py`** — the format-1 codec and writer: tokens, Rust's `{:?}` text for the notes, the header. It is
+  rasayan 2.0.1's, with sangha's names. The format is unchanged, so the harness copied at M0 step 7 reads it as is.
+- **`mpfr.py`** — the correctly rounded primitives: `exp`, `ln` (`log`), `exp_m1` (`expm1`), `ln_1p` (`log1p`),
+  `powi` (ADR-006: the correctly rounded `pow`). MPFR at 53 bits with binary64's exponent range and `subnormalize`.
+- **`rustsrc.py`** — gen.py's reader of `rust-old/src`: the library part of each file with comments removed, every
+  `const` item, and a constant evaluator for exactly the forms sangha uses. Anything else stops the generator.
+- **`gen.py`** — the generator: each module's input vectors and their accurate outputs. `--check` compares bytes.
+- **`validate.py`** — an independent model of every row: its own token reader, its own reader of the Rust source
+  (brace-depth scoping, Python's `ast`), its own MPFR binding, its own statement of Rust's f64 semantics and of the
+  `Lcg`. It shares no code with gen.py. Two readings agreeing at 0 ulp is the proof (ADR-004).
+
+## Format 1
+
+One row per call:
+
+```
+fn <TAB> class <TAB> inputs <TAB> outputs <TAB> note
+```
+
+`inputs` and `outputs` are space-separated typed tokens (`-` when empty). `note` is a human-readable rendering of the
+same call for review; the harness ignores it. Each file starts with five header lines: the module, the reference
+statement (with the MPFR version), the regenerate command, the column names, and the row count.
+
+| Token | Meaning |
+|---|---|
+| `f:<16 hex>` | an f64's IEEE-754 bits, lowercase |
+| `i:<decimal>` | an integer; a boolean is 0 / 1; a u64 is the decimal of its i64 bit pattern (`usize::MAX` is `i:-1`) |
+| `e:<Enum>.<Variant>` | an enum variant by name |
+| `s:<pct>` | percent-encoded UTF-8 (every byte outside printable ASCII, and `%`) |
+| `n:` | `None` |
+| `E:<Variant>` | `Err(SanghaError::<Variant>)` |
+| `v:<len>` | a sequence; its elements' tokens follow |
+
+| Class | Rule (port plan §5.2) |
+|---|---|
+| A | bit-identical; equal integers, codes and bytes; a NaN matches any NaN |
+| B | ≤ 2 ulp, expected 0 (`+ − × ÷ √` only) |
+| C | 0 ulp against the accurate value (correctly rounded primitives on both sides) |
+| D | relative ≤ 1e-12, only where an ADR names a path that can't be transcribed (none planned) |
+| T | a trajectory: the full state at every frame, bit for bit |
+
+A zero must carry the reference's sign in every class.
+
+## Modules (M0 part 2a)
+
+| Module | Rows | What |
+|---|---|---|
+| `constants` | 8 | every `const` item of `rust-old/src` (class A), with a completeness proof: the rows are checked against an independent count of `const` items, in gen.py and again in validate.py |
+| `lcg` | 262 | the `Lcg` of `src/math.rs` (P10): 40 seeds × 256 raw words, 40 × 32 `next_f64`, 16 seeds × 11 moduli × 32 `next_index`, and FNV-1a digests of 10⁶ words for 6 seeds. A u64 word is an `i:` token of its i64 bits |
+| `math` | 24,518 | `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C) at special values, sangha's argument ranges (the jury's log-factorials and terms, conformity's `exp(−0.5 n)`, the discount's `expm1(n · log1p(δ − 1))`, δⁿ on both sides of 0.5) and seeded grids; `sqrt`, `abs`, `max`, `min`, `clamp`, `total_cmp` (A); `midpoint` and the −0.0-seeded `sum` (B) |
+
+Seeded grids use rasayan's xorshift64* generator (`gen.Rng`), with the seed recorded beside each use. The `Lcg` under
+test never draws a grid.

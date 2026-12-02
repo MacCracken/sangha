@@ -11,7 +11,7 @@
 ## Toolchain
 
 - Cyrius **6.7.18** (`cyrius.cyml` `[package].cyrius`)
-- Reference tooling: Python 3 (standard library) with `libmpfr.so.6` through ctypes, from M0 step 5. No Rust.
+- Reference tooling: Python 3 (standard library) with `libmpfr.so.6` (MPFR 4.2.2 here) through ctypes. No Rust.
 
 ## Port progress
 
@@ -24,7 +24,9 @@ all"); ADR-004 records them.
 | M0 step 1 — scaffold | ✅ `cyrius port` (6.7.18) after removing `target/`: the crate in `rust-old/` (8,043 lines of Rust, `LINES_OF_SOURCE.txt`), with the scaffold also moving `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml` and the bench record. By hand: the three Rust scripts, the architecture overview, the usage and integration guides, the Rust workflows, the Rust README and CONTRIBUTING |
 | M0 step 2 — repairs | ✅ `CLAUDE.md` rewritten for Cyrius; the roadmap and ADR index restored (the scaffold overwrote them); ADRs 004–008; this file; CI (build, test, bounds, bench, audit; the reference job joins at step 5); README, CONTRIBUTING, SECURITY, CHANGELOG; `.gitignore` rewritten; the getting-started guide |
 | M0 step 3 — `cyrius.cyml` | 🟡 base done: `version = "${file:VERSION}"`, `cyrius = "6.7.18"`, the scaffold's `[deps] stdlib` until M1 sets the library's own, `[test] stdlib = ["assert", "bench"]`; `lib/` vendored with `cyrius.lock` (27 deps); the stubs documented. `cyrius build`, `test` (no warnings), `test --bounds`, `bench`, `audit`, `deps --locked` and `vet` all clean. `[lib]` lands at M1 |
-| M0 steps 4–10 | ⏳ next: the math check, the oracle tooling, the constants, the harness, the baselines, the probes |
+| M0 step 4 — math check | ✅ part 2a: probe 1 (`scripts/probes/p1_math.cyr` against `p1_math.py`; `run.sh`, `compare.py`): 1,173 of 1,173 lines identical on x86_64 ELF, aarch64 and PE: the Lcg, i64 → f64, and the Rust-semantics helpers M1 carries (max/min with P12b zeros, clamp, total order, the −0.0 sum, midpoint). The stdlib `f64_max`/`f64_min` differ from Rust on NaN and ±0. stdlib `math` added to `[deps] stdlib` (28 deps locked) |
+| M0 step 5 — reference tooling | 🟡 part 2a: `scripts/oracle/` (`golden.py`, `mpfr.py`, `rustsrc.py`, `gen.py`, `validate.py`, README); golden `constants` 8, `lcg` 262, `math` 24,518 rows (3.0 MB, committed); validate.py agrees on all 24,788 and catches seeded mutations; CI `reference` job. `exact.py` and `cr_verify.py` come at M1 |
+| M0 steps 6–10 | ⏳ next (part 2b): the generated constants file, the parity harness; then the baselines, the probes, the upstream drafts |
 | M1–M7 | ⏳ |
 
 ## Source
@@ -53,7 +55,8 @@ Nothing ported yet. `src/main.cyr` and the `tests/sangha.{tcyr,bcyr,fcyr}` stubs
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench.
+- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probe 1 (1,173 lines, three targets).
+- Golden corpus: 24,788 rows in 3 modules (`constants`, `lcg`, `math`); no module of the port replays them yet (the harness is M0 step 7).
 
 ## Consumers
 

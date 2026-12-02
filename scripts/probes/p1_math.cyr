@@ -1,0 +1,463 @@
+# Probe 1, the math check (port plan §4 step 4): the integer and f64 behaviour sangha's port relies on, against the
+# Python reference scripts/probes/p1_math.py (Rust 1.100's semantics read from its source text, nothing run in Rust).
+#
+#   cyrius build scripts/probes/p1_math.cyr build/probes/p1_math && ./build/probes/p1_math
+#
+# Lines starting "= " are compared with the reference, byte for byte; lines starting "obs " record what the stdlib
+# does and are not compared (port-parity.md §0 explains each). Every value prints as 16 hex digits (an f64 as its
+# IEEE bits) or a decimal, through this file's own formatter: the stdlib's fmt_* write with the x86_64 Linux syscall,
+# and this probe also runs on aarch64 and PE.
+#
+# What it checks:
+# - the Lcg (P10): sangha 1.1.0's src/math.rs, wrapping i64 `*` and `+`, logical `>>`, `next_f64` and `next_index`,
+#   raw words for eight seeds and FNV-1a digests of 10^6 words for five;
+# - i64 -> f64 (`f64_from`) above 2^53: round to nearest, ties to even, as Rust's `as f64`;
+# - the port's Rust-semantics helpers, as M1 will carry them: `max`/`min` (a NaN operand gives the other; on +0/-0 the
+#   IEEE 754-2019 maximum/minimum zero, P12b), `clamp` (two comparisons: NaN stays NaN, a zero keeps its sign),
+#   `total_cmp` (the sign-folded key), a sum seeded at -0.0 (Rust's `Sum`), and `midpoint` (Rust 1.100's two
+#   branches) over every pair of 16 special values.
+
+# ── output ──
+
+var _p1_hexd = "0123456789abcdef";
+
+# Print a 64-bit word as 16 lowercase hex digits.
+fn p1_hex16(w) {
+    var buf[16];
+    var k = 15;
+    while (k >= 0) {
+        store8(&buf + k, load8(_p1_hexd + (w & 15)));
+        w = w >> 4;
+        k = k - 1;
+    }
+    print(&buf, 16);
+    return 0;
+}
+
+# Print a signed integer in decimal.
+fn p1_dec(n) {
+    var buf[24];
+    var k = 23;
+    var neg = 0;
+    if (n < 0) { neg = 1; }
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n != 0) {
+        var d = n % 10;
+        if (d < 0) { d = 0 - d; }
+        store8(&buf + k, 48 + d);
+        k = k - 1;
+        n = n / 10;
+    }
+    if (neg == 1) {
+        store8(&buf + k, 45);
+        k = k - 1;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+# Print a C string.
+fn p1_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p1_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+# Print "= <label> <i> <j> <hex16 result>".
+fn p1_pair(label, i, j, w) {
+    p1_s("= ");
+    p1_s(label);
+    p1_s(" ");
+    p1_dec(i);
+    p1_s(" ");
+    p1_dec(j);
+    p1_s(" ");
+    p1_hex16(w);
+    p1_nl();
+    return 0;
+}
+
+# The bits of an f64.
+fn p1_bits(x: f64) {
+    return load64(&x);
+}
+
+# The f64 with these bits.
+fn p1_from_bits(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# ── the Lcg (sangha 1.1.0 src/math.rs) ──
+
+var _p1_lcg = 0;
+
+# `Lcg::next_u64`: one MMIX step, wrapping.
+fn p1_lcg_next() {
+    _p1_lcg = _p1_lcg * 6364136223846793005 + 1442695040888963407;
+    return _p1_lcg;
+}
+
+# `Lcg::next_f64`: the top 53 bits times 1 / 2^53 (`1.0 / (1u64 << 53) as f64`).
+fn p1_lcg_f64(): f64 {
+    var w = p1_lcg_next();
+    var m: f64 = f64_from(w >> 11);
+    var big: f64 = f64_from(9007199254740992);
+    var scale: f64 = 1.0 / big;
+    var r: f64 = m * scale;
+    return r;
+}
+
+# `Lcg::next_index(n)`: the top 31 bits modulo n (n > 0).
+fn p1_lcg_index(n) {
+    var w = p1_lcg_next();
+    return (w >> 33) % n;
+}
+
+# FNV-1a over a word's eight bytes, least significant first.
+fn p1_fnv_word(h, w) {
+    var k = 0;
+    while (k < 8) {
+        h = h ^ (w & 255);
+        h = h * 1099511628211;
+        w = w >> 8;
+        k = k + 1;
+    }
+    return h;
+}
+
+# The seeds of the raw-word rows (the last two are 2^63 and 2^64 - 1 as i64 bit patterns).
+var _p1_seeds: i64[8];
+var _p1_index_n: i64[7];
+
+# Raw words, one next_f64 and the next_index draws for one seed.
+fn p1_lcg_rows(seed) {
+    _p1_lcg = seed;
+    var k = 0;
+    while (k < 4) {
+        p1_s("= lcg.word ");
+        p1_hex16(seed);
+        p1_s(" ");
+        p1_dec(k);
+        p1_s(" ");
+        p1_hex16(p1_lcg_next());
+        p1_nl();
+        k = k + 1;
+    }
+    var u: f64 = p1_lcg_f64();
+    p1_s("= lcg.f64 ");
+    p1_hex16(seed);
+    p1_s(" ");
+    p1_hex16(p1_bits(u));
+    p1_nl();
+    k = 0;
+    while (k < 7) {
+        var n = _p1_index_n[k];
+        p1_s("= lcg.index ");
+        p1_hex16(seed);
+        p1_s(" ");
+        p1_dec(n);
+        p1_s(" ");
+        p1_dec(p1_lcg_index(n));
+        p1_nl();
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The FNV-1a digest of `count` raw words from `seed`.
+fn p1_lcg_digest(seed, count) {
+    _p1_lcg = seed;
+    var h = 0xcbf29ce484222325;
+    var k = 0;
+    while (k < count) {
+        h = p1_fnv_word(h, p1_lcg_next());
+        k = k + 1;
+    }
+    p1_s("= lcg.digest ");
+    p1_hex16(seed);
+    p1_s(" ");
+    p1_dec(count);
+    p1_s(" ");
+    p1_hex16(h);
+    p1_nl();
+    return 0;
+}
+
+# ── the port's Rust-semantics helpers (to land in src/ at M1) ──
+
+# A NaN by its bits: exponent all ones, fraction non-zero.
+fn p1_is_nan(w) {
+    if ((w & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# `f64::max` (IEEE 754-2019 maximumNumber) with P12b's zero: max(-0, +0) = +0.
+fn p1_max(a: f64, b: f64): f64 {
+    var wa = p1_bits(a);
+    var wb = p1_bits(b);
+    if (p1_is_nan(wb) == 1) { return a; }
+    if (p1_is_nan(wa) == 1) { return b; }
+    if (a > b) { return a; }
+    if (b > a) { return b; }
+    if (wa == 0) { return a; }
+    return b;
+}
+
+# `f64::min` (IEEE 754-2019 minimumNumber) with P12b's zero: min(-0, +0) = -0.
+fn p1_min(a: f64, b: f64): f64 {
+    var wa = p1_bits(a);
+    var wb = p1_bits(b);
+    if (p1_is_nan(wb) == 1) { return a; }
+    if (p1_is_nan(wa) == 1) { return b; }
+    if (a < b) { return a; }
+    if (b < a) { return b; }
+    if (wa != 0) { return a; }
+    return b;
+}
+
+# `f64::clamp` (lo <= hi): two comparisons, so NaN stays NaN and a zero keeps its sign.
+fn p1_clamp(x: f64, lo: f64, hi: f64): f64 {
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# `f64::total_cmp`'s key: the bits, with every bit but the sign flipped for a negative.
+fn p1_total_key(x: f64) {
+    var w = p1_bits(x);
+    return w ^ ((w >>> 63) >> 1);
+}
+
+# `f64::total_cmp` as -1 / 0 / 1.
+fn p1_total_cmp(a: f64, b: f64) {
+    var ka = p1_total_key(a);
+    var kb = p1_total_key(b);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# `f64::midpoint` (Rust 1.100: core/src/num/f64.rs, `HI = f64::MAX * 0.5`).
+fn p1_midpoint(a: f64, b: f64): f64 {
+    var maxw: f64 = p1_from_bits(0x7FEFFFFFFFFFFFFF);
+    var hi: f64 = maxw * 0.5;
+    var abs_a: f64 = f64_abs(a);
+    var abs_b: f64 = f64_abs(b);
+    if (abs_a <= hi && abs_b <= hi) {
+        var s: f64 = a + b;
+        var r: f64 = s * 0.5;
+        return r;
+    }
+    var ha: f64 = a * 0.5;
+    var hb: f64 = b * 0.5;
+    var t: f64 = ha + hb;
+    return t;
+}
+
+# ── the special values ──
+
+var _p1_v: i64[16];
+
+# Fill the 16 special values (bits), in the order p1_math.py lists them.
+fn p1_values() {
+    _p1_v[0] = 0x7FF8000000000000;    # NaN
+    _p1_v[1] = 0xFFF0000000000000;    # -inf
+    _p1_v[2] = 0xFFEFFFFFFFFFFFFF;    # -MAX
+    _p1_v[3] = 0xBFF0000000000000;    # -1
+    _p1_v[4] = 0x8010000000000000;    # -MIN_POSITIVE
+    _p1_v[5] = 0x8000000000000001;    # -smallest subnormal
+    _p1_v[6] = 0x8000000000000000;    # -0
+    _p1_v[7] = 0x0000000000000000;    # +0
+    _p1_v[8] = 0x0000000000000001;    # smallest subnormal
+    _p1_v[9] = 0x0010000000000000;    # MIN_POSITIVE
+    _p1_v[10] = 0x3FF0000000000000;   # 1
+    _p1_v[11] = 0x3FF8000000000000;   # 1.5
+    _p1_v[12] = 0x7FDFFFFFFFFFFFFF;   # MAX * 0.5 (midpoint's HI)
+    _p1_v[13] = 0x7FE0000000000000;   # the next double above HI
+    _p1_v[14] = 0x7FEFFFFFFFFFFFFF;   # MAX
+    _p1_v[15] = 0x7FF0000000000000;   # +inf
+    return 0;
+}
+
+# Every pair through max, min, total_cmp and midpoint; every value through two clamps.
+fn p1_helper_rows() {
+    var i = 0;
+    while (i < 16) {
+        var a: f64 = p1_from_bits(_p1_v[i]);
+        var j = 0;
+        while (j < 16) {
+            var b: f64 = p1_from_bits(_p1_v[j]);
+            var mx: f64 = p1_max(a, b);
+            p1_pair("max", i, j, p1_bits(mx));
+            var mn: f64 = p1_min(a, b);
+            p1_pair("min", i, j, p1_bits(mn));
+            p1_pair("total_cmp", i, j, p1_total_cmp(a, b));
+            var md: f64 = p1_midpoint(a, b);
+            p1_pair("midpoint", i, j, p1_bits(md));
+            j = j + 1;
+        }
+        var lo0: f64 = 0.0;
+        var hi1: f64 = 1.0;
+        var c01: f64 = p1_clamp(a, lo0, hi1);
+        p1_pair("clamp01", i, 0, p1_bits(c01));
+        var lom: f64 = -1.0;
+        var cm: f64 = p1_clamp(a, lom, hi1);
+        p1_pair("clamp11", i, 0, p1_bits(cm));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A sum of `n` of the special values (by index), seeded at -0.0 like Rust's `Sum`.
+fn p1_sum(idx, n): f64 {
+    var s: f64 = -0.0;
+    var k = 0;
+    while (k < n) {
+        var x: f64 = p1_from_bits(_p1_v[load64(idx + k * 8)]);
+        s = s + x;
+        k = k + 1;
+    }
+    return s;
+}
+
+var _p1_idx: i64[4];
+
+# The sums of the cases p1_math.py lists.
+fn p1_sum_rows() {
+    var r: f64 = p1_sum(&_p1_idx, 0);
+    p1_pair("sum", 0, 0, p1_bits(r));
+    _p1_idx[0] = 6;
+    r = p1_sum(&_p1_idx, 1);
+    p1_pair("sum", 1, 6, p1_bits(r));
+    _p1_idx[0] = 7;
+    r = p1_sum(&_p1_idx, 1);
+    p1_pair("sum", 1, 7, p1_bits(r));
+    _p1_idx[0] = 6;
+    _p1_idx[1] = 7;
+    r = p1_sum(&_p1_idx, 2);
+    p1_pair("sum", 2, 67, p1_bits(r));
+    _p1_idx[0] = 6;
+    _p1_idx[1] = 6;
+    r = p1_sum(&_p1_idx, 2);
+    p1_pair("sum", 2, 66, p1_bits(r));
+    _p1_idx[0] = 3;
+    _p1_idx[1] = 10;
+    r = p1_sum(&_p1_idx, 2);
+    p1_pair("sum", 2, 310, p1_bits(r));
+    _p1_idx[0] = 14;
+    _p1_idx[1] = 14;
+    r = p1_sum(&_p1_idx, 2);
+    p1_pair("sum", 2, 1414, p1_bits(r));
+    return 0;
+}
+
+# i64 -> f64 above 2^53, and the integers the Lcg's scale uses.
+fn p1_conversion_rows() {
+    var two53 = 9007199254740992;
+    var k = 0;
+    while (k < 6) {
+        var x: f64 = f64_from(two53 + k);
+        p1_pair("i2f", k, 0, p1_bits(x));
+        k = k + 1;
+    }
+    var big: f64 = f64_from(4611686018427387905);
+    p1_pair("i2f", 62, 1, p1_bits(big));
+    var top: f64 = f64_from(9223372036854775807);
+    p1_pair("i2f", 63, 0, p1_bits(top));
+    var neg: f64 = f64_from(0 - 9007199254740993);
+    p1_pair("i2f", 0 - 53, 1, p1_bits(neg));
+    return 0;
+}
+
+# What the stdlib's own f64_max / f64_min do on NaN and signed zeros (recorded, not compared).
+fn p1_observed() {
+    var nan: f64 = p1_from_bits(_p1_v[0]);
+    var nz: f64 = p1_from_bits(_p1_v[6]);
+    var pz: f64 = p1_from_bits(_p1_v[7]);
+    var one: f64 = 1.0;
+    var r: f64 = f64_max(nan, one);
+    p1_s("obs f64_max(NaN, 1) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_max(one, nan);
+    p1_s("obs f64_max(1, NaN) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_min(nan, one);
+    p1_s("obs f64_min(NaN, 1) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_min(one, nan);
+    p1_s("obs f64_min(1, NaN) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_max(nz, pz);
+    p1_s("obs f64_max(-0, +0) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_max(pz, nz);
+    p1_s("obs f64_max(+0, -0) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_min(nz, pz);
+    p1_s("obs f64_min(-0, +0) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    r = f64_min(pz, nz);
+    p1_s("obs f64_min(+0, -0) ");
+    p1_hex16(p1_bits(r));
+    p1_nl();
+    return 0;
+}
+
+# Every check, in the order p1_math.py prints them; the summary line marks a complete run.
+fn main() {
+    alloc_init();
+    _p1_seeds[0] = 0;
+    _p1_seeds[1] = 1;
+    _p1_seeds[2] = 7;
+    _p1_seeds[3] = 42;
+    _p1_seeds[4] = 123;
+    _p1_seeds[5] = 3735928559;
+    _p1_seeds[6] = 0x8000000000000000;
+    _p1_seeds[7] = 0 - 1;
+    _p1_index_n[0] = 1;
+    _p1_index_n[1] = 2;
+    _p1_index_n[2] = 3;
+    _p1_index_n[3] = 100;
+    _p1_index_n[4] = 1000;
+    _p1_index_n[5] = 2147483647;
+    _p1_index_n[6] = 2147483648;
+    var k = 0;
+    while (k < 8) {
+        p1_lcg_rows(_p1_seeds[k]);
+        k = k + 1;
+    }
+    p1_lcg_digest(0, 1000000);
+    p1_lcg_digest(42, 1000000);
+    p1_lcg_digest(7, 1000000);
+    p1_lcg_digest(123, 1000000);
+    p1_lcg_digest(0 - 1, 1000000);
+    p1_values();
+    p1_helper_rows();
+    p1_sum_rows();
+    p1_conversion_rows();
+    p1_observed();
+    p1_s("p1_math: done");
+    p1_nl();
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

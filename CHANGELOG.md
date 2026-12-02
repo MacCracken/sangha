@@ -21,6 +21,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 - M0 part 1: the Cyrius scaffold (`cyrius port`, Cyrius 6.7.18), `cyrius.cyml`, the vendored stdlib (`lib/`) and
   `cyrius.lock`, `docs/development/state.md`, the Cyrius CI, a Cyrius getting-started guide, and
   `docs/benchmarks-rust-v-cyrius.md` with the final Rust 1.1.0 column (39 benchmarks).
+- M0 part 2a: the math check (`scripts/probes/p1_math.cyr`, its Python reference, `run.sh`: identical on x86_64,
+  aarch64 and PE); the reference tooling (`scripts/oracle/`: the format-1 codec, the MPFR binding, the Rust-source
+  reader, `gen.py`, the independent `validate.py`); the first golden modules (`constants`, `lcg`, `math`: 24,788
+  rows); the CI `reference` job (Python and MPFR, no Rust); `docs/development/port-parity.md`.
 
 ### Changed
 

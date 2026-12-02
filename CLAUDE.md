@@ -40,12 +40,14 @@ cyrius bench                                  # run the benchmarks
 cyrius distlib                                # dist/sangha.cyr ([lib], from M1)
 ```
 
-The reference side (from M0 step 5; Python 3 standard library plus `libmpfr.so.6`, nothing else):
+The reference side (Python 3 standard library plus `libmpfr.so.6`, nothing else; `exact.py`, the accuracy
+report, joins at M1):
 
 ```sh
 python3 -I -B scripts/oracle/gen.py --check .        # golden rows and generated data files current
 python3 -I -B scripts/oracle/validate.py .           # every golden row against a second, independent model
-python3 -I -B scripts/oracle/exact.py .              # each row's distance from the exact answer (a report, not a gate)
+python3 -I -B scripts/oracle/mpfr.py                 # the MPFR binding's self-checks
+bash scripts/probes/run.sh                           # the M0 probes on x86_64, aarch64 (qemu) and PE (wine)
 ```
 
 ## Development Process

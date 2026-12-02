@@ -17,8 +17,8 @@
 > ▶ **On Cyrius 6.7.18.**
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted P1–P13** (§0.2) the same day ("Accept all"), and
-> ADR 004 records them. **M0 part 1 is done** (steps 0–2 and the base of step 3, 2026-12-02); next: M0 part 2
-> (steps 4–7: the math check, the oracle tooling, the constants, the harness).
+> ADR 004 records them. **M0 part 1 is done** (steps 0–2 and the base of step 3), and **part 2a** (step 4, the
+> core of step 5), both 2026-12-02. Next: part 2b (step 6, the generated constants; step 7, the parity harness).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -370,6 +370,9 @@ Nothing observable is dropped beyond §3.3 row 13.
 5. **Oracle tooling** (`scripts/oracle/`, §5.1). `golden.py` is rasayan's format-1 codec, renamed. Add `mpfr.py`, then
    `gen.py` with one emitter per module, the independent `validate.py`, `exact.py` and `cr_verify.py`. Python 3 stdlib
    plus `libmpfr.so.6` only, always run with `-I -B`.
+   *As built (part 2a):* `golden.py`, `mpfr.py`, `rustsrc.py`, `gen.py` (modules `constants`, `lcg`, `math`) and
+   `validate.py`. `exact.py` and `cr_verify.py` move to M1, where the first module rows and the vendored
+   primitives give them something to measure.
 6. **Generated constants** (`src/constants.cyr`). Generate them from the Rust text, with a proof that every
    `const`/`static` is covered:
    - `DUNBAR_LAYERS` and `MAX_PLAYERS`;
@@ -617,7 +620,7 @@ The roadmap holds the post-port work by release.
 
 | Milestone | Status | Golden rows | Reference tests | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold | 🟡 **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. Next: part 2, steps 4–7 | — | — | Rust column final (39); Cyrius: the scaffold's no-op | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
+| M0 Prep + scaffold | 🟡 **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. **Part 2a done 2026-12-02**: step 4, probe 1 (1,173 lines identical on ELF, aarch64, PE; the stdlib's `f64_max`/`f64_min` differ from Rust on NaN and ±0, so the port's helpers are needed); step 5's core, `scripts/oracle/` with two independent models in agreement and a CI reference job (`exact.py`, `cr_verify.py` move to M1). Next: part 2b, steps 6–7 | `constants` 8, `lcg` 262, `math` 24,518 (24,788; 3.0 MB) | — | Rust column final (39); Cyrius: the scaffold's no-op | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
 | M1 Foundation | ⏳ | — | 0 of 18 (error 11, math 7) | — | |
 | M2 Scalar models | ⏳ | — | 0 of 109 unit (+ integration rows) | — | |
 | M3 Social networks | ⏳ | — | 0 of 62 unit | — | |
