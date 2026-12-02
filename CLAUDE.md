@@ -153,6 +153,13 @@ on three targets (x86_64 ELF, PE, aarch64), with logs in `build/gates/`.
 - **No aborts in library code.** `src/` never uses `+?`, `-?` or `*?` (they exit the process), `assert_fatal`,
   `result_unwrap`, `vec_push` / `vec_get` / `vec_set` (they exit on a failed allocation or a bad index), an aborting
   `str_builder` grow, or `alloc_reset`. Errors return a value-form `Result` with an `SNG_ERR_*` code.
+- **Result shapes** (ADR-005 amendments, probes 8 and 9):
+  - A fallible scalar returns `Result` with the f64's bits as the `Ok` payload. Bind it `var t, v = f();`, then
+    `var x: f64 = v;`; a single-variable bind is a compile error.
+  - A fallible pair is a declared `(i64, f64, f64)`: the code, then the values. Bind it `var c, a, b = f(...);`;
+    parentheses on the bind are refused.
+  - Every fallible public function takes a trailing `err: *SngError = 0`, filled only on failure. Never a global or
+    thread-local last error.
 - **Guard every integer division.** `x / 0` and `INT64_MIN / -1` kill the process (SIGFPE); every `/` and `%` on
   integers has a divisor already validated non-zero.
 - **Every caller-sized allocation is checked** (ADR-008): sizes through the checked-multiply helper, memory from
@@ -184,6 +191,7 @@ on three targets (x86_64 ELF, PE, aarch64), with logs in `build/gates/`.
 - Build with `cyrius build`, not raw `cat file | cc5` — the manifest auto-resolves deps
 - Source files only need project includes — stdlib auto-resolves from `cyrius.cyml`, and every stdlib module the code
   uses must be listed in `[deps] stdlib` (an unlisted one resolves silently from the toolchain)
+- `case` is a reserved word: never a variable name
 - `var buf[N]` = N **bytes**, not N entries
 - `p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes
 

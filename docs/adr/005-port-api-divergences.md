@@ -36,6 +36,22 @@ The rows below are the 2.0.0 API differences. **Rows are appended, never renumbe
 | 12 | `#[derive(PartialEq)]` | `sng_<type>_eq` for the handle types (row 4). Plain structs are compared field by field. | class A |
 | 13 | `#[derive(Debug)]` (`{:?}` text) | Not carried: JSON is the stable text form. | — |
 
+**Amended 2026-12-02 (M0 part 3b, probe 8): where row 1's error record lives.** Every fallible public function
+takes a trailing `err: *SngError = 0` (a default argument, Cyrius 6.7.7). A caller that omits it pays nothing and
+gets the code alone. One that passes a record gets it filled on failure with six words: the kind (the SanghaError
+variant), the message form, the name, the index, the requirement and the value's bits. Nothing is allocated or
+formatted on the error path. The record is the caller's, so threads never share one: no thread-local state and no
+global last error. `sng_error_message(err, …)` renders 1.1.0's text on request, with Rust's Display of an f64 from the
+vendored fmtf. Probe 8 matched the reference on 1,646 lines: 1,629 Display renderings and error.rs's 17 message forms,
+on x86_64, aarch64 and PE. A thread-local record was considered and rejected: it needs a process-wide
+`thread_local_init` and slots from a namespace shared with other libraries.
+
+**Amended 2026-12-02 (M0 part 3b, probe 9): result shapes.** A fallible scalar returns the value-form `Result` with
+the f64's bits as the `Ok` payload, as pramana's functions do (`var t, v = f(); var x: f64 = v;`). `-0`, NaN payloads,
+subnormals and `±∞` survive, and `?` propagates the code. A fallible pair (row 11's tuples, `deffuant_interaction`) is
+one declared return `(i64, f64, f64)`: the code, then the two values. Constructors fill caller storage and return a
+code (row 4); no struct ever travels in a `Result`.
+
 Not differences, so no rows: `#[inline]`, `#[must_use]` (which becomes `#must_use`), `#[non_exhaustive]` (which
 becomes append-only enum values), `Clone`/`Copy`, the `no_std` machinery and the libm shim.
 

@@ -1,0 +1,235 @@
+# Probe 8 (port plan §4 step 9, P13, ADR-005 row 1): the error record and 1.1.0's message text, with Rust's Display
+# of an f64 from the vendored fmtf (src/fmtf.cyr), against scripts/probes/p8_messages.py.
+#
+#   cyrius build scripts/probes/p8_messages.cyr build/probes/p8_messages && ./build/probes/p8_messages
+#
+# Reads its Display inputs from the reference's own "= display <hex> …" lines (build/probes/p8_messages.ref, written
+# first by scripts/probes/run.sh), so the two sides see the same doubles.
+#
+# The record (P13, as M1's src/error.cyr will carry it): a failing validator returns its code and, when the caller
+# passed `err` (a trailing parameter that defaults to 0, Cyrius 6.7.7), fills a six-word record: kind (the
+# SanghaError variant), form (which of error.rs's formats), name, index, requirement and the value's bits. Nothing is
+# allocated or formatted on the error path; `p8_render` writes the text on request. A call without `err` costs nothing
+# extra and records nothing, and the record is the caller's, so threads never share one.
+# Lines starting "= " are compared with the reference (scripts/probes/compare.py); the done line marks a complete run.
+
+include "src/fmtf.cyr"
+
+struct SngError {
+    kind;
+    form;
+    name;
+    index;
+    req;
+    value;
+}
+
+# Print a C string.
+fn p8_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p8_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+# Print a built string.
+fn p8_str(s: Str) {
+    print(str_data(s), str_len(s));
+    return 0;
+}
+
+# Fills the record when the caller passed one.
+fn p8_set(err: *SngError, kind, form, name, index, req, value) {
+    if (err == 0) { return 0; }
+    err.kind = kind;
+    err.form = form;
+    err.name = name;
+    err.index = index;
+    err.req = req;
+    err.value = value;
+    return 0;
+}
+
+# A validator shaped as M1's: 0, or the ComputationError code (3) with the record filled when `err` is given.
+fn p8_validate_finite(x: f64, name, err: *SngError = 0): i64 {
+    var w = load64(&x);
+    if ((w & 0x7FF0000000000000) != 0x7FF0000000000000) { return 0; }
+    p8_set(err, 3, 0, name, 0 - 1, "finite", w);
+    return 3;
+}
+
+var _p8_prefix: i64[4];
+
+# Appends the message 1.1.0's Display gives for the record.
+fn p8_render(err: *SngError, sb) {
+    str_builder_add_cstr(sb, _p8_prefix[err.kind]);
+    var form = err.form;
+    var x: f64 = 0.0;
+    store64(&x, err.value);
+    if (form == 0 || form == 1) {
+        str_builder_add_cstr(sb, err.name);
+        if (form == 1) {
+            str_builder_add_cstr(sb, "[");
+            str_builder_add_int(sb, err.index);
+            str_builder_add_cstr(sb, "]");
+        }
+        str_builder_add_cstr(sb, " must be ");
+        # range_error: a non-finite value is reported as "must be finite", whatever the range asked.
+        if ((err.value & 0x7FF0000000000000) == 0x7FF0000000000000) {
+            str_builder_add_cstr(sb, "finite");
+        } else {
+            str_builder_add_cstr(sb, err.req);
+        }
+        str_builder_add_cstr(sb, ", got ");
+        _sng_fmt_f64_display(sb, x);
+    } elif (form == 2) {
+        str_builder_add_cstr(sb, err.name);
+        str_builder_add_cstr(sb, " is not finite (overflow), got ");
+        _sng_fmt_f64_display(sb, x);
+    } elif (form == 3) {
+        str_builder_add_cstr(sb, "cannot allocate ");
+        str_builder_add_int(sb, err.index);
+        str_builder_add_cstr(sb, " elements");
+    } else {
+        str_builder_add_cstr(sb, "node index ");
+        str_builder_add_int(sb, err.index);
+        str_builder_add_cstr(sb, " out of bounds for ");
+        str_builder_add_int(sb, err.value);
+        str_builder_add_cstr(sb, " nodes");
+    }
+    return 0;
+}
+
+# Prints "= msg <k> <text>" for one record.
+fn p8_msg(k, err: *SngError) {
+    var sb = str_builder_new();
+    p8_render(err, sb);
+    p8_s("= msg ");
+    var ib = str_builder_new();
+    str_builder_add_int(ib, k);
+    p8_str(str_builder_build(ib));
+    p8_s(" ");
+    p8_str(str_builder_build(sb));
+    p8_nl();
+    return 0;
+}
+
+# The value of one hex digit, or -1.
+fn p8_hex_digit(c) {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return 0 - 1;
+}
+
+# Every "= display <hex>" line of the reference, displayed here.
+fn p8_display_rows() {
+    var lenw[8];
+    var buf = file_read_whole("build/probes/p8_messages.ref", &lenw);
+    if (buf == 0) {
+        p8_s("p8: cannot read build/probes/p8_messages.ref (run scripts/probes/p8_messages.py first)");
+        p8_nl();
+        return 1;
+    }
+    var len = load64(&lenw);
+    var line = 0;
+    while (line < len) {
+        var eol = line;
+        while (eol < len && load8(buf + eol) != 10) { eol = eol + 1; }
+        if (eol - line > 26 && memeq(buf + line, "= display ", 10) == 1) {
+            var w = 0;
+            var k = 0;
+            while (k < 16) {
+                w = (w << 4) | p8_hex_digit(load8(buf + line + 10 + k));
+                k = k + 1;
+            }
+            var x: f64 = 0.0;
+            store64(&x, w);
+            var tb = str_builder_new();
+            _sng_fmt_f64_display(tb, x);
+            p8_s("= display ");
+            print(buf + line + 10, 16);
+            p8_s(" ");
+            p8_str(str_builder_build(tb));
+            p8_nl();
+        }
+        line = eol + 1;
+    }
+    return 0;
+}
+
+# One message case: fills a record and prints its "= msg" line.
+fn p8_case(k, kind, form, name, index, req, value) {
+    var e: SngError;
+    p8_set(&e, kind, form, name, index, req, value);
+    p8_msg(k, &e);
+    return 0;
+}
+
+# The message cases, in p8_messages.py's CASES order: (kind, form, name, index, requirement, value bits).
+fn p8_message_rows() {
+    p8_case(0, 3, 0, "x", 0 - 1, "finite", 0x7FF8000000000000);
+    p8_case(1, 3, 0, "x", 0 - 1, "positive", 0x0);
+    p8_case(2, 3, 0, "x", 0 - 1, "non-negative", 0xBFB999999999999A);
+    p8_case(3, 3, 0, "p", 0 - 1, "in [0, 1]", 0x3FF8000000000000);
+    p8_case(4, 3, 0, "x", 0 - 1, "positive", 0x7FF0000000000000);
+    p8_case(5, 3, 0, "x", 0 - 1, "non-negative", 0xFFF0000000000000);
+    p8_case(6, 3, 1, "bids", 3, "finite", 0x7FF0000000000000);
+    p8_case(7, 3, 1, "bids", 0, "non-negative", 0xC000000000000000);
+    p8_case(8, 3, 1, "opinions", 7, "in [0, 1]", 0x4000000000000000);
+    p8_case(9, 3, 1, "p", 2, "in [0, 1]", 0x7FF8000000000000);
+    p8_case(10, 3, 0, "discount_factor", 0 - 1, "in [0, 1]", 0x3FF0000000000001);
+    p8_case(11, 3, 0, "weight", 0 - 1, "finite", 0x8000000000000000);
+    p8_case(12, 3, 2, "betweenness centrality", 0 - 1, "", 0x7FF0000000000000);
+    p8_case(13, 3, 2, "discounted sum", 0 - 1, "", 0xFFF0000000000000);
+    p8_case(14, 3, 3, "", 9223372036854775807, "", 0);
+    p8_case(15, 0, 4, "", 9, "", 3);
+    p8_case(16, 0, 4, "", 1000000, "", 50);
+    return 0;
+}
+
+var _p8_bad = 0;
+
+# The default-argument shape: a call without `err` records nothing; with it, the record is filled.
+fn p8_record_checks() {
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    var one: f64 = 1.0;
+    if (p8_validate_finite(one, "x") != 0) { _p8_bad = _p8_bad + 1; }
+    if (p8_validate_finite(nan, "x") != 3) { _p8_bad = _p8_bad + 1; }
+    var e: SngError;
+    e.kind = 0 - 7;
+    if (p8_validate_finite(one, "x", &e) != 0 || e.kind != 0 - 7) { _p8_bad = _p8_bad + 1; }
+    if (p8_validate_finite(nan, "x", err: &e) != 3 || e.kind != 3 || e.value != 0x7FF8000000000000) {
+        _p8_bad = _p8_bad + 1;
+    }
+    if (_p8_bad == 0) {
+        p8_s("p8: the optional err parameter: omitted, given positionally and by name, all as designed");
+    } else {
+        p8_s("p8: FAILED: the optional err parameter");
+    }
+    p8_nl();
+    return 0;
+}
+
+# Every check; the exit code is 1 if one failed.
+fn main() {
+    alloc_init();
+    _p8_prefix[0] = "invalid network: ";
+    _p8_prefix[1] = "invalid population: ";
+    _p8_prefix[2] = "simulation failed: ";
+    _p8_prefix[3] = "computation error: ";
+    if (p8_display_rows() != 0) { return 1; }
+    p8_message_rows();
+    p8_record_checks();
+    p8_s("p8_messages: done");
+    p8_nl();
+    if (_p8_bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

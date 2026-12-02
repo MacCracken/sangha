@@ -32,6 +32,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   (ADR-008 amended). The fallible-allocation pattern is checked sizes plus a counted, fault-injectable freelist
   wrapper. Sorting is sangha's own total-order sort and select. The u128 path-length sum is two words with its own
   round-to-nearest conversion.
+- M0 part 3b: `src/fmtf.cyr` (impetus's shortest-digit printer, vendored by `scripts/vendor_fmtf.py`); probes 6
+  (strategies), 8 (error messages; the optional `err` record, ADR-005 amended), 9 (result shapes, ADR-005 amended), 10
+  (f64 hygiene) and 11 (names and the bundle).
 
 ### Changed
 

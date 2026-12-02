@@ -1,0 +1,40 @@
+# Probe 11, the bundle (port plan §4 step 9, P6): sangha's library files compiled together with every stdlib module
+# its manifest lists, as a consumer of dist/sangha.cyr will compile them (M1 writes the bundle from the same files).
+# Self-checking: the build must give no warning line (the compiler reports a duplicate definition), and the run
+# checks a value from each file.
+#
+#   cyrius build scripts/probes/p11_bundle.cyr build/probes/p11_bundle && ./build/probes/p11_bundle
+#
+# scripts/probes/p11_names.py is the other half: no name collides with the stdlib or any sibling bundle.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+
+# Print a C string.
+fn p11_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# The checks; exit 1 if one fails.
+fn main() {
+    alloc_init();
+    var bad = 0;
+    if (SNG_DUNBAR_LAYERS_LEN != 4 || SNG_DUNBAR_LAYERS[3] != 150) { bad = bad + 1; }
+    var sb = str_builder_new();
+    var tol: f64 = _SNG_POWER_ITERATION_TOL;
+    _sng_fmt_f64_display(sb, tol);
+    var s = str_builder_build(sb);
+    if (str_len(s) != 12 || memeq(str_data(s), "0.0000000001", 12) != 1) { bad = bad + 1; }
+    if (bad == 0) {
+        p11_s("p11: src/constants.cyr and src/fmtf.cyr linked with the manifest's stdlib, values as generated\n");
+    } else {
+        p11_s("p11: FAILED\n");
+    }
+    p11_s("p11_bundle: done\n");
+    if (bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,194 @@
+# Probe 6 (port plan §4 step 9, ADR-005 row 7): the iterated prisoner's dilemma with each strategy a function pointer
+# plus a context, against scripts/probes/p6_strategies.py.
+#
+#   cyrius build scripts/probes/p6_strategies.cyr build/probes/p6_strategies && ./build/probes/p6_strategies
+#
+# sangha 1.1.0 takes `FnMut(Option<Strategy>) -> Strategy` strategies. Cyrius closures capture by value and a captured
+# f64 on the left of `*` reads as 0 (an open issue), so the port passes a function pointer and a context pointer:
+# `fncall2(fp, ctx, opponent_last)`, with `None` as -1. A stateful strategy keeps its state in its context, which the
+# caller creates fresh for each game, as each Rust call gets a fresh closure. The game returns its two scores as a
+# declared multi-value `(f64, f64)`, the shape of Rust's tuple (probe 9's question too).
+# Lines starting "= " are compared with the reference; "obs " lines are timings; the done line marks a complete run.
+
+include "lib/bench.cyr"
+
+var _p6_hexd = "0123456789abcdef";
+
+# Print a 64-bit word as 16 lowercase hex digits.
+fn p6_hex16(w) {
+    var buf[16];
+    var k = 15;
+    while (k >= 0) {
+        store8(&buf + k, load8(_p6_hexd + (w & 15)));
+        w = w >> 4;
+        k = k - 1;
+    }
+    print(&buf, 16);
+    return 0;
+}
+
+# Print a non-negative integer in decimal.
+fn p6_dec(n) {
+    var buf[24];
+    var k = 23;
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n > 0) {
+        store8(&buf + k, 48 + n % 10);
+        k = k - 1;
+        n = n / 10;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+# Print a C string.
+fn p6_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p6_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+var SNG_STRATEGY_NONE = 0 - 1;
+var SNG_STRATEGY_COOPERATE = 0;
+var SNG_STRATEGY_DEFECT = 1;
+
+# ── strategies: fn(ctx, opponent_last) -> move ──
+
+# `tit_for_tat`: cooperate first, then copy the opponent's last move.
+fn p6_tit_for_tat(ctx, last) {
+    if (last < 0) { return SNG_STRATEGY_COOPERATE; }
+    return last;
+}
+
+# `always_cooperate`.
+fn p6_always_cooperate(ctx, last) {
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# `always_defect`.
+fn p6_always_defect(ctx, last) {
+    return SNG_STRATEGY_DEFECT;
+}
+
+# Grim trigger: cooperate until the opponent defects once, then defect forever (state: ctx word 0).
+fn p6_grim(ctx, last) {
+    if (last == SNG_STRATEGY_DEFECT) { store64(ctx, 1); }
+    if (load64(ctx) == 1) { return SNG_STRATEGY_DEFECT; }
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# Alternate cooperate, defect, cooperate, … (state: ctx word 0, the round count).
+fn p6_alternate(ctx, last) {
+    var n = load64(ctx);
+    store64(ctx, n + 1);
+    if (n % 2 == 0) { return SNG_STRATEGY_COOPERATE; }
+    return SNG_STRATEGY_DEFECT;
+}
+
+# Defect when the Lcg's top bits are divisible by 3 (state: ctx word 0, the Lcg).
+fn p6_random(ctx, last) {
+    var s = load64(ctx) * 6364136223846793005 + 1442695040888963407;
+    store64(ctx, s);
+    if ((s >> 33) % 3 == 0) { return SNG_STRATEGY_DEFECT; }
+    return SNG_STRATEGY_COOPERATE;
+}
+
+var _p6_fns: i64[6];
+
+# The payoff cells, row-major (player 1, player 2) pairs.
+var _p6_pd: f64[8] = {3.0, 3.0, 0.0, 5.0, 5.0, 0.0, 1.0, 1.0};
+var _p6_hash = 0;
+
+# `iterated_prisoners_dilemma(strategy1, strategy2, rounds)`: the two scores. The move history is folded into
+# _p6_hash.
+fn p6_ipd(f1, c1, f2, c2, rounds): (f64, f64) {
+    var score1: f64 = 0.0;
+    var score2: f64 = 0.0;
+    var prev1 = SNG_STRATEGY_NONE;
+    var prev2 = SNG_STRATEGY_NONE;
+    var h = 0xcbf29ce484222325;
+    var r = 0;
+    while (r < rounds) {
+        var m1 = fncall2(f1, c1, prev2);
+        var m2 = fncall2(f2, c2, prev1);
+        var at = (m1 * 2 + m2) * 2;
+        var p1: f64 = _p6_pd[at];
+        var p2: f64 = _p6_pd[at + 1];
+        score1 = score1 + p1;
+        score2 = score2 + p2;
+        prev1 = m1;
+        prev2 = m2;
+        h = (h ^ (m1 * 2 + m2)) * 1099511628211;
+        r = r + 1;
+    }
+    _p6_hash = h;
+    return (score1, score2);
+}
+
+var _p6_rounds: i64[6] = {0, 1, 2, 10, 100, 1000};
+
+# Every pairing at every length, then the call cost; the done line marks a complete run.
+fn main() {
+    alloc_init();
+    _p6_fns[0] = &p6_tit_for_tat;
+    _p6_fns[1] = &p6_always_cooperate;
+    _p6_fns[2] = &p6_always_defect;
+    _p6_fns[3] = &p6_grim;
+    _p6_fns[4] = &p6_alternate;
+    _p6_fns[5] = &p6_random;
+    var c1: i64[1];
+    var c2: i64[1];
+    var a = 0;
+    while (a < 6) {
+        var b = 0;
+        while (b < 6) {
+            var k = 0;
+            while (k < 6) {
+                # A fresh context per game: zero state, the random strategy's seed.
+                c1[0] = 0;
+                c2[0] = 0;
+                if (a == 5) { c1[0] = 7 + a; }
+                if (b == 5) { c2[0] = 11 + b; }
+                var s1, s2 = p6_ipd(_p6_fns[a], &c1, _p6_fns[b], &c2, _p6_rounds[k]);
+                p6_s("= ipd ");
+                p6_dec(a);
+                p6_s(" ");
+                p6_dec(b);
+                p6_s(" ");
+                p6_dec(_p6_rounds[k]);
+                p6_s(" ");
+                p6_hex16(load64(&s1));
+                p6_s(" ");
+                p6_hex16(load64(&s2));
+                p6_s(" ");
+                p6_hex16(_p6_hash);
+                p6_nl();
+                k = k + 1;
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    var bt = bench_new("ipd");
+    bench_start(bt);
+    var t1, t2 = p6_ipd(_p6_fns[0], &c1, _p6_fns[2], &c2, 1000000);
+    var ns = bench_stop(bt);
+    p6_s("obs 10^6 rounds of tit_for_tat against always_defect: ");
+    p6_dec(ns / 1000000);
+    p6_s(" ns per round (two indirect calls)");
+    p6_nl();
+    p6_s("p6_strategies: done");
+    p6_nl();
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

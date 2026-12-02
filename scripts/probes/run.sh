@@ -13,6 +13,14 @@
 #   p3_alloc      fallible allocation, checked sizes, injection   self-checking
 #   p4_sort       f64 total-order sort and select, integer sort   reference
 #   p5_u128       u128 sums and their conversion to f64           reference
+#   p6_strategies the IPD with strategies as fn pointer + context  reference
+#   p8_messages   the error record, 1.1.0's messages, Display      reference (the probe reads the reference's inputs)
+#   p9_results    Result payloads, multi-value returns, structs    self-checking
+#   p11_bundle    the library files with the manifest's stdlib     self-checking
+# Then, once each:
+#   p10_f64_hygiene  holds the f64 traps on purpose: it must give exactly 8 diagnostics, and its exponent-literal
+#                    trap (-D P10_EXPONENT) must be a compile error (ELF build only; nothing to run)
+#   p11_names.py     every sangha name prefixed, none defined in the stdlib or any sibling bundle (Python)
 # Everything is written under build/probes/ (gitignored), never /tmp.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,7 +29,7 @@ OUT=build/probes
 mkdir -p "$OUT"
 FAILED=()
 
-for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128; do
+for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128 p6_strategies p8_messages p9_results p11_bundle; do
     ref=0
     if [ -f "scripts/probes/$p.py" ]; then
         ref=1
@@ -61,6 +69,28 @@ for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128; do
         fi
     done
 done
+
+# p10: the toolchain's f64 diagnostics, as the pin gives them.
+if cyrius build scripts/probes/p10_f64_hygiene.cyr "$OUT/p10_f64_hygiene" > "$OUT/p10.build" 2>&1; then
+    n=$(grep -c 'warning' "$OUT/p10.build")
+    echo "p10_f64_hygiene: $n diagnostics (8 expected)"
+    [ "$n" -eq 8 ] || FAILED+=("p10: $n diagnostics, not 8")
+else
+    FAILED+=("build p10_f64_hygiene")
+fi
+if cyrius build -D P10_EXPONENT scripts/probes/p10_f64_hygiene.cyr "$OUT/p10e" > "$OUT/p10e.build" 2>&1; then
+    FAILED+=("p10: an exponent literal compiled")
+else
+    grep -qE "expected ';', got identifier 'e'" "$OUT/p10e.build" || FAILED+=("p10: the exponent literal's error changed")
+    echo "p10_f64_hygiene -D P10_EXPONENT: a compile error, as expected"
+fi
+# p11: names.
+if python3 -I -B scripts/probes/p11_names.py > "$OUT/p11_names.out" 2>&1; then
+    tail -1 "$OUT/p11_names.out"
+else
+    cat "$OUT/p11_names.out"
+    FAILED+=("p11_names")
+fi
 
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'probes FAILED: %s\n' "${FAILED[@]}"

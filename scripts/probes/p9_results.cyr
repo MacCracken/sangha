@@ -1,0 +1,192 @@
+# Probe 9 (port plan §4 step 9, §1.2 rows 11, 13, 15; ADR-005 rows 3, 4, 11): the result shapes the port's signatures
+# use. Self-checking: exit 1 if a check fails.
+#
+#   cyrius build scripts/probes/p9_results.cyr build/probes/p9_results && ./build/probes/p9_results
+#
+# - A fallible scalar returns the value-form Result (lib/result.cyr) with the f64's bits as the Ok payload, as
+#   pramana's do: `var t, v = f(); var x: f64 = v;`. Checked for -0, a NaN payload, subnormals and ±inf, and `?`
+#   propagating an Err code.
+# - A fallible pair (`deffuant_interaction`'s `Result<(f64, f64)>`) is one declared multi-value return
+#   `(i64, f64, f64)`: the code and both values, typed.
+# - A constructor fills the caller's struct and returns a code (no struct in a Result: the open issue
+#   small-struct-result-payload-read-as-address); a struct passed by value is a copy.
+# - The open issue field-store-of-struct-call-copies-a-field-argument: `a.f = g(b)` with a struct-returning g. Its
+#   workaround (bind the call to a local, then store) is checked; the direct form's result is recorded, not gated.
+
+# Print a C string.
+fn p9_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p9_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+var _p9_bad = 0;
+
+# Records one check.
+fn p9_check(what, ok) {
+    if (ok == 1) {
+        p9_s("p9: ok ");
+    } else {
+        p9_s("p9: FAILED ");
+        _p9_bad = _p9_bad + 1;
+    }
+    p9_s(what);
+    p9_nl();
+    return 0;
+}
+
+# ── a fallible scalar ──
+
+# Ok(the f64 with bits w) when w isn't the refusal marker 0x7FF0DEAD00000000, else Err(3).
+fn p9_scalar(w): Result {
+    if (w == 0x7FF0DEAD00000000) { return Err(3); }
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return Ok(x);
+}
+
+# p9_scalar's result plus one through `?`: an Err propagates unchanged.
+fn p9_chain(w): Result {
+    var v = p9_scalar(w)?;
+    var x: f64 = v;
+    var r: f64 = x + 1.0;
+    return Ok(r);
+}
+
+# 1 when p9_scalar(w) returns Ok with exactly w's bits.
+fn p9_roundtrip(w) {
+    var t, v = p9_scalar(w);
+    if (is_ok(t) != 1) { return 0; }
+    var x: f64 = v;
+    if (load64(&x) == w) { return 1; }
+    return 0;
+}
+
+# ── a fallible pair ──
+
+# `deffuant_interaction`'s shape: (0, o1 + mu * delta, o2 - mu * delta), or (3, 0, 0) for mu outside [0, 0.5].
+fn p9_deffuant(o1: f64, o2: f64, mu: f64): (i64, f64, f64) {
+    if (mu < 0.0 || mu > 0.5) { return (3, 0.0, 0.0); }
+    var delta: f64 = o2 - o1;
+    var a: f64 = o1 + mu * delta;
+    var b: f64 = o2 - mu * delta;
+    return (0, a, b);
+}
+
+# ── structs ──
+
+struct SngSirState {
+    s: f64;
+    i: f64;
+    r: f64;
+}
+
+# A constructor: fills *out and returns 0, or 3 (out untouched) when a field is negative.
+fn p9_sir_new(out: *SngSirState, s: f64, i: f64, r: f64): i64 {
+    if (s < 0.0 || i < 0.0 || r < 0.0) { return 3; }
+    out.s = s;
+    out.i = i;
+    out.r = r;
+    return 0;
+}
+
+# Takes a state by value, changes the copy, returns its i field.
+fn p9_by_value(st: SngSirState): f64 {
+    st.i = 99.0;
+    var r: f64 = st.i;
+    return r;
+}
+
+struct P9Pair {
+    u: f64;
+    v: f64;
+}
+
+struct P9Line {
+    a: P9Pair;
+    b: P9Pair;
+}
+
+# A struct-returning call: the pair halved.
+fn p9_half(p: P9Pair): P9Pair {
+    var q: P9Pair;
+    q.u = p.u * 0.5;
+    q.v = p.v * 0.5;
+    return q;
+}
+
+# Every check; the exit code is 1 if one failed.
+fn main() {
+    alloc_init();
+    p9_check("Ok(+0) keeps its bits", p9_roundtrip(0x0));
+    p9_check("Ok(-0) keeps its sign", p9_roundtrip(0x8000000000000000));
+    p9_check("Ok(NaN) keeps its payload", p9_roundtrip(0x7FF8000000000123));
+    p9_check("Ok(smallest subnormal)", p9_roundtrip(0x1));
+    p9_check("Ok(+inf)", p9_roundtrip(0x7FF0000000000000));
+    p9_check("Ok(-inf)", p9_roundtrip(0xFFF0000000000000));
+    p9_check("Ok(-MAX)", p9_roundtrip(0xFFEFFFFFFFFFFFFF));
+    var t1, v1 = p9_scalar(0x7FF0DEAD00000000);
+    p9_check("Err(3) comes back as the code", is_err_result(t1) == 1 && v1 == 3);
+    var t2, v2 = p9_chain(0x7FF0DEAD00000000);
+    p9_check("? propagates the Err code", is_err_result(t2) == 1 && v2 == 3);
+    var t3, v3 = p9_chain(0x3FF0000000000000);
+    var x3: f64 = v3;
+    p9_check("? continues on Ok (1 + 1 = 2)", is_ok(t3) == 1 && x3 == 2.0);
+
+    var c0, a0, b0 = p9_deffuant(0.25, 0.75, 0.5);
+    p9_check("(i64, f64, f64): Deffuant at mu = 0.5 meets at 0.5", c0 == 0 && a0 == 0.5 && b0 == 0.5);
+    var c1, a1, b1 = p9_deffuant(0.25, 0.75, 0.25);
+    p9_check("(i64, f64, f64): mu = 0.25 gives 0.375 and 0.625", c1 == 0 && a1 == 0.375 && b1 == 0.625);
+    var nz: f64 = -0.0;
+    var c2, a2, b2 = p9_deffuant(nz, nz, 0.5);
+    # IEEE: delta = -0 - (-0) = +0, so a = -0 + 0.5 * (+0) = +0 and b = -0 - (+0) = -0, as Rust computes it.
+    p9_check("(i64, f64, f64): signed zeros through the pair, (+0, -0)",
+        c2 == 0 && load64(&a2) == 0 && load64(&b2) == 0x8000000000000000);
+    var c3, a3, b3 = p9_deffuant(0.25, 0.75, 0.6);
+    p9_check("(i64, f64, f64): the refusal's code", c3 == 3);
+
+    var st: SngSirState;
+    st.s = 0.0 - 1.0;
+    p9_check("a constructor fills the caller's struct", p9_sir_new(&st, 0.9, 0.1, 0.0) == 0 && st.s == 0.9 &&
+        st.i == 0.1 && st.r == 0.0);
+    p9_check("a refused constructor leaves it untouched", p9_sir_new(&st, 0.5, 0.0 - 0.1, 0.0) == 3 &&
+        st.s == 0.9);
+    var by: f64 = p9_by_value(st);
+    p9_check("a by-value struct is a copy", by == 99.0 && st.i == 0.1);
+
+    var ln: P9Line;
+    ln.a.u = 1.0;
+    ln.a.v = 2.0;
+    ln.b.u = 8.0;
+    ln.b.v = 16.0;
+    var h: P9Pair = p9_half(ln.b);
+    ln.a = h;
+    p9_check("field store through a local (the workaround): a = half(b)", ln.a.u == 4.0 && ln.a.v == 8.0);
+    var ln2: P9Line;
+    ln2.a.u = 1.0;
+    ln2.a.v = 2.0;
+    ln2.b.u = 8.0;
+    ln2.b.v = 16.0;
+    ln2.a = p9_half(ln2.b);
+    p9_s("obs field store of a struct call, direct: a = (");
+    if (ln2.a.u == 4.0 && ln2.a.v == 8.0) {
+        p9_s("4, 8): correct at this toolchain");
+    } elif (ln2.a.u == 8.0 && ln2.a.v == 16.0) {
+        p9_s("8, 16): b copied, not half(b): the open issue reproduces");
+    } else {
+        p9_s("something else)");
+    }
+    p9_nl();
+    p9_s("p9_results: done");
+    p9_nl();
+    if (_p9_bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

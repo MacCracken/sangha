@@ -219,3 +219,75 @@ First full run: **all steps exited 0, 80 s** (55 s of it the probes on three tar
 Six steps print SKIP with the milestone that brings their tooling: `cr_verify.py` and `exact.py` (M1); `distlib
 --check` (M1, `[lib]`); coverage (M1, the first public fn); the example (M7); `surface_parity.py` and
 `rust_test_ledger.py` (M1).
+
+## 5. Probes 6, 8–11 (M0 step 9, part 3b, 2026-12-02)
+
+All run by `scripts/probes/run.sh` on x86_64 ELF, aarch64 (qemu) and PE (wine): each builds warning-free and passes on
+all three, except probe 10, which builds once and is meant to warn. The whole run takes 56 s.
+
+### Probe 6: strategies as function pointer + context (`p6_strategies.cyr`, reference `p6_strategies.py`)
+
+`iterated_prisoners_dilemma`'s `FnMut(Option<Strategy>) -> Strategy` becomes `fncall2(fp, ctx, opponent_last)`, with
+`None` as −1. Six strategies were tested:
+- 1.1.0's three: tit-for-tat, always cooperate, always defect;
+- three stateful ones keeping their state in the context, as a closure would: grim trigger, alternation, and an
+  Lcg-driven random choice, each fresh per game.
+
+All 36 pairings at 0, 1, 2, 10, 100 and 1,000 rounds (216 games) match the reference on both scores' bits and the
+move-history digest. The reference includes 1.1.0's test that tit-for-tat against always-defect scores 9 : 14 over 10
+rounds. The scores return as a declared `(f64, f64)`. One round with two indirect calls costs 25 ns.
+
+### Probe 8: the error record and 1.1.0's messages (`p8_messages.cyr`, reference `p8_messages.py`)
+
+`src/fmtf.cyr` was vendored first: `scripts/vendor_fmtf.py` copies impetus's at its pinned hash (`1d925be3…`, commit
+`809ea0f`), renamed. `--check-rasayan` proves it is rasayan's copy with `_ry_` read as `_sng_`.
+
+The reference models Rust's `{}` on an f64: `golden.py`'s shortest digits (core's tie rule: on an exact tie, the
+upper candidate), written positionally with no `.0`, `-0`, `NaN`, `inf`. It renders 1.1.0's `error.rs` forms with
+their Display prefixes. 1,646 lines are identical on three targets:
+- 1,629 Display renderings: specials, the subnormals, `f64::MAX` written out in full, the powers of ten and two,
+  2⁻²⁵ (core's tie), and 1,500 random bit patterns;
+- error.rs's 17 message forms, including the texts 1.1.0's tests assert (`bids[3] must be finite, got inf`,
+  `opinions[7] must be in [0, 1], got 2`, `p[2] must be finite, got NaN`).
+
+**The record** is a six-word `SngError` (kind, form, name, index, requirement, value bits), filled through a trailing
+`err: *SngError = 0`. Calls with `err` omitted, given positionally and given by name all behave as designed.
+ADR-005's row 1 is amended accordingly.
+
+### Probe 9: result shapes (`p9_results.cyr`, self-checking)
+
+18 checks pass:
+- `Result` carries an f64's exact bits as its `Ok` payload: ±0, a NaN payload, the smallest subnormal, ±∞, −MAX.
+- An `Err` code comes back intact, and `?` propagates it, or continues on `Ok`.
+- A declared `(i64, f64, f64)` return carries a code and two f64s: Deffuant at μ = 0.5 and 0.25, the refusal's code,
+  and signed zeros. For −0 inputs the pair is (+0, −0), as IEEE gives: `delta = −0 − (−0) = +0`. My first expectation
+  of (−0, −0) was wrong, not the toolchain.
+- A constructor fills the caller's struct and returns a code, and a refused one leaves the struct untouched.
+- A by-value struct is a copy.
+
+**The field-store miscompile reproduces at 6.7.18** (recorded, not gated): `a = half(b)` stores `b`, not `half(b)`.
+The workaround (bind the call to a local first) is checked and correct, so CLAUDE.md's rule stands.
+
+`Result` compiled although `result` wasn't in `[deps] stdlib`. That is the open issue
+`unlisted-stdlib-include-resolves-from-the-toolchain`, and `result` is now listed.
+
+### Probe 10: f64 hygiene (`p10_f64_hygiene.cyr`, rasayan's probe 12)
+
+The same answers as rasayan's at the same pin. The build gives exactly 8 diagnostics, for traps 1–6 and both
+diagnosed halves of 9, and an exponent literal is a compile error. The unflagged traps behave as CLAUDE.md's rules
+assume:
+- `if (x)` on −0.0 takes the branch;
+- `0.0 − (+0)` is +0 where Rust's `−x` is −0;
+- a hex `const` lands in an f64 slot as its integer bits.
+
+### Probe 11: names and the bundle (`p11_names.py`, `p11_bundle.cyr`)
+
+`p11_names.py` collects every top-level name of sangha's library files (39 today). It checks them against 74,476
+names in 310 files: the pinned stdlib (`~/.cyrius/lib`), sangha's vendored `lib/`, and every sibling bundle
+(`~/Repos/*/dist/*.cyr`, 173 files). Every sangha name carries the prefix; none is defined elsewhere; and no other
+file defines a name with sangha's prefix.
+
+A first run read no stdlib at all, because `~/.cyrius/current` is a file holding the version, not a directory. A
+sanity check caught it (`fl_alloc` was not found), and the path is now `~/.cyrius/lib`; the plan's header is
+corrected too. `p11_bundle.cyr` compiles `src/constants.cyr` and `src/fmtf.cyr` with every stdlib module the
+manifest lists: warning-free, its values as generated, on three targets.
