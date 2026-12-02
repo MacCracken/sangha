@@ -12,6 +12,10 @@ HISTORY_FILE="${1:-bench-history.csv}"
 BENCHMARKS_MD="benchmarks.md"
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+# Uncommitted changes would otherwise be recorded under the HEAD commit.
+if git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --quiet HEAD 2>/dev/null; then
+    COMMIT="${COMMIT}-dirty"
+fi
 BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
 
 # Create header if file doesn't exist

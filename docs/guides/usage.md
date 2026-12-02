@@ -108,12 +108,28 @@ let new_states = contagion::hatfield_contagion_step(&states, &adj, &config, 0.1)
 
 ## Serde Support
 
-All types implement `Serialize` and `Deserialize`. After deserializing, call `validate()` to ensure invariants:
+All types implement `Serialize` and `Deserialize`. Types with invariants
+(`CoalitionGame`, `SocialNetwork`, `TrustNetwork`, `Opinion`, the contagion and
+coordination configs, ...) validate them while deserializing, so invalid JSON
+is rejected:
 
 ```rust
+// Errors if `values` does not have 2^player_count finite entries.
 let game: coalition::CoalitionGame = serde_json::from_str(&json)?;
-game.validate()?;  // ensures 2^n entries, finite values, etc.
 ```
+
+Their fields are public. If you edit them directly, call `validate()` to check
+the result; algorithms re-check what they index and return an error rather
+than panic on an inconsistent value.
+
+## `no_std`
+
+```toml
+sangha = { version = "1.1", default-features = false }
+```
+
+Without `std` the crate needs only `alloc`; float math uses `libm`, which gives
+bit-identical results on every platform.
 
 ## Error Handling
 

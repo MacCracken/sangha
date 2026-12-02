@@ -1,8 +1,14 @@
 //! Coalition game theory — Shapley value, core stability, faction dynamics.
 
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, SanghaError, validate_finite};
+use crate::error::{Result, SanghaError, validate_finite_at};
+
+/// Largest supported player count (`2^20` coalition values, 8 MiB).
+const MAX_PLAYERS: usize = 20;
 
 /// A coalition game defined by a characteristic function.
 ///
@@ -10,7 +16,7 @@ use crate::error::{Result, SanghaError, validate_finite};
 /// `values[mask]` gives `v(S)` where each bit in `mask` indicates player membership.
 ///
 /// Deserialization validates invariants automatically.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct CoalitionGame {
     /// Number of players (max 20 for practical bitmask limits).
@@ -41,42 +47,27 @@ impl CoalitionGame {
     /// Returns error if `player_count > 20`, `values.len() != 2^player_count`,
     /// or any value is non-finite.
     pub fn new(player_count: usize, values: Vec<f64>) -> Result<Self> {
-        if player_count > 20 {
-            return Err(SanghaError::ComputationError(
-                "player_count must be <= 20 (bitmask limit)".into(),
-            ));
-        }
-        let expected_len = 1 << player_count;
-        if values.len() != expected_len {
-            return Err(SanghaError::ComputationError(format!(
-                "values length {} != 2^{player_count} = {expected_len}",
-                values.len()
-            )));
-        }
-        for (i, &v) in values.iter().enumerate() {
-            validate_finite(v, &format!("values[{i}]"))?;
-        }
-        Ok(Self {
+        let game = Self {
             player_count,
             values,
-        })
+        };
+        game.validate()?;
+        Ok(game)
     }
 
-    /// Validate that this game is well-formed.
+    /// O(1) structural check: supported size and one value per coalition.
     ///
-    /// Call this after deserialization to ensure invariants hold.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if `player_count > 20`, `values.len() != 2^player_count`,
-    /// or any value is non-finite.
-    pub fn validate(&self) -> Result<()> {
-        if self.player_count > 20 {
-            return Err(SanghaError::ComputationError(
-                "player_count must be <= 20 (bitmask limit)".into(),
-            ));
+    /// Every algorithm calls this, so a game whose public fields were edited
+    /// into an inconsistent state returns an error instead of panicking.
+    #[inline]
+    fn check_shape(&self) -> Result<()> {
+        if self.player_count > MAX_PLAYERS {
+            return Err(SanghaError::ComputationError(format!(
+                "player_count must be <= {MAX_PLAYERS} (bitmask limit), got {}",
+                self.player_count
+            )));
         }
-        let expected_len = 1 << self.player_count;
+        let expected_len = 1usize << self.player_count;
         if self.values.len() != expected_len {
             return Err(SanghaError::ComputationError(format!(
                 "values length {} != 2^{} = {expected_len}",
@@ -84,15 +75,29 @@ impl CoalitionGame {
                 self.player_count
             )));
         }
+        Ok(())
+    }
+
+    /// Validate that this game is well-formed.
+    ///
+    /// Deserialization calls this automatically; call it yourself after
+    /// editing the public fields directly.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if `player_count > 20`, `values.len() != 2^player_count`,
+    /// or any value is non-finite.
+    pub fn validate(&self) -> Result<()> {
+        self.check_shape()?;
         for (i, &v) in self.values.iter().enumerate() {
-            validate_finite(v, &format!("values[{i}]"))?;
+            validate_finite_at(v, "values", i)?;
         }
         Ok(())
     }
 }
 
 /// Shapley value allocation for each player.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ShapleyValues {
     /// Shapley value for each player (index = player).
@@ -119,7 +124,7 @@ pub enum StabilityStatus {
 }
 
 /// A coalition structure: partition of players into groups.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CoalitionStructure {
     /// Each inner `Vec` is a coalition (set of player indices).
@@ -146,40 +151,44 @@ impl CoalitionStructure {
 ///
 /// # Errors
 ///
-/// Returns error if the game is invalid.
+/// Returns error if the game's `player_count` and `values` are inconsistent
+/// (possible only after editing the public fields).
+///
+/// Reference: Shapley (1953), *Contributions to the Theory of Games* II.
 #[must_use = "returns the Shapley values without side effects"]
 pub fn shapley_value(game: &CoalitionGame) -> Result<ShapleyValues> {
+    game.check_shape()?;
     let n = game.player_count;
     if n == 0 {
         return Ok(ShapleyValues::new(vec![]));
     }
 
-    // Pre-compute factorials
-    let mut factorial = vec![1.0_f64; n + 1];
-    for i in 1..=n {
-        factorial[i] = factorial[i - 1] * i as f64;
+    // weight[s] = s! (n - s - 1)! / n! for coalitions of size s, built by
+    // the ratio weight[s + 1] / weight[s] = (s + 1) / (n - s - 1) to avoid
+    // forming 20! explicitly.
+    let mut weight = vec![0.0_f64; n];
+    weight[0] = 1.0 / n as f64;
+    for size in 1..n {
+        weight[size] = weight[size - 1] * size as f64 / (n - size) as f64;
     }
-    let n_fact = factorial[n];
 
     let mut phi = vec![0.0; n];
+    let full = (1usize << n) - 1;
 
-    // Iterate over all coalitions S (as bitmasks not containing player i)
     for (i, phi_i) in phi.iter_mut().enumerate() {
         let i_bit = 1usize << i;
-        // Iterate over all subsets S of N\{i}
-        let mask_without_i = ((1usize << n) - 1) ^ i_bit;
+        // Walk every subset S of N \ {i} with the standard
+        // `s = (s - mask) & mask` subset-enumeration step.
+        let mask_without_i = full ^ i_bit;
         let mut s = 0usize;
         loop {
-            let s_size = s.count_ones() as usize;
-            let weight = factorial[s_size] * factorial[n - s_size - 1] / n_fact;
             let marginal = game.values[s | i_bit] - game.values[s];
-            *phi_i += weight * marginal;
+            *phi_i += weight[s.count_ones() as usize] * marginal;
 
             if s == mask_without_i {
                 break;
             }
-            // Enumerate subsets of mask_without_i using Gosper's hack
-            s = (s.wrapping_sub(mask_without_i)) & mask_without_i;
+            s = s.wrapping_sub(mask_without_i) & mask_without_i;
         }
     }
 
@@ -188,12 +197,16 @@ pub fn shapley_value(game: &CoalitionGame) -> Result<ShapleyValues> {
 
 /// Look up the value of a specific coalition.
 ///
+/// Duplicate member indices are allowed and count once.
+///
 /// # Errors
 ///
-/// Returns error if any member index is out of bounds.
+/// Returns error if any member index is out of bounds, or the game is
+/// inconsistent.
 #[inline]
 #[must_use = "returns the coalition value without side effects"]
 pub fn coalition_value(game: &CoalitionGame, members: &[usize]) -> Result<f64> {
+    game.check_shape()?;
     let mut mask = 0usize;
     for &m in members {
         if m >= game.player_count {
@@ -213,11 +226,22 @@ pub fn coalition_value(game: &CoalitionGame, members: &[usize]) -> Result<f64> {
 /// 1. **Efficiency**: `Σ allocation_i = v(N)` (grand coalition value)
 /// 2. **Coalition rationality**: for every coalition S, `Σ_{i∈S} allocation_i >= v(S)`
 ///
+/// Both comparisons allow a rounding tolerance of
+/// `1e-9 · max(1, |v(N)|, Σ |allocation_i|)`, so large-valued games are not
+/// rejected for floating-point noise.
+///
+/// **Complexity**: O(2^n) time and memory (coalition sums are built
+/// incrementally from smaller coalitions).
+///
 /// # Errors
 ///
-/// Returns error if `allocation.len() != game.player_count` or values are non-finite.
+/// Returns error if `allocation.len() != game.player_count`, any allocation
+/// is non-finite, `Σ |allocation_i|` overflows, or the game is inconsistent.
+///
+/// Reference: Gillies (1959), *Contributions to the Theory of Games* IV.
 #[must_use = "returns the stability status without side effects"]
 pub fn is_core_stable(game: &CoalitionGame, allocation: &[f64]) -> Result<StabilityStatus> {
+    game.check_shape()?;
     let n = game.player_count;
     if allocation.len() != n {
         return Err(SanghaError::ComputationError(format!(
@@ -226,24 +250,35 @@ pub fn is_core_stable(game: &CoalitionGame, allocation: &[f64]) -> Result<Stabil
         )));
     }
     for (i, &a) in allocation.iter().enumerate() {
-        validate_finite(a, &format!("allocation[{i}]"))?;
+        validate_finite_at(a, "allocation", i)?;
     }
 
-    // Check efficiency: sum of allocations = v(N)
     let grand_mask = (1usize << n) - 1;
     let grand_value = game.values[grand_mask];
+    // Every coalition sum is bounded by Σ|a_i|, so requiring it finite keeps
+    // all partial sums (and the tolerance) finite.
+    let abs_sum: f64 = allocation.iter().map(|a| a.abs()).sum();
+    if !abs_sum.is_finite() {
+        return Err(SanghaError::ComputationError(
+            "allocation magnitudes overflow when summed".into(),
+        ));
+    }
+    let tolerance = 1e-9 * grand_value.abs().max(abs_sum).max(1.0);
+
+    // Efficiency: sum of allocations = v(N)
     let alloc_sum: f64 = allocation.iter().sum();
-    if (alloc_sum - grand_value).abs() > 1e-9 {
+    if (alloc_sum - grand_value).abs() > tolerance {
         return Ok(StabilityStatus::Unstable);
     }
 
-    // Check coalition rationality for all non-empty coalitions
+    // Coalition rationality. sums[S] = sums[S without its lowest member]
+    // + allocation[lowest member], so each coalition costs O(1).
+    let mut sums = vec![0.0_f64; grand_mask + 1];
     for mask in 1..=grand_mask {
-        let coalition_alloc: f64 = (0..n)
-            .filter(|&i| mask & (1 << i) != 0)
-            .map(|i| allocation[i])
-            .sum();
-        if coalition_alloc < game.values[mask] - 1e-9 {
+        let lowest = mask.trailing_zeros() as usize;
+        let sum = sums[mask & (mask - 1)] + allocation[lowest];
+        sums[mask] = sum;
+        if sum < game.values[mask] - tolerance {
             return Ok(StabilityStatus::Unstable);
         }
     }
@@ -479,8 +514,7 @@ mod tests {
         let game = majority_game_3();
         let json = serde_json::to_string(&game).unwrap();
         let back: CoalitionGame = serde_json::from_str(&json).unwrap();
-        assert_eq!(game.player_count, back.player_count);
-        assert_eq!(game.values, back.values);
+        assert_eq!(game, back);
     }
 
     #[test]
@@ -488,15 +522,16 @@ mod tests {
         let sv = ShapleyValues::new(vec![1.0, 2.0, 3.0]);
         let json = serde_json::to_string(&sv).unwrap();
         let back: ShapleyValues = serde_json::from_str(&json).unwrap();
-        assert_eq!(sv.values, back.values);
+        assert_eq!(sv, back);
     }
 
     #[test]
     fn test_stability_status_serde_roundtrip() {
-        let s = StabilityStatus::Stable;
-        let json = serde_json::to_string(&s).unwrap();
-        let back: StabilityStatus = serde_json::from_str(&json).unwrap();
-        assert_eq!(s, back);
+        for s in [StabilityStatus::Stable, StabilityStatus::Unstable] {
+            let json = serde_json::to_string(&s).unwrap();
+            let back: StabilityStatus = serde_json::from_str(&json).unwrap();
+            assert_eq!(s, back);
+        }
     }
 
     #[test]
@@ -504,7 +539,126 @@ mod tests {
         let cs = CoalitionStructure::new(vec![vec![0, 1], vec![2]]);
         let json = serde_json::to_string(&cs).unwrap();
         let back: CoalitionStructure = serde_json::from_str(&json).unwrap();
-        assert_eq!(cs.coalitions, back.coalitions);
+        assert_eq!(cs, back);
+    }
+
+    /// Shapley values by brute force over all n! orderings.
+    fn shapley_by_permutations(game: &CoalitionGame) -> Vec<f64> {
+        fn permute(order: &mut Vec<usize>, k: usize, game: &CoalitionGame, phi: &mut [f64]) {
+            if k == order.len() {
+                let mut mask = 0usize;
+                for &p in order.iter() {
+                    phi[p] += game.values[mask | (1 << p)] - game.values[mask];
+                    mask |= 1 << p;
+                }
+                return;
+            }
+            for j in k..order.len() {
+                order.swap(k, j);
+                permute(order, k + 1, game, phi);
+                order.swap(k, j);
+            }
+        }
+        let n = game.player_count;
+        let mut phi = vec![0.0; n];
+        permute(&mut (0..n).collect(), 0, game, &mut phi);
+        let orderings: f64 = (1..=n).map(|k| k as f64).product();
+        phi.iter().map(|v| v / orderings).collect()
+    }
+
+    #[test]
+    fn test_shapley_matches_permutation_definition() {
+        // Arbitrary (non-symmetric, non-superadditive) 5-player game.
+        let values: Vec<f64> = (0..32u32)
+            .map(|m| {
+                if m == 0 {
+                    0.0
+                } else {
+                    f64::from(m.count_ones().pow(2) + (m * 7) % 11)
+                }
+            })
+            .collect();
+        let game = CoalitionGame::new(5, values).unwrap();
+        let fast = shapley_value(&game).unwrap();
+        let slow = shapley_by_permutations(&game);
+        for (a, b) in fast.values.iter().zip(&slow) {
+            assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn test_shapley_glove_game() {
+        // Glove game: player 0 owns a left glove, players 1 and 2 right gloves;
+        // a pair is worth 1. Known values: (2/3, 1/6, 1/6).
+        let mut values = vec![0.0; 8];
+        values[0b011] = 1.0;
+        values[0b101] = 1.0;
+        values[0b111] = 1.0;
+        let sv = shapley_value(&CoalitionGame::new(3, values).unwrap()).unwrap();
+        assert!((sv.values[0] - 2.0 / 3.0).abs() < 1e-15);
+        assert!((sv.values[1] - 1.0 / 6.0).abs() < 1e-15);
+        assert!((sv.values[2] - 1.0 / 6.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn test_core_stable_glove_game_core_point() {
+        // The glove game's core is the single point (1, 0, 0).
+        let mut values = vec![0.0; 8];
+        values[0b011] = 1.0;
+        values[0b101] = 1.0;
+        values[0b111] = 1.0;
+        let game = CoalitionGame::new(3, values).unwrap();
+        assert_eq!(
+            is_core_stable(&game, &[1.0, 0.0, 0.0]).unwrap(),
+            StabilityStatus::Stable
+        );
+        assert_eq!(
+            is_core_stable(&game, &[0.9, 0.05, 0.05]).unwrap(),
+            StabilityStatus::Unstable
+        );
+    }
+
+    #[test]
+    fn test_core_tolerance_scales_with_values() {
+        // Regression: a fixed 1e-9 tolerance rejected large-valued games whose
+        // allocation sums carry ordinary rounding error.
+        let scale = 1e8;
+        let third = scale / 3.0;
+        let mut values = vec![0.0; 8];
+        values[0b111] = scale;
+        let game = CoalitionGame::new(3, values).unwrap();
+        let alloc = [third, third, scale - 2.0 * third + 1e-7];
+        assert_eq!(
+            is_core_stable(&game, &alloc).unwrap(),
+            StabilityStatus::Stable
+        );
+    }
+
+    #[test]
+    fn test_core_overflowing_allocation_is_error() {
+        // Regression (found in 1.1 review): Σ|a| = inf made the scaled
+        // tolerance infinite, so this obviously unstable split read Stable.
+        let game = CoalitionGame::new(2, vec![0.0; 4]).unwrap();
+        assert!(is_core_stable(&game, &[f64::MAX, -f64::MAX]).is_err());
+        // Large but summable magnitudes still get a verdict.
+        let half = f64::MAX / 4.0;
+        assert_eq!(
+            is_core_stable(&game, &[half, -half]).unwrap(),
+            StabilityStatus::Unstable
+        );
+    }
+
+    #[test]
+    fn test_edited_game_errors_instead_of_panicking() {
+        let mut game = majority_game_3();
+        game.values.pop();
+        assert!(shapley_value(&game).is_err());
+        assert!(coalition_value(&game, &[0, 1, 2]).is_err());
+        assert!(is_core_stable(&game, &[0.0, 0.0, 0.0]).is_err());
+        let mut huge = majority_game_3();
+        huge.player_count = 70; // would overflow `1 << n`
+        assert!(shapley_value(&huge).is_err());
+        assert!(coalition_value(&huge, &[65]).is_err());
     }
 
     // --- audit tests ---

@@ -1,12 +1,13 @@
 //! Game theory — Nash equilibria, prisoner's dilemma, evolutionary strategies.
 
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 /// A 2x2 payoff matrix for two-player games.
 ///
 /// `payoffs[i][j]` gives `(player1_payoff, player2_payoff)` when player 1
 /// chooses strategy `i` and player 2 chooses strategy `j`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PayoffMatrix {
     /// 2x2 matrix of (player1, player2) payoffs.
@@ -33,7 +34,7 @@ pub enum Strategy {
 }
 
 /// A Nash equilibrium outcome.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NashEquilibrium {
     /// Player 1's strategy.
@@ -79,6 +80,10 @@ pub fn prisoners_dilemma() -> PayoffMatrix {
 /// A cell (i, j) is a Nash equilibrium if:
 /// - Player 1 cannot improve by switching rows (given column j)
 /// - Player 2 cannot improve by switching columns (given row i)
+///
+/// Weak inequalities are used, so ties yield multiple equilibria. A cell
+/// involving a NaN payoff never qualifies. Mixed-strategy equilibria are not
+/// reported (e.g. matching pennies returns an empty list).
 #[must_use = "returns Nash equilibria without side effects"]
 pub fn find_nash_equilibria(matrix: &PayoffMatrix) -> Vec<NashEquilibrium> {
     let mut equilibria = Vec::new();
@@ -231,15 +236,16 @@ mod tests {
         let pd = prisoners_dilemma();
         let json = serde_json::to_string(&pd).unwrap();
         let back: PayoffMatrix = serde_json::from_str(&json).unwrap();
-        assert_eq!(pd.payoffs[0][0], back.payoffs[0][0]);
+        assert_eq!(pd, back);
     }
 
     #[test]
     fn test_strategy_serde_roundtrip() {
-        let s = Strategy::Cooperate;
-        let json = serde_json::to_string(&s).unwrap();
-        let back: Strategy = serde_json::from_str(&json).unwrap();
-        assert_eq!(s, back);
+        for s in [Strategy::Cooperate, Strategy::Defect] {
+            let json = serde_json::to_string(&s).unwrap();
+            let back: Strategy = serde_json::from_str(&json).unwrap();
+            assert_eq!(s, back);
+        }
     }
 
     #[test]
@@ -251,7 +257,27 @@ mod tests {
         };
         let json = serde_json::to_string(&ne).unwrap();
         let back: NashEquilibrium = serde_json::from_str(&json).unwrap();
-        assert_eq!(ne.player1, back.player1);
+        assert_eq!(ne, back);
+    }
+
+    #[test]
+    fn test_matching_pennies_has_no_pure_equilibrium() {
+        let m = PayoffMatrix::new([[(1.0, -1.0), (-1.0, 1.0)], [(-1.0, 1.0), (1.0, -1.0)]]);
+        assert!(find_nash_equilibria(&m).is_empty());
+    }
+
+    #[test]
+    fn test_nan_payoff_cell_is_not_an_equilibrium() {
+        let m = PayoffMatrix::new([[(f64::NAN, 1.0), (0.0, 0.0)], [(0.0, 0.0), (1.0, 1.0)]]);
+        let eq = find_nash_equilibria(&m);
+        assert_eq!(
+            eq,
+            vec![NashEquilibrium::new(
+                Strategy::Defect,
+                Strategy::Defect,
+                (1.0, 1.0)
+            )]
+        );
     }
 
     #[test]

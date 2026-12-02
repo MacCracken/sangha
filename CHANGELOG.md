@@ -5,6 +5,219 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-01
+
+P(-1) audit release: toolchain and dependency refresh, genuine `no_std`
+support, and correctness repairs from a module-by-module review against the
+cited literature. No public items were removed or changed signature.
+
+### Behaviour changes (outputs differ for valid inputs)
+
+- `network::watts_strogatz` / `watts_strogatz_with_seed` rewire each edge
+  with probability `beta`. 1.0 drew its uniform from `[0, 0.5)`, so it rewired
+  about `2·beta` of the edges (all of them for `beta >= 0.5`): `n = 1000,
+  k = 10, beta = 0.3` rewired 2969 of 5000 edges, now ≈ 1500. Rewiring now
+  follows Watts & Strogatz (1998) exactly — lap by lap, redrawing a target
+  that would create a self-loop or duplicate instead of skipping the edge.
+  Seeded networks differ from 1.0.
+- `network::barabasi_albert` / `barabasi_albert_with_seed` with `m = 1`
+  return a tree with `n − 1` edges; 1.0 returned a graph with no edges. For
+  `m >= 2` seeded networks are bit-identical to 1.0 (fingerprint-tested), so
+  existing world seeds keep their shape.
+- `network::clustering_coefficient` / `average_clustering_coefficient` and
+  `betweenness_centrality` treat the network as a simple graph: self-loops
+  and parallel edges are ignored (they previously inflated neighbor and
+  shortest-path counts; a doubled edge in a 4-cycle moved betweenness from
+  1/6 to 2/9). Unchanged for simple graphs.
+- `coordination::tragedy_of_commons_round` computes
+  `π_i = e_i·(K − E) − c·e_i`, the payoff that `commons_nash_equilibrium`,
+  `commons_social_optimum` and the `c < K` validation already assumed. 1.0
+  computed `e_i·(1 − E/K) − c·e_i`, under which the "Nash" extraction lost
+  money (`n = 5, K = 1000, c = 10`: −1621 per player, while extracting nothing
+  paid 0). It now earns 27225 and is a verified best response. Every game that
+  was valid stays valid.
+- `trust::betrayal_impact` never raises trust: it subtracts
+  `severity·|trust|`, so existing distrust deepens (`−0.5`, severity `0.5`:
+  `−0.75`, was `−0.25`), floored at −1. Positive trust is unchanged.
+- `trust::TrustNetwork::add_trust` updates an existing relation in place. 1.0
+  appended a duplicate, so `get_trust` kept returning the stale first value
+  and `reputation_aggregate` counted both.
+- `trust::trust_propagation` is exact and order-independent on signed
+  networks. 1.0 kept only the best partial product per node, so a distrust
+  path that a later distrust edge would turn into the best one was dropped
+  whenever a weaker trust path was explored first. Results for networks
+  without negative edges are unchanged. The search now runs layer by layer
+  with at most two frontier entries per node, so each hop costs `O(n + E)`
+  even on adversarial graphs. Cross-checked against brute-force walk
+  enumeration on 200 random signed graphs.
+- `coordination::repeated_game_discount` evaluates `1 − δ^rounds` as
+  `−expm1(rounds·ln δ)` for `δ >= 0.5`, so it stays accurate as `δ → 1`
+  (payoff 1, 1000 rounds, `δ = 1 − 1e-12`: 1.0 returned exactly 1000.0,
+  losing the whole discount; the exact value 999.9999995005 is now returned
+  to the last digit), and `rounds > i32::MAX` no longer wraps the exponent
+  negative.
+- `coalition::is_core_stable` uses a rounding tolerance of
+  `1e-9·max(1, |v(N)|, Σ|allocation|)` instead of an absolute `1e-9`, so
+  large-valued games are not rejected for floating-point noise. Identical for
+  games with values up to 1.
+- `inequality::gini_coefficient` treats only exactly-zero totals as all-zero
+  (`[1e-20, 0, 0]` gave 0.0, now 2/3) and clamps rounding noise below zero to
+  0.0.
+- `opinion::Opinion::new(NaN)` returns `Opinion(0.0)` instead of NaN.
+- `contagion::contagion_threshold` rejects negative weights (the
+  Perron-Frobenius threshold is defined for non-negative matrices) and now
+  converges on periodic directed matrices, where plain power iteration
+  oscillates (`[[0, 1], [0.25, 0]]` returned `SimulationFailed`; now 2.0):
+  it falls back to iterating on `A + sI`, `s` the largest row sum.
+
+### Fixed
+
+- Panics on malformed input. `SocialNetwork` and `TrustNetwork` derived an
+  unvalidated `Deserialize`, and their public fields can be edited, so a
+  short adjacency list or out-of-range neighbor made `degree`, `add_edge`,
+  `clustering_coefficient`, `shortest_path`, `average_path_length`,
+  `betweenness_centrality`, `trust_propagation`, `get_trust` and `add_trust`
+  index out of bounds. Both types now validate on deserialization, and every
+  algorithm re-checks the structure it indexes and returns an error.
+  `CoalitionGame` with edited fields likewise panicked in `shapley_value`,
+  `coalition_value` and `is_core_stable` (out-of-range index, `1 << n`
+  overflow); it now errors.
+- Sizes that come from callers no longer panic on capacity overflow (or
+  abort when out of memory); they return `ComputationError`:
+  `sir_trajectory` steps, `jury_theorem` jury size, `plurality_vote` /
+  `borda_count` / `condorcet_winner` candidate counts (`borda_count` now
+  validates ballots before allocating), the player count in
+  `free_rider_equilibrium`, `social_optimum`, `commons_nash_equilibrium` and
+  `commons_social_optimum`, and node counts in `watts_strogatz` /
+  `barabasi_albert`. `SocialNetwork::new` / `TrustNetwork::new` document the
+  panic they share with `Vec::with_capacity`. `sir_trajectory` also validates
+  the initial state when `steps == 0`.
+- Products that overflow `usize` on 32-bit targets (wasm32, embedded) are
+  computed in `f64` or checked: the betweenness normalization (past ~65k
+  nodes), clustering pair counts, and the Condorcet pairwise matrix.
+- `network::betweenness_centrality` returns `ComputationError` instead of
+  `Ok(NaN)` if shortest-path counts overflow `f64`.
+- `opinion::echo_chamber_index` returned `Ok(1.0)` for NaN opinions
+  (`f64::min` drops NaN) and silently clamped out-of-range ones; it now
+  requires opinions in `[0, 1]`.
+- `inequality::gini_coefficient` / `lorenz_curve` rescale by the largest
+  income, so values near `f64::MAX` no longer overflow to NaN or a flat curve.
+- `collective::wisdom_of_crowds` `Mean` and `Median` no longer overflow for
+  large finite estimates (two `f64::MAX` gave `inf`).
+- `contagion::hatfield_contagion_step` and `mood_propagation` reject
+  non-finite edge weights (they produced NaN valences, which `clamp` keeps);
+  `hatfield_contagion_step` also validates its states and config.
+- `contagion::contagion_threshold` uses a relative convergence tolerance (an
+  absolute `1e-10` could never be met for large weights) and only reports a
+  zero spectral radius for an exactly zero norm (weights near `1e-12` were
+  mistaken for a zero matrix); it validates weights up front.
+- `collective::condorcet_winner` validates ballots for a single candidate.
+- Input validation now matches the documentation:
+  `opinion::deffuant_interaction` (`threshold >= 0`, `mu` in `[0, 0.5]`
+  — Deffuant et al. 2000), `opinion::has_consensus` (finite opinions),
+  `group::social_loafing` (`loss_factor >= 0`), `influence::bass_diffusion`
+  (`p, q >= 0`), `influence::social_proof_weight` and `bass_diffusion`
+  (`adopters <= population`), `network::watts_strogatz` (`beta` in `[0, 1]`),
+  `network::SocialNetwork::add_edge` (finite weight).
+- Functions that documented "returns error if the game is invalid" now check
+  it: `free_rider_equilibrium`, `social_optimum`, `public_goods_round`,
+  `tragedy_of_commons_round`, `commons_nash_equilibrium`,
+  `commons_social_optimum`.
+- Overflow is reported as `ComputationError` instead of `Ok(±inf)` or
+  `Ok(NaN)` in `logistic_growth`, `logistic_growth_step`, `sir_step`,
+  `r_naught`, `herd_immunity_threshold`, `sis_step`, `bass_diffusion`,
+  `deffuant_interaction`, `public_goods_round`, `tragedy_of_commons_round`,
+  `repeated_game_discount`, `hatfield_contagion_step` and `mood_propagation`.
+- Documentation corrected: `group::collective_intelligence` cited Woolley et
+  al. (2010) for what are Surowiecki's (2004) criteria; Asch conformity
+  *plateaus* rather than peaks at 3–4 opponents; `jury_theorem` counts an
+  even-jury tie as incorrect; the Shapley subset walk is not Gosper's hack;
+  `contagion_threshold` is the critical `β/γ` for SIS; second-price auctions
+  with one bidder have no reserve price; the integration guide's `no_std`
+  example now actually builds `no_std`.
+
+### Added
+
+- `no_std` support: without the default `std` feature the crate is
+  `#![no_std]` + `alloc`, with float math through `libm`. CI builds for
+  `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` and tests the `libm`
+  path.
+- `network::SocialNetwork::validate`; validated `Deserialize` for
+  `SocialNetwork`, `TrustNetwork` and `Opinion` (`Opinion` still uses the
+  newtype-struct encoding, so formats such as RON round-trip).
+- `PartialEq` on every public struct (`Eq` where all fields allow it) and on
+  `SanghaError`.
+- Reference-value tests: Shapley values against the `n!`-ordering
+  definition and the glove game (2/3, 1/6, 1/6) and its single-point core;
+  ring-lattice clustering `3(k−2)/(4(k−1))`; betweenness on paths and cycles;
+  Watts-Strogatz rewiring rate; Barabási-Albert 1.0 fingerprints; star and
+  ring spectral radii; Gini closed forms; Bass peak `(p+q)²/(4q)`; jury
+  theorem `n = 5, p = 0.6` → 0.68256; selection-based median and trimmed mean
+  against a full sort; Nash best-response and welfare-optimum checks for the
+  commons. Serde round-trips compare whole values and cover every enum
+  variant.
+- 9 benchmarks (39 total): Watts-Strogatz generation, scale-free average
+  clustering, Lorenz curve, Condorcet, median and trimmed mean, contagion
+  threshold, signed trust propagation, near-unity discounting.
+
+### Changed
+
+- MSRV raised to 1.100; dependency floors raised to the latest releases
+  (`serde` 1.0.229, `thiserror` 2.0.21, `criterion` 0.8.2, `serde_json`
+  1.0.154); `libm` 0.2.16 added. Runtime dependencies are now `serde`,
+  `thiserror` and `libm` only.
+- Validation errors are built in cold, out-of-line functions, and per-element
+  checks no longer `format!` an element name unless they fail.
+- CI: current action versions, MSRV job pinned with `cargo +1.100`,
+  `--no-default-features` clippy and tests, `no_std`/WASM job, deprecated
+  feature build; release checks that VERSION, Cargo.toml and the tag agree.
+- `deny.toml` allow-list pruned to the licenses actually in the graph.
+- `scripts/bench-history.sh` labels runs on an uncommitted tree as
+  `<commit>-dirty`; benchmarks are registered grouped by module.
+- `Makefile`: `nostd` target; `check` also runs `deny` and `doc`.
+
+### Performance
+
+Same-session A/B against 1.0 on identical inputs (Barabási-Albert graphs,
+which are unchanged for `m >= 2`):
+
+| Benchmark | 1.0 | 1.1 | Change |
+|-----------|-----|-----|--------|
+| `average_path_length` (BA 50) | 59.9 µs | 17.4 µs | −71% |
+| `betweenness_centrality` (BA 50) | 172 µs | 77.4 µs | −55% |
+| `average_clustering_coefficient` (BA 500) | 153 µs | 86.0 µs | −44% |
+| `shortest_path` (BA 100) | 955 ns | 660 ns | −31% |
+| `density` (BA 100) | 329 ns | 304 ns | −8% |
+| `echo_chamber_index` (100) | 146 ns | 158 ns | +8% |
+| `clustering_coefficient` (lattice node, k = 4) | 23 ns | 39 ns | +70% |
+
+From the tracked suite (`benchmarks.md`), consistent across runs:
+`public_goods_100` and `auction_100` −95% (3.6 µs → ~180 ns: per-element
+`format!` removed), `mood_propagation_100` −89%, `tragedy_100` −88%,
+`is_core_stable_10p` −87% (O(2^n) subset sums), `hatfield_100` −21% (one pass
+over each neighborhood), `propagation_100_chain` −20%, and most scalar
+functions 15–55% faster (single-comparison validators). `shortest_path_100`,
+`density_100`, `average_path_length_50` and `betweenness_centrality_50` run
+on Watts-Strogatz graphs whose shape changed with the rewiring fix, so use the
+A/B rows above for those.
+
+Regressions, accepted: single-node clustering on a low-degree node pays for
+self-loop and parallel-edge handling (+16 ns); `echo_chamber_index` now
+validates every opinion (~0.1 ns each). `repeated_game_discount` is unchanged
+when `δ^rounds <= 0.5` and takes ~25 ns on the accurate near-unity path.
+
+Few-nanosecond benchmarks vary by up to ±50% between runs on the
+measurement machine. The final tracked run hit a load spike across
+`influence`, `group` and `collective`; re-measured, those are at or below
+baseline (`borda_count_50v_5c` 801 ns vs 916 ns, `jury_theorem_101` 851 ns
+vs 872 ns).
+
+### Deprecated
+
+- Features `logging`, `hisab`, `pramana` are now no-ops kept for
+  compatibility. sangha never used these crates, so `tracing`,
+  `tracing-subscriber`, `hisab` and `pramana` are no longer dependencies.
+
 ## [1.0.0] - 2026-03-30
 
 ### Added

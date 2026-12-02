@@ -34,8 +34,18 @@
 //! let g = sangha::inequality::gini_coefficient(&[100.0, 100.0, 100.0]).unwrap();
 //! assert!(g.abs() < 1e-10); // perfect equality
 //! ```
+//!
+//! ## `no_std`
+//!
+//! With `default-features = false` the crate is `#![no_std]` and needs only
+//! `alloc`; float math then goes through [`libm`](https://docs.rs/libm).
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+
+mod math;
 
 pub mod coalition;
 pub mod collective;

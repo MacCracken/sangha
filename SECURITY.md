@@ -44,7 +44,7 @@ Sangha follows these security-relevant design principles:
 - **Minimal dependencies**: Only `serde`, `thiserror`, and `tracing` as required dependencies. Optional dependencies are feature-gated.
 - **Supply chain**: `cargo-audit` (advisory database), `cargo-deny` (license + ban + source verification), and CI-enforced security scanning on every push.
 - **Checked arithmetic**: Floating-point validation via `validate_finite`, `validate_positive`, `validate_non_negative` helpers. No silent NaN propagation.
-- **Serde safety**: Types with invariants provide `validate()` methods for post-deserialization checking. Consumers should call `validate()` after deserializing untrusted data.
+- **Serde safety**: Every type with invariants validates them during deserialization, so malformed or hostile JSON is rejected at the boundary. Public fields can still be edited after construction; such types also expose `validate()`, and every algorithm re-checks the structure it indexes, so an inconsistent value yields an error rather than a panic.
 
 ## Disclosure
 

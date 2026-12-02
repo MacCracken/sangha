@@ -1,8 +1,14 @@
 //! Group decision-making — voting methods, wisdom of crowds, jury theorem.
 
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, SanghaError, validate_finite};
+use crate::error::{
+    Result, SanghaError, allocation_failed, try_filled_vec, validate_finite, validate_finite_at,
+};
+use crate::math::{exp, ln, mean};
 
 /// Validate that a ballot is a valid permutation of `0..candidate_count`.
 fn validate_ballot(ballot: &RankedBallot, candidate_count: usize) -> Result<()> {
@@ -30,7 +36,7 @@ fn validate_ballot(ballot: &RankedBallot, candidate_count: usize) -> Result<()> 
 }
 
 /// A ranked ballot: candidate indices ordered from most to least preferred.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RankedBallot {
     /// Candidate indices from most to least preferred.
@@ -47,7 +53,7 @@ impl RankedBallot {
 }
 
 /// Result of a voting procedure.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct VoteResult {
     /// Winning candidate index (`None` if tied).
@@ -96,7 +102,7 @@ pub fn plurality_vote(votes: &[usize], candidate_count: usize) -> Result<VoteRes
         ));
     }
 
-    let mut scores = vec![0.0; candidate_count];
+    let mut scores = try_filled_vec(0.0, candidate_count)?;
     for &v in votes {
         if v >= candidate_count {
             return Err(SanghaError::ComputationError(format!(
@@ -143,11 +149,15 @@ pub fn borda_count(ballots: &[RankedBallot], candidate_count: usize) -> Result<V
         ));
     }
 
-    let mut scores = vec![0.0; candidate_count];
+    // Validate first: a valid ballot has candidate_count entries, which
+    // bounds the allocation below by memory the caller already holds.
+    for ballot in ballots {
+        validate_ballot(ballot, candidate_count)?;
+    }
+    let mut scores = try_filled_vec(0.0, candidate_count)?;
     let n = candidate_count as f64;
 
     for ballot in ballots {
-        validate_ballot(ballot, candidate_count)?;
         for (rank, &candidate) in ballot.ranking.iter().enumerate() {
             scores[candidate] += n - 1.0 - rank as f64;
         }
@@ -173,11 +183,13 @@ pub fn borda_count(ballots: &[RankedBallot], candidate_count: usize) -> Result<V
 /// Find the Condorcet winner: the candidate who beats every other
 /// candidate in pairwise majority comparison.
 ///
-/// Returns `None` if no Condorcet winner exists (e.g., a Condorcet cycle).
+/// Returns `None` if no Condorcet winner exists (e.g., a Condorcet cycle or a
+/// pairwise tie).
 ///
 /// # Errors
 ///
-/// Returns error if `ballots` is empty or any ballot is malformed.
+/// Returns error if `ballots` is empty, `candidate_count` is 0, or any ballot
+/// is not a permutation of `0..candidate_count`.
 #[must_use = "returns the Condorcet winner without side effects"]
 pub fn condorcet_winner(ballots: &[RankedBallot], candidate_count: usize) -> Result<Option<usize>> {
     if ballots.is_empty() {
@@ -188,37 +200,39 @@ pub fn condorcet_winner(ballots: &[RankedBallot], candidate_count: usize) -> Res
             "candidate_count must be > 0".into(),
         ));
     }
-    if candidate_count == 1 {
+    let n = candidate_count;
+    for ballot in ballots {
+        validate_ballot(ballot, n)?;
+    }
+    if n == 1 {
         return Ok(Some(0));
     }
 
-    // Build pairwise comparison matrix: pairwise[i][j] = number of voters
-    // who prefer candidate i over candidate j
-    let n = candidate_count;
-    let mut pairwise = vec![vec![0usize; n]; n];
-
+    // Flat pairwise matrix: pairwise[a * n + b] = number of voters who
+    // prefer candidate a over candidate b.
+    let cells = n
+        .checked_mul(n)
+        .ok_or_else(|| allocation_failed(usize::MAX))?;
+    let mut pairwise = try_filled_vec(0usize, cells)?;
     for ballot in ballots {
-        validate_ballot(ballot, n)?;
-        // For each pair (a, b) where a appears before b in ranking, a is preferred
         for (pos_a, &a) in ballot.ranking.iter().enumerate() {
+            let row = &mut pairwise[a * n..(a + 1) * n];
             for &b in &ballot.ranking[pos_a + 1..] {
-                pairwise[a][b] += 1;
+                row[b] += 1;
             }
         }
     }
 
+    // Complete rankings give pairwise[w][j] + pairwise[j][w] = voters, so a
+    // strict majority over every rival means winning every head-to-head.
     let total_voters = ballots.len();
-    // A Condorcet winner beats all others: pairwise[w][j] > n_voters / 2
-    for (w, row) in pairwise.iter().enumerate() {
-        let beats_all = (0..n)
-            .filter(|&j| j != w)
-            .all(|j| row[j] * 2 > total_voters);
-        if beats_all {
-            return Ok(Some(w));
-        }
-    }
-
-    Ok(None)
+    let winner = pairwise.chunks_exact(n).enumerate().find_map(|(w, row)| {
+        row.iter()
+            .enumerate()
+            .all(|(j, &wins)| j == w || wins * 2 > total_voters)
+            .then_some(w)
+    });
+    Ok(winner)
 }
 
 /// Simple majority rule: returns `true` if more than half of votes are `true`.
@@ -239,12 +253,18 @@ pub fn majority_rule(votes: &[bool]) -> Result<bool> {
 /// Wisdom of crowds: aggregate independent estimates using a chosen method.
 ///
 /// - `Mean`: arithmetic mean
-/// - `Median`: middle value (or average of two middle values)
-/// - `TrimmedMean`: remove top and bottom 10%, then take the mean
+/// - `Median`: middle value (or the midpoint of the two middle values)
+/// - `TrimmedMean`: remove the lowest and highest `⌊n/10⌋` estimates, then
+///   take the mean
+///
+/// Median and trimmed mean use selection (`O(n)` expected) rather than a
+/// full sort. Means cannot overflow for finite estimates.
 ///
 /// # Errors
 ///
 /// Returns error if `estimates` is empty or contains non-finite values.
+///
+/// Reference: Galton (1907), *Nature* 75; Surowiecki (2004).
 #[must_use = "returns the aggregate estimate without side effects"]
 pub fn wisdom_of_crowds(estimates: &[f64], method: AggregationMethod) -> Result<f64> {
     if estimates.is_empty() {
@@ -253,33 +273,37 @@ pub fn wisdom_of_crowds(estimates: &[f64], method: AggregationMethod) -> Result<
         ));
     }
     for (i, &e) in estimates.iter().enumerate() {
-        validate_finite(e, &format!("estimates[{i}]"))?;
+        validate_finite_at(e, "estimates", i)?;
     }
 
+    let n = estimates.len();
     match method {
-        AggregationMethod::Mean => {
-            let sum: f64 = estimates.iter().sum();
-            Ok(sum / estimates.len() as f64)
-        }
+        AggregationMethod::Mean => Ok(mean(estimates)),
         AggregationMethod::Median => {
-            let mut sorted: Vec<f64> = estimates.to_vec();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
-            let n = sorted.len();
+            let mut values = estimates.to_vec();
+            let (lower, &mut upper, _) = values.select_nth_unstable_by(n / 2, f64::total_cmp);
             if n % 2 == 1 {
-                Ok(sorted[n / 2])
+                Ok(upper)
             } else {
-                Ok((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0)
+                // The other middle value is the largest of the lower half.
+                let below = lower.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                Ok(below.midpoint(upper))
             }
         }
         AggregationMethod::TrimmedMean => {
-            let mut sorted: Vec<f64> = estimates.to_vec();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
-            let n = sorted.len();
-            let trim = (n as f64 * 0.1).floor() as usize;
-            // When n < 10, trim is 0 and we fall back to the plain mean
-            let trimmed = &sorted[trim..n - trim];
-            let sum: f64 = trimmed.iter().sum();
-            Ok(sum / trimmed.len() as f64)
+            // When n < 10, trim is 0 and this is the plain mean.
+            let trim = n / 10;
+            if trim == 0 {
+                return Ok(mean(estimates));
+            }
+            let mut values = estimates.to_vec();
+            // Move the `trim` smallest to the front, then the `trim` largest
+            // of the rest to the back; what lies between is kept.
+            values.select_nth_unstable_by(trim, f64::total_cmp);
+            let rest = &mut values[trim..];
+            let keep = rest.len() - trim;
+            rest.select_nth_unstable_by(keep, f64::total_cmp);
+            Ok(mean(&rest[..keep]))
         }
     }
 }
@@ -287,10 +311,13 @@ pub fn wisdom_of_crowds(estimates: &[f64], method: AggregationMethod) -> Result<
 /// Condorcet jury theorem: probability that a majority vote is correct.
 ///
 /// Given `jury_size` independent jurors each with probability `p` of being
-/// correct (where `p > 0.5`), returns the probability that a simple majority
+/// correct (where `p > 0.5`), returns the probability that a strict majority
 /// reaches the correct decision.
 ///
-/// `P = Σ_{k=⌈n/2⌉}^{n} C(n,k) · p^k · (1-p)^{n-k}`
+/// `P = Σ_{k=⌊n/2⌋+1}^{n} C(n,k) · p^k · (1-p)^{n-k}`
+///
+/// For an even jury a tie (`k = n/2`) counts as not reaching the correct
+/// decision.
 ///
 /// # Errors
 ///
@@ -315,19 +342,25 @@ pub fn jury_theorem(p: f64, jury_size: usize) -> Result<f64> {
     // Use log-space to avoid overflow for large juries
     // ln(C(n,k)) = ln(n!) - ln(k!) - ln((n-k)!)
     // Pre-compute ln factorials
-    let mut ln_fact = vec![0.0_f64; n + 1];
+    let mut ln_fact = Vec::new();
+    ln_fact
+        .try_reserve_exact(n.saturating_add(1))
+        .map_err(|_| SanghaError::ComputationError(format!("jury_size {n} is too large")))?;
+    ln_fact.push(0.0_f64);
+    let mut acc = 0.0;
     for i in 1..=n {
-        ln_fact[i] = ln_fact[i - 1] + (i as f64).ln();
+        acc += ln(i as f64);
+        ln_fact.push(acc);
     }
 
-    let ln_p = p.ln();
-    let ln_q = (1.0 - p).ln();
+    let ln_p = ln(p);
+    let ln_q = ln(1.0 - p);
 
     let mut prob = 0.0;
     for k in threshold..=n {
         let ln_binom = ln_fact[n] - ln_fact[k] - ln_fact[n - k];
         let ln_term = ln_binom + k as f64 * ln_p + (n - k) as f64 * ln_q;
-        prob += ln_term.exp();
+        prob += exp(ln_term);
     }
 
     Ok(prob.min(1.0))
@@ -552,24 +585,32 @@ mod tests {
         let ballot = RankedBallot::new(vec![2, 0, 1]);
         let json = serde_json::to_string(&ballot).unwrap();
         let back: RankedBallot = serde_json::from_str(&json).unwrap();
-        assert_eq!(ballot.ranking, back.ranking);
+        assert_eq!(ballot, back);
     }
 
     #[test]
     fn test_vote_result_serde_roundtrip() {
-        let result = VoteResult::new(Some(1), vec![3.0, 5.0, 2.0]);
-        let json = serde_json::to_string(&result).unwrap();
-        let back: VoteResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(result.winner, back.winner);
-        assert_eq!(result.scores, back.scores);
+        for result in [
+            VoteResult::new(Some(1), vec![3.0, 5.0, 2.0]),
+            VoteResult::new(None, vec![2.0, 2.0]),
+        ] {
+            let json = serde_json::to_string(&result).unwrap();
+            let back: VoteResult = serde_json::from_str(&json).unwrap();
+            assert_eq!(result, back);
+        }
     }
 
     #[test]
     fn test_aggregation_method_serde_roundtrip() {
-        let method = AggregationMethod::TrimmedMean;
-        let json = serde_json::to_string(&method).unwrap();
-        let back: AggregationMethod = serde_json::from_str(&json).unwrap();
-        assert_eq!(method, back);
+        for method in [
+            AggregationMethod::Mean,
+            AggregationMethod::Median,
+            AggregationMethod::TrimmedMean,
+        ] {
+            let json = serde_json::to_string(&method).unwrap();
+            let back: AggregationMethod = serde_json::from_str(&json).unwrap();
+            assert_eq!(method, back);
+        }
     }
 
     // --- audit tests ---
@@ -613,6 +654,97 @@ mod tests {
         // 3 estimates: trim = floor(0.3) = 0, should be plain mean
         let result = wisdom_of_crowds(&[10.0, 20.0, 30.0], AggregationMethod::TrimmedMean).unwrap();
         assert!((result - 20.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_huge_candidate_count_is_error_not_panic() {
+        assert!(plurality_vote(&[0], usize::MAX).is_err());
+        assert!(borda_count(&[RankedBallot::new(vec![0])], usize::MAX).is_err());
+        assert!(condorcet_winner(&[RankedBallot::new(vec![0])], usize::MAX).is_err());
+    }
+
+    #[test]
+    fn test_condorcet_single_candidate_still_validates() {
+        // Regression: the n == 1 shortcut skipped ballot validation.
+        assert!(condorcet_winner(&[RankedBallot::new(vec![3])], 1).is_err());
+    }
+
+    #[test]
+    fn test_condorcet_pairwise_tie_no_winner() {
+        // Two voters with opposite rankings: 1–1 head-to-head, no strict majority.
+        let ballots = vec![RankedBallot::new(vec![0, 1]), RankedBallot::new(vec![1, 0])];
+        assert_eq!(condorcet_winner(&ballots, 2).unwrap(), None);
+    }
+
+    #[test]
+    fn test_wisdom_median_unsorted_even_and_odd() {
+        let even = [7.0, -3.0, 12.0, 1.0, 5.0, 9.0];
+        assert_eq!(
+            wisdom_of_crowds(&even, AggregationMethod::Median).unwrap(),
+            6.0
+        );
+        let odd = [7.0, -3.0, 12.0, 1.0, 5.0];
+        assert_eq!(
+            wisdom_of_crowds(&odd, AggregationMethod::Median).unwrap(),
+            5.0
+        );
+    }
+
+    #[test]
+    fn test_wisdom_matches_sorted_reference() {
+        // Selection-based median and trimmed mean against a full sort.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        for n in [1usize, 2, 9, 10, 11, 19, 20, 21, 100, 101] {
+            let est: Vec<f64> = (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x % 10_000) as f64 / 7.0 - 500.0
+                })
+                .collect();
+            let mut sorted = est.clone();
+            sorted.sort_by(f64::total_cmp);
+            let median = if n % 2 == 1 {
+                sorted[n / 2]
+            } else {
+                (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+            };
+            let trim = n / 10;
+            let kept = &sorted[trim..n - trim];
+            let trimmed: f64 = kept.iter().sum::<f64>() / kept.len() as f64;
+
+            let got_median = wisdom_of_crowds(&est, AggregationMethod::Median).unwrap();
+            let got_trimmed = wisdom_of_crowds(&est, AggregationMethod::TrimmedMean).unwrap();
+            assert!((got_median - median).abs() < 1e-12, "median n={n}");
+            assert!((got_trimmed - trimmed).abs() < 1e-9, "trimmed n={n}");
+        }
+    }
+
+    #[test]
+    fn test_wisdom_extreme_values_do_not_overflow() {
+        let big = [f64::MAX, f64::MAX];
+        assert_eq!(
+            wisdom_of_crowds(&big, AggregationMethod::Mean).unwrap(),
+            f64::MAX
+        );
+        assert_eq!(
+            wisdom_of_crowds(&big, AggregationMethod::Median).unwrap(),
+            f64::MAX
+        );
+    }
+
+    #[test]
+    fn test_jury_theorem_reference_values() {
+        // n = 5, p = 0.6: Σ_{k=3}^{5} C(5,k) 0.6^k 0.4^(5-k) = 0.68256
+        assert!((jury_theorem(0.6, 5).unwrap() - 0.68256).abs() < 1e-12);
+        // Probability rises with jury size for odd n (Condorcet 1785).
+        let mut prev = 0.0;
+        for n in (1..60).step_by(2) {
+            let p = jury_theorem(0.55, n).unwrap();
+            assert!(p > prev, "n = {n}");
+            prev = p;
+        }
     }
 
     #[test]

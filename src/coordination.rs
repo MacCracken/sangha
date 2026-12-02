@@ -1,10 +1,14 @@
 //! Multi-agent coordination — public goods games, auctions, mechanism design.
 
+use alloc::format;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    Result, SanghaError, validate_finite, validate_non_negative, validate_positive,
+    Result, SanghaError, finite_result, try_filled_vec, validate_finite, validate_non_negative,
+    validate_non_negative_at, validate_positive,
 };
+use crate::math::{exp_m1, ln_1p, powi};
 
 /// Configuration for an N-player public goods game.
 ///
@@ -12,7 +16,7 @@ use crate::error::{
 /// The pool is multiplied by `multiplier` and split evenly among all players.
 ///
 /// Deserialization validates invariants automatically.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct PublicGoodsGame {
     /// Number of players.
@@ -89,7 +93,7 @@ impl PublicGoodsGame {
 }
 
 /// Outcome of a public goods game round.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PublicGoodsOutcome {
     /// Payoff for each player.
@@ -121,7 +125,7 @@ pub enum AuctionType {
 }
 
 /// Result of an auction.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AuctionResult {
     /// Index of the winning bidder.
@@ -148,13 +152,17 @@ impl AuctionResult {
 ///
 /// # Errors
 ///
-/// Returns error if contributions length mismatches, or any contribution is
-/// negative or exceeds the endowment.
+/// Returns error if the game is invalid, contributions length mismatches,
+/// any contribution is negative, non-finite or exceeds the endowment, or the
+/// payoffs overflow.
+///
+/// Reference: Isaac & Walker (1988), *Quarterly Journal of Economics* 103(1).
 #[must_use = "returns the game outcome without side effects"]
 pub fn public_goods_round(
     game: &PublicGoodsGame,
     contributions: &[f64],
 ) -> Result<PublicGoodsOutcome> {
+    game.validate()?;
     if contributions.len() != game.player_count {
         return Err(SanghaError::ComputationError(format!(
             "contributions length {} != player_count {}",
@@ -167,7 +175,7 @@ pub fn public_goods_round(
     let mut total = 0.0;
 
     for (i, &c) in contributions.iter().enumerate() {
-        validate_non_negative(c, &format!("contributions[{i}]"))?;
+        validate_non_negative_at(c, "contributions", i)?;
         // Use a scaled tolerance: 1e-9 relative to endowment
         if c > game.endowment * (1.0 + 1e-9) + 1e-15 {
             return Err(SanghaError::ComputationError(format!(
@@ -178,7 +186,7 @@ pub fn public_goods_round(
         total += c;
     }
 
-    let public_share = game.multiplier * total / n;
+    let public_share = finite_result(game.multiplier * total / n, "public share")?;
     let payoffs: Vec<f64> = contributions
         .iter()
         .map(|&c| (game.endowment - c) + public_share)
@@ -189,8 +197,10 @@ pub fn public_goods_round(
 
 /// Nash equilibrium contributions (free-rider equilibrium).
 ///
-/// When `multiplier / player_count < 1`, the dominant strategy is to contribute
-/// nothing — every dollar contributed returns less than a dollar to the contributor.
+/// The marginal per-capita return is `MPCR = multiplier / player_count`.
+/// When `MPCR < 1`, the dominant strategy is to contribute nothing — every
+/// dollar contributed returns less than a dollar to the contributor. When
+/// `MPCR >= 1`, contributing everything is (weakly) dominant.
 ///
 /// # Errors
 ///
@@ -198,12 +208,13 @@ pub fn public_goods_round(
 #[inline]
 #[must_use = "returns the equilibrium contributions without side effects"]
 pub fn free_rider_equilibrium(game: &PublicGoodsGame) -> Result<Vec<f64>> {
+    game.validate()?;
     let mpcr = game.multiplier / game.player_count as f64;
     if mpcr >= 1.0 {
         // When MPCR >= 1, contributing is individually rational
-        Ok(vec![game.endowment; game.player_count])
+        try_filled_vec(game.endowment, game.player_count)
     } else {
-        Ok(vec![0.0; game.player_count])
+        try_filled_vec(0.0, game.player_count)
     }
 }
 
@@ -219,16 +230,21 @@ pub fn free_rider_equilibrium(game: &PublicGoodsGame) -> Result<Vec<f64>> {
 #[inline]
 #[must_use = "returns the optimal contributions without side effects"]
 pub fn social_optimum(game: &PublicGoodsGame) -> Result<Vec<f64>> {
-    // multiplier > 1 is guaranteed by PublicGoodsGame::new
-    Ok(vec![game.endowment; game.player_count])
+    // multiplier > 1 is guaranteed by a valid game
+    game.validate()?;
+    try_filled_vec(game.endowment, game.player_count)
 }
 
 /// Run a sealed-bid auction.
 ///
 /// - `FirstPrice`: winner pays their own bid.
-/// - `SecondPrice` (Vickrey): winner pays the second-highest bid.
+/// - `SecondPrice` (Vickrey): winner pays the second-highest bid (0.0, i.e.
+///   no reserve price, when there is a single bidder).
 ///
-/// In case of tied highest bids, the first bidder (lowest index) wins.
+/// In case of tied highest bids, the first bidder (lowest index) wins; under
+/// `SecondPrice` it then pays the tied amount.
+///
+/// Reference: Vickrey (1961), *Journal of Finance* 16(1).
 ///
 /// # Errors
 ///
@@ -239,7 +255,7 @@ pub fn sealed_bid_auction(bids: &[f64], auction_type: AuctionType) -> Result<Auc
         return Err(SanghaError::ComputationError("no bids provided".into()));
     }
     for (i, &b) in bids.iter().enumerate() {
-        validate_non_negative(b, &format!("bids[{i}]"))?;
+        validate_non_negative_at(b, "bids", i)?;
     }
 
     // Find winner (highest bidder, first index on tie)
@@ -282,16 +298,21 @@ pub fn mechanism_efficiency(actual_welfare: f64, optimal_welfare: f64) -> Result
 
 /// Configuration for a tragedy of the commons game.
 ///
-/// Each player extracts from a shared resource. Overextraction depletes the resource.
+/// Each player extracts from a shared resource. Each unit extracted is worth
+/// `K - E` — falling linearly to zero as total extraction `E` reaches the
+/// capacity `K` — and costs `c`:
 ///
-/// `π_i = e_i * (1 - E/K) - c * e_i`
+/// `π_i = e_i * (K - E) - c * e_i`
 ///
-/// where `e_i` is player i's extraction, `E = Σ e_i`, `K` is capacity, `c` is cost.
+/// where `e_i` is player i's extraction and `E = Σ e_i`. This is the linear
+/// Cournot commons, whose equilibria are [`commons_nash_equilibrium`] and
+/// [`commons_social_optimum`]. `c < K` ensures extraction is worthwhile at all.
 ///
-/// Reference: Hardin (1968), *Science* 162.
+/// Reference: Hardin (1968), *Science* 162; Gibbons (1992), *Game Theory for
+/// Applied Economists*, §1.2.D.
 ///
 /// Deserialization validates invariants automatically.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct TragedyOfCommons {
     /// Number of players.
@@ -369,14 +390,19 @@ impl<'de> Deserialize<'de> for TragedyOfCommons {
 
 /// Compute payoffs for one round of the tragedy of the commons.
 ///
-/// `π_i = e_i * (1 - E/K) - c * e_i`
+/// `π_i = e_i * (K - E) - c * e_i`
+///
+/// sangha 1.0 computed `e_i * (1 - E/K) - c * e_i`, which is inconsistent with
+/// the equilibria (and with `c < K`): under it, the "Nash" extraction lost
+/// money for every player.
 ///
 /// # Errors
 ///
-/// Returns error if `extractions` length != `player_count`, or any extraction
-/// is negative or non-finite.
+/// Returns error if the game is invalid, `extractions` length != `player_count`,
+/// any extraction is negative or non-finite, or a payoff overflows.
 #[must_use = "returns the payoffs without side effects"]
 pub fn tragedy_of_commons_round(game: &TragedyOfCommons, extractions: &[f64]) -> Result<Vec<f64>> {
+    game.validate()?;
     if extractions.len() != game.player_count {
         return Err(SanghaError::ComputationError(format!(
             "extractions length {} != player_count {}",
@@ -387,18 +413,19 @@ pub fn tragedy_of_commons_round(game: &TragedyOfCommons, extractions: &[f64]) ->
 
     let mut total = 0.0;
     for (i, &e) in extractions.iter().enumerate() {
-        validate_non_negative(e, &format!("extractions[{i}]"))?;
+        validate_non_negative_at(e, "extractions", i)?;
         total += e;
     }
 
-    let k = game.resource_capacity;
-    let c = game.extraction_cost;
-    let payoffs = extractions
+    // Net value of one more unit: K - E - c.
+    let margin = finite_result(
+        game.resource_capacity - total - game.extraction_cost,
+        "unit margin",
+    )?;
+    extractions
         .iter()
-        .map(|&e| e * (1.0 - total / k) - c * e)
-        .collect();
-
-    Ok(payoffs)
+        .map(|&e| finite_result(e * margin, "payoff"))
+        .collect()
 }
 
 /// Cournot-Nash equilibrium extraction levels for the tragedy of the commons.
@@ -406,33 +433,46 @@ pub fn tragedy_of_commons_round(game: &TragedyOfCommons, extractions: &[f64]) ->
 /// Each player extracts: `e* = (K - c) / (n + 1)`
 ///
 /// Total extraction: `E* = n * (K - c) / (n + 1)`, which exceeds the social optimum.
+///
+/// # Errors
+///
+/// Returns error if the game is invalid.
 #[inline]
 #[must_use = "returns the equilibrium extractions without side effects"]
 pub fn commons_nash_equilibrium(game: &TragedyOfCommons) -> Result<Vec<f64>> {
+    game.validate()?;
     let e_star = (game.resource_capacity - game.extraction_cost) / (game.player_count as f64 + 1.0);
-    Ok(vec![e_star; game.player_count])
+    try_filled_vec(e_star, game.player_count)
 }
 
 /// Socially optimal extraction levels for the tragedy of the commons.
 ///
 /// Total optimal extraction: `E_opt = (K - c) / 2`, split equally.
 /// Per player: `e_opt = (K - c) / (2n)`.
+///
+/// # Errors
+///
+/// Returns error if the game is invalid.
 #[inline]
 #[must_use = "returns the optimal extractions without side effects"]
 pub fn commons_social_optimum(game: &TragedyOfCommons) -> Result<Vec<f64>> {
+    game.validate()?;
     let e_opt = (game.resource_capacity - game.extraction_cost) / (2.0 * game.player_count as f64);
-    Ok(vec![e_opt; game.player_count])
+    try_filled_vec(e_opt, game.player_count)
 }
 
 /// Discounted sum of a constant payoff over a finite number of rounds.
 ///
 /// `V = Σ_{t=0}^{rounds-1} payoff * δ^t = payoff * (1 - δ^rounds) / (1 - δ)`
 ///
-/// For `δ = 1.0`, returns `payoff * rounds`.
+/// For `δ = 1.0`, returns `payoff * rounds`. Near `δ = 1` the factor
+/// `1 - δ^rounds` is evaluated as `-expm1(rounds · ln δ)` to avoid
+/// cancellation, so the result stays accurate for `δ` within a few ULP of 1.
 ///
 /// # Errors
 ///
-/// Returns error if `discount_factor` not in \[0, 1\], `payoff` not finite, or `rounds` is 0.
+/// Returns error if `discount_factor` not in \[0, 1\], `payoff` not finite,
+/// `rounds` is 0, or the sum overflows.
 #[inline]
 #[must_use = "returns the discounted sum without side effects"]
 pub fn repeated_game_discount(payoff: f64, rounds: usize, discount_factor: f64) -> Result<f64> {
@@ -447,13 +487,23 @@ pub fn repeated_game_discount(payoff: f64, rounds: usize, discount_factor: f64) 
         return Err(SanghaError::ComputationError("rounds must be > 0".into()));
     }
 
-    if (discount_factor - 1.0).abs() < f64::EPSILON {
-        Ok(payoff * rounds as f64)
-    } else if discount_factor.abs() < f64::EPSILON {
-        Ok(payoff) // only the first round counts
-    } else {
-        Ok(payoff * (1.0 - discount_factor.powi(rounds as i32)) / (1.0 - discount_factor))
+    let delta = discount_factor;
+    if delta == 1.0 {
+        return finite_result(payoff * rounds as f64, "discounted sum");
     }
+    // When δ^rounds <= 0.5, `1 - δ^rounds` has no cancellation and the cheap
+    // `powi` is accurate. Otherwise δ > 0.5, so `δ - 1` is exact (Sterbenz)
+    // and `-expm1(rounds · ln_1p(δ - 1))` keeps full precision near δ = 1.
+    // Exponents beyond i32 also take that path; for δ < 0.5 it then yields
+    // exactly 1, i.e. the 1 / (1 - δ) limit.
+    let one_minus_delta_pow = match i32::try_from(rounds).map(|r| powi(delta, r)) {
+        Ok(p) if p <= 0.5 => 1.0 - p,
+        _ => -exp_m1(rounds as f64 * ln_1p(delta - 1.0)),
+    };
+    finite_result(
+        payoff * one_minus_delta_pow / (1.0 - delta),
+        "discounted sum",
+    )
 }
 
 /// Check if cooperation is sustainable under the folk theorem.
@@ -464,7 +514,8 @@ pub fn repeated_game_discount(payoff: f64, rounds: usize, discount_factor: f64) 
 /// where `T` = temptation, `R` = reward (mutual cooperation),
 /// `P` = punishment (mutual defection), `δ` = discount factor.
 ///
-/// Requires `T > R > P` (prisoner's dilemma ordering).
+/// Requires `T > R > P` (prisoner's dilemma ordering). This is the grim-trigger
+/// condition: defecting once earns `T` but forfeits `R` for `P` forever after.
 ///
 /// # Errors
 ///
@@ -686,7 +737,7 @@ mod tests {
         let game = PublicGoodsGame::new(3, 2.0, 10.0).unwrap();
         let json = serde_json::to_string(&game).unwrap();
         let back: PublicGoodsGame = serde_json::from_str(&json).unwrap();
-        assert_eq!(game.player_count, back.player_count);
+        assert_eq!(game, back);
     }
 
     #[test]
@@ -694,15 +745,16 @@ mod tests {
         let outcome = PublicGoodsOutcome::new(vec![15.0, 15.0], 20.0);
         let json = serde_json::to_string(&outcome).unwrap();
         let back: PublicGoodsOutcome = serde_json::from_str(&json).unwrap();
-        assert_eq!(outcome.payoffs, back.payoffs);
+        assert_eq!(outcome, back);
     }
 
     #[test]
     fn test_auction_type_serde_roundtrip() {
-        let at = AuctionType::SecondPrice;
-        let json = serde_json::to_string(&at).unwrap();
-        let back: AuctionType = serde_json::from_str(&json).unwrap();
-        assert_eq!(at, back);
+        for at in [AuctionType::FirstPrice, AuctionType::SecondPrice] {
+            let json = serde_json::to_string(&at).unwrap();
+            let back: AuctionType = serde_json::from_str(&json).unwrap();
+            assert_eq!(at, back);
+        }
     }
 
     #[test]
@@ -710,7 +762,38 @@ mod tests {
         let ar = AuctionResult::new(2, 50.0);
         let json = serde_json::to_string(&ar).unwrap();
         let back: AuctionResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(ar.winner, back.winner);
+        assert_eq!(ar, back);
+    }
+
+    #[test]
+    fn test_second_price_tie_pays_tied_bid() {
+        let r = sealed_bid_auction(&[40.0, 70.0, 70.0, 10.0], AuctionType::SecondPrice).unwrap();
+        assert_eq!(r, AuctionResult::new(1, 70.0));
+    }
+
+    #[test]
+    fn test_huge_player_count_is_error_not_panic() {
+        let game = PublicGoodsGame::new(usize::MAX, 2.0, 1.0).unwrap();
+        assert!(free_rider_equilibrium(&game).is_err());
+        assert!(social_optimum(&game).is_err());
+        let commons = TragedyOfCommons::new(usize::MAX, 100.0, 1.0).unwrap();
+        assert!(commons_nash_equilibrium(&commons).is_err());
+        assert!(commons_social_optimum(&commons).is_err());
+    }
+
+    #[test]
+    fn test_edited_game_is_rejected() {
+        let mut game = PublicGoodsGame::new(3, 2.0, 10.0).unwrap();
+        game.multiplier = 0.5; // public fields edited into an invalid state
+        assert!(public_goods_round(&game, &[1.0, 1.0, 1.0]).is_err());
+        assert!(free_rider_equilibrium(&game).is_err());
+        assert!(social_optimum(&game).is_err());
+
+        let mut commons = TragedyOfCommons::new(3, 100.0, 5.0).unwrap();
+        commons.extraction_cost = 500.0;
+        assert!(tragedy_of_commons_round(&commons, &[1.0, 1.0, 1.0]).is_err());
+        assert!(commons_nash_equilibrium(&commons).is_err());
+        assert!(commons_social_optimum(&commons).is_err());
     }
 
     // --- audit tests ---
@@ -766,11 +849,47 @@ mod tests {
     fn test_tragedy_round_basic() {
         let game = TragedyOfCommons::new(2, 100.0, 5.0).unwrap();
         // Player 0 extracts 10, player 1 extracts 20. Total = 30.
-        // π_0 = 10*(1-30/100) - 5*10 = 10*0.7 - 50 = 7 - 50 = -43
-        // π_1 = 20*(1-30/100) - 5*20 = 20*0.7 - 100 = 14 - 100 = -86
+        // π_0 = 10*(100-30) - 5*10 = 700 - 50 = 650
+        // π_1 = 20*(100-30) - 5*20 = 1400 - 100 = 1300
         let payoffs = tragedy_of_commons_round(&game, &[10.0, 20.0]).unwrap();
-        assert!((payoffs[0] - (-43.0)).abs() < 1e-10);
-        assert!((payoffs[1] - (-86.0)).abs() < 1e-10);
+        assert!((payoffs[0] - 650.0).abs() < 1e-10);
+        assert!((payoffs[1] - 1300.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_commons_nash_is_a_best_response() {
+        // Regression: under 1.0's payoff the "Nash" extraction lost money and
+        // deviating to zero was strictly better. Now no unilateral deviation
+        // on a fine grid beats e*.
+        let game = TragedyOfCommons::new(5, 1000.0, 10.0).unwrap();
+        let nash = commons_nash_equilibrium(&game).unwrap();
+        let base = tragedy_of_commons_round(&game, &nash).unwrap()[0];
+        assert!(base > 0.0);
+        for step in 0..=400 {
+            let mut profile = nash.clone();
+            profile[0] = f64::from(step);
+            let deviated = tragedy_of_commons_round(&game, &profile).unwrap()[0];
+            assert!(deviated <= base + 1e-9, "e = {step}: {deviated} > {base}");
+        }
+    }
+
+    #[test]
+    fn test_commons_social_optimum_maximizes_welfare() {
+        let game = TragedyOfCommons::new(4, 200.0, 20.0).unwrap();
+        let opt = commons_social_optimum(&game).unwrap();
+        let welfare = |profile: &[f64]| -> f64 {
+            tragedy_of_commons_round(&game, profile)
+                .unwrap()
+                .iter()
+                .sum()
+        };
+        let best = welfare(&opt);
+        // (K - c)^2 / 4 = 8100
+        assert!((best - 8100.0).abs() < 1e-9);
+        for scale in [0.5, 0.9, 1.1, 1.5] {
+            let other: Vec<f64> = opt.iter().map(|e| e * scale).collect();
+            assert!(welfare(&other) < best);
+        }
     }
 
     #[test]
@@ -786,7 +905,7 @@ mod tests {
     fn test_tragedy_round_overextraction() {
         let game = TragedyOfCommons::new(2, 100.0, 0.0).unwrap();
         let payoffs = tragedy_of_commons_round(&game, &[80.0, 80.0]).unwrap();
-        // Total=160 > K=100, so (1-E/K) = -0.6, payoffs are negative
+        // Total=160 > K=100, so each unit is worth K - E = -60: payoffs are negative
         for &p in &payoffs {
             assert!(p < 0.0);
         }
@@ -870,6 +989,30 @@ mod tests {
     }
 
     #[test]
+    fn test_repeated_discount_near_one_is_accurate() {
+        // δ = 1 - 1e-12, 1000 rounds: Σ δ^t ≈ 1000 - δ·(1000·999/2)·1e-12.
+        let delta = 1.0 - 1e-12;
+        let v = repeated_game_discount(1.0, 1000, delta).unwrap();
+        let expected = 1000.0 - 999.0 * 1000.0 / 2.0 * 1e-12;
+        assert!((v - expected).abs() < 1e-9, "{v} vs {expected}");
+    }
+
+    #[test]
+    fn test_repeated_discount_huge_rounds() {
+        // Regression: `rounds as i32` wrapped for rounds > i32::MAX.
+        let rounds = (i32::MAX as usize) + 10;
+        let v = repeated_game_discount(1.0, rounds, 0.9).unwrap();
+        assert!((v - 10.0).abs() < 1e-12); // → 1 / (1 - δ)
+        let v = repeated_game_discount(1.0, rounds, 0.25).unwrap();
+        assert!((v - 4.0 / 3.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn test_repeated_discount_overflow_error() {
+        assert!(repeated_game_discount(1e308, 100, 1.0).is_err());
+    }
+
+    #[test]
     fn test_repeated_discount_invalid() {
         assert!(repeated_game_discount(10.0, 0, 0.9).is_err()); // rounds=0
         assert!(repeated_game_discount(10.0, 5, 1.5).is_err()); // delta>1
@@ -917,7 +1060,7 @@ mod tests {
         let game = TragedyOfCommons::new(5, 1000.0, 10.0).unwrap();
         let json = serde_json::to_string(&game).unwrap();
         let back: TragedyOfCommons = serde_json::from_str(&json).unwrap();
-        assert_eq!(game.player_count, back.player_count);
+        assert_eq!(game, back);
     }
 
     #[test]

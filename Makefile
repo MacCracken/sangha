@@ -1,16 +1,22 @@
-.PHONY: check fmt clippy test audit deny bench coverage coverage-check build doc clean
+.PHONY: check fmt clippy test nostd audit deny bench coverage coverage-check build doc clean
 
-check: fmt clippy test audit
+check: fmt clippy test nostd audit deny doc
 
 fmt:
 	cargo fmt --all -- --check
 
 clippy:
 	cargo clippy --all-features --all-targets -- -D warnings
+	cargo clippy --no-default-features --all-targets -- -D warnings
 
 test:
 	cargo test --all-features
 	cargo test --no-default-features
+
+# Bare-metal target has no std at all: proves the no-default build is really no_std.
+nostd:
+	cargo build --lib --no-default-features --target thumbv7em-none-eabihf
+	cargo build --lib --target wasm32-unknown-unknown
 
 audit:
 	cargo audit

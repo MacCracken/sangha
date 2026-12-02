@@ -4,7 +4,7 @@ Thank you for considering a contribution! This document covers the development w
 
 ## Prerequisites
 
-- Rust stable (MSRV: 1.89)
+- Rust stable (MSRV: 1.100)
 - `cargo-llvm-cov` for coverage: `cargo install cargo-llvm-cov`
 - `cargo-audit` for security: `cargo install cargo-audit`
 - `cargo-deny` for supply chain: `cargo install cargo-deny`

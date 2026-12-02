@@ -3,16 +3,18 @@
 ## Design Principles
 
 - **Flat library crate**: all modules at `src/{module}.rs`, no nested crate structure
-- **Zero cross-module imports**: modules only import from `error.rs`, never from each other
+- **Zero cross-module imports**: modules only import from `error.rs` and the private `math.rs`, never from each other
 - **Consumer composability**: users combine modules freely without hidden coupling
 - **Validation at boundaries**: all public functions validate inputs and return `Result`
-- **Zero panics**: no `unwrap()`, `expect()`, or array indexing without bounds checks in library code
+- **Zero panics**: no `unwrap()`, `expect()`, or array indexing without bounds checks in library code; types with public fields are re-checked by every algorithm that indexes them
+- **`no_std + alloc`**: without the default `std` feature the crate is `#![no_std]`; transcendental float math goes through `math.rs` (std intrinsics or `libm`)
 
 ## Module Map
 
 ```
 sangha/
-├── error.rs        — SanghaError enum, validation helpers
+├── error.rs        — SanghaError enum, validation helpers (cold, allocation-free on success)
+├── math.rs         — private: std/libm float shims, overflow-safe mean, seeded LCG
 ├── network.rs      — Social graphs, Watts-Strogatz, Barabasi-Albert, BFS, centrality
 ├── game_theory.rs  — 2-player Nash equilibria, prisoner's dilemma, iterated games
 ├── coordination.rs — N-player public goods, auctions, tragedy of commons, folk theorem
@@ -30,7 +32,7 @@ sangha/
 ## Dependency Graph
 
 ```
-error.rs ← every other module
+error.rs, math.rs ← every other module
 (no other cross-module dependencies)
 ```
 
@@ -62,4 +64,5 @@ The adjacency list pattern `&[Vec<(usize, f64)>]` is used by `contagion` and `tr
 - `#[must_use]` on all pure functions
 - `#[inline]` on short hot-path functions
 - `Serialize + Deserialize` on all types, with serde roundtrip tests
-- `validate()` methods on types with fallible constructors (for post-deserialization safety)
+- Types with invariants validate them in `Deserialize`; `validate()` re-checks after direct field edits
+- Hot validation loops use the indexed validators (`validate_*_at`), which only format a message on failure

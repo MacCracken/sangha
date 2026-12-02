@@ -1,15 +1,41 @@
 //! Trust and reputation — trust propagation, reputation aggregation, decay, betrayal.
 
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SanghaError, validate_finite, validate_non_negative};
+use crate::math::exp;
+
+/// Check a trust level is finite and in `[-1, 1]`.
+#[inline]
+fn validate_trust_level(level: f64, name: &str) -> Result<()> {
+    validate_finite(level, name)?;
+    if (-1.0..=1.0).contains(&level) {
+        Ok(())
+    } else {
+        Err(SanghaError::ComputationError(format!(
+            "{name} must be in [-1, 1], got {level}"
+        )))
+    }
+}
+
+/// Error for an agent index outside the network (cold path).
+#[cold]
+#[inline(never)]
+fn agent_out_of_bounds(index: usize, agent_count: usize) -> SanghaError {
+    SanghaError::ComputationError(format!(
+        "agent index {index} out of bounds for {agent_count} agents"
+    ))
+}
 
 /// A directed trust relationship between two agents.
 ///
 /// `trust_level` ranges from -1.0 (complete distrust) to 1.0 (complete trust).
 ///
 /// Deserialization validates invariants automatically.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct TrustRelation {
     /// Index of the trusting agent.
@@ -43,12 +69,7 @@ impl TrustRelation {
     ///
     /// Returns error if `trust_level` is not in \[-1, 1\] or not finite.
     pub fn new(truster: usize, trustee: usize, trust_level: f64) -> Result<Self> {
-        validate_finite(trust_level, "trust_level")?;
-        if !(-1.0..=1.0).contains(&trust_level) {
-            return Err(SanghaError::ComputationError(format!(
-                "trust_level must be in [-1, 1], got {trust_level}"
-            )));
-        }
+        validate_trust_level(trust_level, "trust_level")?;
         Ok(Self {
             truster,
             trustee,
@@ -60,8 +81,12 @@ impl TrustRelation {
 /// A directed weighted network representing trust between agents.
 ///
 /// Unlike [`crate::network::SocialNetwork`], trust is asymmetric:
-/// agent A trusting agent B does not imply B trusts A.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// agent A trusting agent B does not imply B trusts A. Each ordered pair has
+/// at most one relation; [`TrustNetwork::add_trust`] updates it in place.
+///
+/// Deserialization validates invariants automatically (see
+/// [`TrustNetwork::validate`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct TrustNetwork {
     /// Number of agents.
@@ -70,34 +95,75 @@ pub struct TrustNetwork {
     pub relations: Vec<Vec<(usize, f64)>>,
 }
 
+impl<'de> Deserialize<'de> for TrustNetwork {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            agent_count: usize,
+            relations: Vec<Vec<(usize, f64)>>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let net = TrustNetwork {
+            agent_count: raw.agent_count,
+            relations: raw.relations,
+        };
+        net.validate().map_err(serde::de::Error::custom)?;
+        Ok(net)
+    }
+}
+
 impl TrustNetwork {
     /// Create an empty trust network with `n` agents.
     #[must_use]
     pub fn new(n: usize) -> Self {
         Self {
             agent_count: n,
-            relations: (0..n).map(|_| Vec::new()).collect(),
+            relations: vec![Vec::new(); n],
         }
     }
 
-    /// Add a directed trust relation from `truster` to `trustee`.
+    /// O(1) structural check: one relation list per agent.
+    #[inline]
+    fn check_shape(&self) -> Result<()> {
+        if self.relations.len() == self.agent_count {
+            Ok(())
+        } else {
+            Err(SanghaError::ComputationError(format!(
+                "relations length {} != agent_count {}",
+                self.relations.len(),
+                self.agent_count
+            )))
+        }
+    }
+
+    /// Check both indices are in range and the network is well-shaped.
+    #[inline]
+    fn check_pair(&self, truster: usize, trustee: usize) -> Result<()> {
+        if truster >= self.agent_count || trustee >= self.agent_count {
+            return Err(agent_out_of_bounds(truster.max(trustee), self.agent_count));
+        }
+        self.check_shape()
+    }
+
+    /// Set the directed trust from `truster` to `trustee`.
+    ///
+    /// If a relation already exists it is updated in place (sangha 1.0
+    /// appended a duplicate, so [`TrustNetwork::get_trust`] kept returning the
+    /// stale first value).
     ///
     /// # Errors
     ///
     /// Returns error if indices are out of bounds or `trust_level` not in \[-1, 1\].
     pub fn add_trust(&mut self, truster: usize, trustee: usize, trust_level: f64) -> Result<()> {
-        if truster >= self.agent_count || trustee >= self.agent_count {
-            return Err(SanghaError::ComputationError(
-                "agent index out of bounds".into(),
-            ));
+        self.check_pair(truster, trustee)?;
+        validate_trust_level(trust_level, "trust_level")?;
+        let relations = &mut self.relations[truster];
+        match relations.iter_mut().find(|(t, _)| *t == trustee) {
+            Some(existing) => existing.1 = trust_level,
+            None => relations.push((trustee, trust_level)),
         }
-        validate_finite(trust_level, "trust_level")?;
-        if !(-1.0..=1.0).contains(&trust_level) {
-            return Err(SanghaError::ComputationError(format!(
-                "trust_level must be in [-1, 1], got {trust_level}"
-            )));
-        }
-        self.relations[truster].push((trustee, trust_level));
         Ok(())
     }
 
@@ -108,11 +174,7 @@ impl TrustNetwork {
     /// Returns error if indices are out of bounds.
     #[must_use = "returns the trust level without side effects"]
     pub fn get_trust(&self, truster: usize, trustee: usize) -> Result<Option<f64>> {
-        if truster >= self.agent_count || trustee >= self.agent_count {
-            return Err(SanghaError::ComputationError(
-                "agent index out of bounds".into(),
-            ));
-        }
+        self.check_pair(truster, trustee)?;
         Ok(self.relations[truster]
             .iter()
             .find(|&&(t, _)| t == trustee)
@@ -121,20 +183,15 @@ impl TrustNetwork {
 
     /// Validate that this network is well-formed.
     ///
-    /// Call this after deserialization to ensure invariants hold.
+    /// Deserialization calls this automatically; call it yourself after
+    /// editing the public fields directly.
     ///
     /// # Errors
     ///
     /// Returns error if relations length mismatches agent_count, or any trust
     /// level is out of range or non-finite.
     pub fn validate(&self) -> Result<()> {
-        if self.relations.len() != self.agent_count {
-            return Err(SanghaError::ComputationError(format!(
-                "relations length {} != agent_count {}",
-                self.relations.len(),
-                self.agent_count
-            )));
-        }
+        self.check_shape()?;
         for (i, neighbors) in self.relations.iter().enumerate() {
             for &(target, level) in neighbors {
                 if target >= self.agent_count {
@@ -142,12 +199,7 @@ impl TrustNetwork {
                         "relations[{i}] has target {target} out of bounds"
                     )));
                 }
-                validate_finite(level, &format!("relations[{i}] trust_level"))?;
-                if !(-1.0..=1.0).contains(&level) {
-                    return Err(SanghaError::ComputationError(format!(
-                        "trust_level must be in [-1, 1], got {level}"
-                    )));
-                }
+                validate_trust_level(level, "trust_level")?;
             }
         }
         Ok(())
@@ -155,7 +207,7 @@ impl TrustNetwork {
 }
 
 /// Aggregated reputation score for an agent.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ReputationScore {
     /// Agent index.
@@ -186,20 +238,20 @@ impl ReputationScore {
 #[inline]
 #[must_use = "returns the decayed trust without side effects"]
 pub fn trust_decay(trust_level: f64, time_steps: f64, decay_rate: f64) -> Result<f64> {
-    validate_finite(trust_level, "trust_level")?;
+    validate_trust_level(trust_level, "trust_level")?;
     validate_non_negative(time_steps, "time_steps")?;
     validate_non_negative(decay_rate, "decay_rate")?;
-    if !(-1.0..=1.0).contains(&trust_level) {
-        return Err(SanghaError::ComputationError(format!(
-            "trust_level must be in [-1, 1], got {trust_level}"
-        )));
-    }
-    Ok(trust_level * (-decay_rate * time_steps).exp())
+    Ok(trust_level * exp(-decay_rate * time_steps))
 }
 
 /// Compute trust after a betrayal event.
 ///
-/// `new_trust = current_trust * (1 - severity)`
+/// `new_trust = max(-1, current_trust - severity * |current_trust|)`
+///
+/// Trust drops by `severity` times its magnitude: positive trust shrinks
+/// toward zero (`t · (1 - s)`) and existing distrust deepens (`t · (1 + s)`,
+/// floored at -1). Betrayal never raises trust; sangha 1.0 applied
+/// `t · (1 - s)` to negative trust too, which *weakened* distrust.
 ///
 /// Captures the asymmetry of trust: hard to build, easy to destroy.
 ///
@@ -209,19 +261,14 @@ pub fn trust_decay(trust_level: f64, time_steps: f64, decay_rate: f64) -> Result
 #[inline]
 #[must_use = "returns the new trust level without side effects"]
 pub fn betrayal_impact(current_trust: f64, severity: f64) -> Result<f64> {
-    validate_finite(current_trust, "current_trust")?;
+    validate_trust_level(current_trust, "current_trust")?;
     validate_finite(severity, "severity")?;
-    if !(-1.0..=1.0).contains(&current_trust) {
-        return Err(SanghaError::ComputationError(format!(
-            "current_trust must be in [-1, 1], got {current_trust}"
-        )));
-    }
     if !(0.0..=1.0).contains(&severity) {
         return Err(SanghaError::ComputationError(format!(
             "severity must be in [0, 1], got {severity}"
         )));
     }
-    Ok(current_trust * (1.0 - severity))
+    Ok((current_trust - severity * current_trust.abs()).max(-1.0))
 }
 
 /// Aggregate reputation of a target agent from all who have a trust relation to it.
@@ -277,12 +324,25 @@ pub fn reputation_aggregate(network: &TrustNetwork, target: usize) -> Result<Rep
 /// Returns 0.0 if no path exists within the hop limit.
 /// Returns 1.0 if `source == target` (implicit self-trust).
 ///
+/// Signs multiply, so two distrust edges make a trusting path (structural
+/// balance: the enemy of my enemy is my friend). If the target is reachable
+/// only through distrust, the result is negative.
+///
+/// The search runs layer by layer and prunes a partial path only when another
+/// one reaching the same node in no more hops dominates it for every
+/// continuation: it keeps each node's largest value and, in signed networks,
+/// also its smallest, since a later negative edge flips the order. The result
+/// is therefore exact and independent of edge order (sangha 1.0 kept only the
+/// largest value, which made signed networks order-dependent), and each hop
+/// costs at most `O(n + E)`.
+///
 /// # Errors
 ///
 /// Returns error if `source` or `target` >= `agent_count`, `max_hops` is 0,
-/// or `decay` is not in (0, 1\].
+/// `decay` is not in (0, 1\], or the network is malformed.
 ///
-/// Reference: Golbeck (2005), *Computing and Applying Trust in Web-based Social Networks*.
+/// Reference: Golbeck (2005), *Computing and Applying Trust in Web-based Social Networks*;
+/// Cartwright & Harary (1956), *Psychological Review* 63(5).
 #[must_use = "returns the propagated trust without side effects"]
 pub fn trust_propagation(
     network: &TrustNetwork,
@@ -291,11 +351,7 @@ pub fn trust_propagation(
     max_hops: usize,
     decay: f64,
 ) -> Result<f64> {
-    if source >= network.agent_count || target >= network.agent_count {
-        return Err(SanghaError::ComputationError(
-            "agent index out of bounds".into(),
-        ));
-    }
+    network.check_pair(source, target)?;
     if max_hops == 0 {
         return Err(SanghaError::ComputationError("max_hops must be > 0".into()));
     }
@@ -310,37 +366,68 @@ pub fn trust_propagation(
         return Ok(1.0);
     }
 
-    // Bounded BFS tracking best accumulated trust product to each node
     let n = network.agent_count;
-    let mut best_trust = vec![f64::NEG_INFINITY; n];
-    best_trust[source] = 1.0;
+    // Only signed networks need minima: without negative edges a smaller
+    // partial product can never become the larger one.
+    let signed = network.relations.iter().flatten().any(|&(_, t)| t < 0.0);
 
-    // frontier: (node, accumulated_trust_product)
-    let mut current_frontier: Vec<(usize, f64)> = vec![(source, 1.0)];
+    // (max, min) decayed partial-path values committed at each node by
+    // earlier layers (paths with no more hops than the current one).
+    const UNSEEN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+    let mut best = vec![UNSEEN; n];
+    best[source] = (1.0, 1.0);
 
-    for hop in 0..max_hops {
-        let mut next_frontier: Vec<(usize, f64)> = Vec::new();
-        let hop_decay = decay.powi((hop + 1) as i32);
+    // (max, min) reached at each node by the layer being built. Within a
+    // layer any other value is dominated for every continuation, so the
+    // frontier holds at most two entries per node.
+    let mut layer = vec![UNSEEN; n];
+    let mut touched: Vec<usize> = Vec::new();
 
-        for &(node, acc_trust) in &current_frontier {
+    // frontier: (node, decayed path value)
+    let mut frontier: Vec<(usize, f64)> = vec![(source, 1.0)];
+
+    for _ in 0..max_hops {
+        for &(node, value) in &frontier {
             for &(neighbor, edge_trust) in &network.relations[node] {
-                let new_trust = acc_trust * edge_trust;
-                let decayed = new_trust * hop_decay;
-
-                if decayed > best_trust[neighbor] {
-                    best_trust[neighbor] = decayed;
-                    next_frontier.push((neighbor, new_trust));
+                let slot = layer
+                    .get_mut(neighbor)
+                    .ok_or_else(|| agent_out_of_bounds(neighbor, n))?;
+                if *slot == UNSEEN {
+                    touched.push(neighbor);
+                }
+                let candidate = value * edge_trust * decay;
+                slot.0 = slot.0.max(candidate);
+                if signed {
+                    slot.1 = slot.1.min(candidate);
                 }
             }
         }
 
-        current_frontier = next_frontier;
-        if current_frontier.is_empty() {
+        frontier.clear();
+        for &v in &touched {
+            let (hi, lo) = core::mem::replace(&mut layer[v], UNSEEN);
+            let committed = &mut best[v];
+            let raises_max = hi > committed.0;
+            let lowers_min = signed && lo < committed.1;
+            if raises_max {
+                committed.0 = hi;
+                frontier.push((v, hi));
+            }
+            if lowers_min {
+                committed.1 = lo;
+                if !(raises_max && lo == hi) {
+                    frontier.push((v, lo));
+                }
+            }
+        }
+        touched.clear();
+
+        if frontier.is_empty() {
             break;
         }
     }
 
-    let result = best_trust[target];
+    let result = best[target].0;
     if result == f64::NEG_INFINITY {
         Ok(0.0)
     } else {
@@ -561,17 +648,43 @@ mod tests {
         let r = TrustRelation::new(0, 1, 0.7).unwrap();
         let json = serde_json::to_string(&r).unwrap();
         let back: TrustRelation = serde_json::from_str(&json).unwrap();
-        assert_eq!(r.truster, back.truster);
-        assert!((r.trust_level - back.trust_level).abs() < 1e-10);
+        assert_eq!(r, back);
     }
 
     #[test]
     fn test_trust_network_serde_roundtrip() {
         let mut net = TrustNetwork::new(3);
         net.add_trust(0, 1, 0.5).unwrap();
+        net.add_trust(2, 0, -1.0).unwrap();
         let json = serde_json::to_string(&net).unwrap();
         let back: TrustNetwork = serde_json::from_str(&json).unwrap();
-        assert_eq!(net.agent_count, back.agent_count);
+        assert_eq!(net, back);
+    }
+
+    #[test]
+    fn test_trust_network_deserialize_rejects_invalid() {
+        // Regression: TrustNetwork deserialized unchecked, and a malformed one
+        // made trust_propagation panic.
+        let short = r#"{"agent_count":3,"relations":[[],[]]}"#;
+        assert!(serde_json::from_str::<TrustNetwork>(short).is_err());
+        let oob = r#"{"agent_count":2,"relations":[[[7,0.5]],[]]}"#;
+        assert!(serde_json::from_str::<TrustNetwork>(oob).is_err());
+        let level = r#"{"agent_count":2,"relations":[[[1,1.5]],[]]}"#;
+        assert!(serde_json::from_str::<TrustNetwork>(level).is_err());
+    }
+
+    #[test]
+    fn test_edited_trust_network_errors_instead_of_panicking() {
+        let mut net = TrustNetwork::new(3);
+        net.add_trust(0, 1, 0.5).unwrap();
+        net.relations[1].push((9, 0.5));
+        assert!(trust_propagation(&net, 0, 2, 3, 0.9).is_err());
+
+        let mut short = TrustNetwork::new(3);
+        short.relations.pop();
+        assert!(short.get_trust(2, 0).is_err());
+        assert!(short.add_trust(2, 0, 0.5).is_err());
+        assert!(trust_propagation(&short, 0, 2, 3, 0.9).is_err());
     }
 
     #[test]
@@ -579,8 +692,164 @@ mod tests {
         let r = ReputationScore::new(2, 0.75);
         let json = serde_json::to_string(&r).unwrap();
         let back: ReputationScore = serde_json::from_str(&json).unwrap();
-        assert_eq!(r.agent, back.agent);
-        assert!((r.score - back.score).abs() < 1e-10);
+        assert_eq!(r, back);
+    }
+
+    #[test]
+    fn test_add_trust_updates_existing_relation() {
+        let mut net = TrustNetwork::new(2);
+        net.add_trust(0, 1, 0.9).unwrap();
+        net.add_trust(0, 1, 0.2).unwrap();
+        assert_eq!(net.get_trust(0, 1).unwrap(), Some(0.2));
+        assert_eq!(net.relations[0].len(), 1);
+        // Reputation sees one opinion, not two.
+        assert!((reputation_aggregate(&net, 1).unwrap().score - 0.2).abs() < 1e-15);
+    }
+
+    #[test]
+    fn test_betrayal_deepens_distrust() {
+        // Regression: 1.0 returned -0.25 here, *raising* trust after betrayal.
+        let t = betrayal_impact(-0.5, 0.5).unwrap();
+        assert!((t - (-0.75)).abs() < 1e-15);
+        assert_eq!(betrayal_impact(-0.8, 1.0).unwrap(), -1.0); // floored
+        assert_eq!(betrayal_impact(0.0, 1.0).unwrap(), 0.0);
+        // Never increases trust, for any input.
+        for i in -10..=10 {
+            let t = f64::from(i) / 10.0;
+            for j in 0..=10 {
+                let s = f64::from(j) / 10.0;
+                assert!(betrayal_impact(t, s).unwrap() <= t);
+            }
+        }
+    }
+
+    #[test]
+    fn test_propagation_keeps_best_path() {
+        // Weak direct edge vs strong two-hop path.
+        let mut net = TrustNetwork::new(3);
+        net.add_trust(0, 2, 0.1).unwrap();
+        net.add_trust(0, 1, 0.9).unwrap();
+        net.add_trust(1, 2, 0.9).unwrap();
+        let t = trust_propagation(&net, 0, 2, 3, 0.9).unwrap();
+        assert!((t - 0.9 * 0.9 * 0.81).abs() < 1e-15);
+    }
+
+    #[test]
+    fn test_propagation_signed_is_order_independent() {
+        // Two 2-hop routes reach X = 3: via 1 (0.1) and via 2 (-0.9); then X
+        // distrusts the target 4 (-1). Best: 1 · (-0.9) · (-1) · d³ = 0.9 d³.
+        // sangha 1.0 dropped the -0.9 route whenever the 0.1 route was
+        // explored first, returning -0.1 d³.
+        let build = |via_trust_first: bool| {
+            let mut net = TrustNetwork::new(5);
+            let (first, second) = if via_trust_first { (1, 2) } else { (2, 1) };
+            net.add_trust(0, first, 1.0).unwrap();
+            net.add_trust(0, second, 1.0).unwrap();
+            net.add_trust(1, 3, 0.1).unwrap();
+            net.add_trust(2, 3, -0.9).unwrap();
+            net.add_trust(3, 4, -1.0).unwrap();
+            net
+        };
+        let d: f64 = 0.9;
+        for order in [true, false] {
+            let t = trust_propagation(&build(order), 0, 4, 5, d).unwrap();
+            assert!((t - 0.9 * d * d * d).abs() < 1e-15, "order {order}: {t}");
+        }
+    }
+
+    #[test]
+    fn test_propagation_layer_width_is_bounded() {
+        // Layered DAG of 20 levels × 8 nodes, fully connected level to level,
+        // with signed weights: without per-layer dedup the frontier could grow
+        // with the number of improving paths. Must finish fast and match the
+        // brute-force maximum on a smaller instance.
+        let levels = 20;
+        let width = 8;
+        let n = levels * width + 1;
+        let mut net = TrustNetwork::new(n);
+        for l in 0..levels - 1 {
+            for a in 0..width {
+                for b in 0..width {
+                    let w = if (a + b + l) % 3 == 0 {
+                        -0.9
+                    } else {
+                        0.5 + 0.05 * b as f64
+                    };
+                    net.add_trust(l * width + a, (l + 1) * width + b, w)
+                        .unwrap();
+                }
+            }
+        }
+        for a in 0..width {
+            net.add_trust(n - 1, a, 1.0).unwrap();
+        }
+        let t = trust_propagation(&net, n - 1, n - 2, levels + 1, 0.95).unwrap();
+        assert!(t.is_finite());
+        let small = trust_propagation(&net, n - 1, 3 * width + 2, 4, 0.95).unwrap();
+        assert!((small - brute_force(&net, n - 1, 3 * width + 2, 4, 0.95)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_propagation_only_distrust_reachable_is_negative() {
+        let mut net = TrustNetwork::new(2);
+        net.add_trust(0, 1, -0.6).unwrap();
+        let t = trust_propagation(&net, 0, 1, 3, 0.5).unwrap();
+        assert!((t - (-0.3)).abs() < 1e-15);
+    }
+
+    /// Exhaustive max over all walks of 1..=max_hops edges (reference).
+    fn brute_force(net: &TrustNetwork, s: usize, t: usize, hops: usize, d: f64) -> f64 {
+        fn walk(
+            net: &TrustNetwork,
+            v: usize,
+            t: usize,
+            left: usize,
+            val: f64,
+            d: f64,
+            best: &mut f64,
+        ) {
+            if left == 0 {
+                return;
+            }
+            for &(nb, w) in &net.relations[v] {
+                let nv = val * w * d;
+                if nb == t && nv > *best {
+                    *best = nv;
+                }
+                walk(net, nb, t, left - 1, nv, d, best);
+            }
+        }
+        let mut best = f64::NEG_INFINITY;
+        walk(net, s, t, hops, 1.0, d, &mut best);
+        if best == f64::NEG_INFINITY { 0.0 } else { best }
+    }
+
+    #[test]
+    fn test_propagation_matches_brute_force_on_signed_graphs() {
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..200 {
+            let n = 6;
+            let mut net = TrustNetwork::new(n);
+            for a in 0..n {
+                for b in 0..n {
+                    if a != b && rnd() % 3 == 0 {
+                        let level = (rnd() % 21) as f64 / 10.0 - 1.0;
+                        net.add_trust(a, b, level).unwrap();
+                    }
+                }
+            }
+            for hops in 1..=4 {
+                let fast = trust_propagation(&net, 0, 5, hops, 0.8).unwrap();
+                let slow = brute_force(&net, 0, 5, hops, 0.8);
+                assert!((fast - slow).abs() < 1e-12, "hops {hops}: {fast} vs {slow}");
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, validate_finite};
+use crate::error::{Result, validate_finite, validate_non_negative};
+use crate::math::ln;
 
 /// Tuckman's stages of group development.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -22,31 +23,39 @@ pub enum TuckmanStage {
 
 /// Social loafing: Ringelmann effect — individual effort decreases with group size.
 ///
-/// `effort_per_person = individual_effort * (1 - loss_factor * ln(group_size))`
+/// `effort_per_person = individual_effort * max(0.1, 1 - loss_factor * ln(group_size))`
 ///
-/// The loss factor typically ranges from 0.05 to 0.15.
+/// The loss factor typically ranges from 0.05 to 0.15. Effort never drops
+/// below 10% of the individual baseline.
 ///
 /// # Errors
 ///
-/// Returns error if parameters are invalid.
+/// Returns error if `individual_effort` is non-finite or `loss_factor` is
+/// negative or non-finite.
+///
+/// Reference: Ringelmann (1913); Latané, Williams & Harkins (1979),
+/// *Journal of Personality and Social Psychology* 37(6).
 #[inline]
 #[must_use = "returns the effort per person without side effects"]
 pub fn social_loafing(group_size: usize, individual_effort: f64, loss_factor: f64) -> Result<f64> {
     validate_finite(individual_effort, "individual_effort")?;
-    validate_finite(loss_factor, "loss_factor")?;
+    validate_non_negative(loss_factor, "loss_factor")?;
     if group_size == 0 {
         return Ok(0.0);
     }
-    let reduction = 1.0 - loss_factor * (group_size as f64).ln();
+    let reduction = 1.0 - loss_factor * ln(group_size as f64);
     Ok(individual_effort * reduction.max(0.1)) // minimum 10% effort
 }
 
 /// Groupthink risk assessment.
 ///
-/// Returns a risk score between 0.0 (no risk) and 1.0 (high risk).
+/// Returns a risk score between 0.0 (no risk) and 1.0 (high risk):
+/// `0.4 * cohesion + 0.3 * insulation + 0.3 * leader_bias`, with each input
+/// clamped to `[0, 1]`.
 ///
-/// Based on Janis's antecedent conditions: high cohesion, insulation
-/// from external opinions, and directive leadership.
+/// Based on Janis's (1972) antecedent conditions: high cohesion, insulation
+/// from external opinions, and directive leadership. The weights are a
+/// modelling choice, not empirical estimates.
 ///
 /// # Errors
 ///
@@ -66,10 +75,14 @@ pub fn groupthink_risk(cohesion: f64, insulation: f64, leader_bias: f64) -> Resu
 
 /// Collective intelligence factor.
 ///
-/// Based on Woolley et al. (2010): diversity, independence of thought,
-/// and decentralization of opinion contribute to group intelligence.
+/// The unweighted mean of Surowiecki's (2004) conditions for a wise crowd —
+/// diversity of opinion, independence of thought, and decentralization —
+/// each clamped to `[0, 1]`.
 ///
 /// Returns a score from 0.0 to 1.0.
+///
+/// (This is not Woolley et al.'s (2010) *c* factor, which is driven by
+/// social sensitivity and equal conversational turn-taking.)
 ///
 /// # Errors
 ///
@@ -177,5 +190,32 @@ mod tests {
     #[test]
     fn test_social_loafing_nan_error() {
         assert!(social_loafing(5, f64::NAN, 0.1).is_err());
+    }
+
+    #[test]
+    fn test_social_loafing_reference_value() {
+        // 1 - 0.1 * ln(10) = 0.769741...
+        let effort = social_loafing(10, 100.0, 0.1).unwrap();
+        assert!((effort - 100.0 * (1.0 - 0.1 * 10f64.ln())).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_social_loafing_negative_loss_factor_error() {
+        // A negative loss factor would make effort grow with group size.
+        assert!(social_loafing(10, 100.0, -0.1).is_err());
+    }
+
+    #[test]
+    fn test_tuckman_serde_roundtrip_all_variants() {
+        for stage in [
+            TuckmanStage::Forming,
+            TuckmanStage::Storming,
+            TuckmanStage::Norming,
+            TuckmanStage::Performing,
+            TuckmanStage::Adjourning,
+        ] {
+            let json = serde_json::to_string(&stage).unwrap();
+            assert_eq!(serde_json::from_str::<TuckmanStage>(&json).unwrap(), stage);
+        }
     }
 }

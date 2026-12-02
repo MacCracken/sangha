@@ -325,13 +325,126 @@ fn bench_repeated_discount(c: &mut Criterion) {
     });
 }
 
+fn bench_watts_strogatz(c: &mut Criterion) {
+    c.bench_function("network/watts_strogatz_1000_10", |b| {
+        b.iter(|| {
+            sangha::network::watts_strogatz_with_seed(
+                black_box(1000),
+                black_box(10),
+                black_box(0.1),
+                black_box(42),
+            )
+        })
+    });
+}
+
+fn bench_average_clustering_hubs(c: &mut Criterion) {
+    // Scale-free: a few hubs with large neighborhoods dominate the cost.
+    let net = sangha::network::barabasi_albert_with_seed(500, 3, 42).unwrap();
+    c.bench_function("network/average_clustering_ba_500", |b| {
+        b.iter(|| sangha::network::average_clustering_coefficient(black_box(&net)))
+    });
+}
+
+fn bench_lorenz_curve(c: &mut Criterion) {
+    let incomes: Vec<f64> = (0..1000).map(|x| ((x * 7919) % 1000) as f64).collect();
+    c.bench_function("inequality/lorenz_curve_1000", |b| {
+        b.iter(|| sangha::inequality::lorenz_curve(black_box(&incomes)))
+    });
+}
+
+fn bench_condorcet(c: &mut Criterion) {
+    let ballots: Vec<sangha::collective::RankedBallot> = (0..50)
+        .map(|i| sangha::collective::RankedBallot::new((0..10).map(|k| (i + k) % 10).collect()))
+        .collect();
+    c.bench_function("collective/condorcet_50v_10c", |b| {
+        b.iter(|| sangha::collective::condorcet_winner(black_box(&ballots), black_box(10)))
+    });
+}
+
+fn bench_wisdom_of_crowds(c: &mut Criterion) {
+    let estimates: Vec<f64> = (0..1001)
+        .map(|x| ((x * 7919) % 1001) as f64 * 0.37)
+        .collect();
+    c.bench_function("collective/wisdom_median_1001", |b| {
+        b.iter(|| {
+            sangha::collective::wisdom_of_crowds(
+                black_box(&estimates),
+                black_box(sangha::collective::AggregationMethod::Median),
+            )
+        })
+    });
+    c.bench_function("collective/wisdom_trimmed_mean_1001", |b| {
+        b.iter(|| {
+            sangha::collective::wisdom_of_crowds(
+                black_box(&estimates),
+                black_box(sangha::collective::AggregationMethod::TrimmedMean),
+            )
+        })
+    });
+}
+
+fn bench_contagion_threshold(c: &mut Criterion) {
+    let net = sangha::network::watts_strogatz(200, 6, 0.1).unwrap();
+    c.bench_function("contagion/contagion_threshold_ws_200", |b| {
+        b.iter(|| sangha::contagion::contagion_threshold(black_box(&net.edges)))
+    });
+}
+
+fn bench_trust_propagation_signed(c: &mut Criterion) {
+    // Dense signed network: exercises max/min dominance pruning.
+    let n = 50;
+    let mut net = sangha::trust::TrustNetwork::new(n);
+    for a in 0..n {
+        for k in 1..=4 {
+            let b = (a * 7 + k * 13) % n;
+            if a != b {
+                let level = (((a * 31 + k * 17) % 21) as f64 / 10.0) - 1.0;
+                net.add_trust(a, b, level).unwrap();
+            }
+        }
+    }
+    c.bench_function("trust/propagation_signed_50", |b| {
+        b.iter(|| {
+            sangha::trust::trust_propagation(
+                black_box(&net),
+                black_box(0),
+                black_box(n - 1),
+                black_box(4),
+                black_box(0.9),
+            )
+        })
+    });
+}
+
+fn bench_repeated_discount_near_one(c: &mut Criterion) {
+    c.bench_function("coordination/repeated_discount_near_one", |b| {
+        b.iter(|| {
+            sangha::coordination::repeated_game_discount(
+                black_box(10.0),
+                black_box(1000),
+                black_box(0.999_999),
+            )
+        })
+    });
+}
+
+// Registration is grouped by module so `benchmarks.md` gets one section each.
 criterion_group!(
     benches,
     bench_gini,
+    bench_lorenz_curve,
     bench_sir_step,
     bench_logistic_growth,
     bench_nash_equilibria,
     bench_clustering_coefficient,
+    bench_average_clustering_hubs,
+    bench_density,
+    bench_shortest_path,
+    bench_average_path_length,
+    bench_betweenness,
+    bench_barabasi_albert,
+    bench_watts_strogatz,
     bench_deffuant_interaction,
     bench_echo_chamber_index,
     bench_conformity_threshold,
@@ -339,23 +452,23 @@ criterion_group!(
     bench_social_loafing,
     bench_borda_count,
     bench_jury_theorem,
+    bench_condorcet,
+    bench_wisdom_of_crowds,
     bench_shapley_value,
     bench_is_core_stable,
     bench_public_goods_round,
     bench_sealed_bid_auction,
-    bench_hatfield_contagion,
-    bench_sis_step,
-    bench_mood_propagation,
-    bench_density,
-    bench_shortest_path,
-    bench_average_path_length,
-    bench_betweenness,
-    bench_barabasi_albert,
-    bench_trust_propagation,
-    bench_reputation_aggregate,
-    bench_trust_decay,
     bench_tragedy_of_commons,
     bench_folk_theorem,
     bench_repeated_discount,
+    bench_repeated_discount_near_one,
+    bench_hatfield_contagion,
+    bench_sis_step,
+    bench_mood_propagation,
+    bench_contagion_threshold,
+    bench_trust_propagation,
+    bench_trust_propagation_signed,
+    bench_reputation_aggregate,
+    bench_trust_decay,
 );
 criterion_main!(benches);

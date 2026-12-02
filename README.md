@@ -53,11 +53,19 @@ assert!(prob > 0.97);
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `std` | Yes | Standard library support |
-| `hisab` | No | Advanced math via hisab |
-| `pramana` | No | Statistics via pramana |
-| `logging` | No | Tracing subscriber |
-| `full` | No | All features |
+| `std` | Yes | Standard library; platform float intrinsics (fastest) |
+| *(none)* | — | `no_std + alloc` for embedded and WASM; float math via `libm` |
+| `full` | No | All features (currently just `std`) |
+| `logging`, `hisab`, `pramana` | No | Deprecated no-ops, kept so existing builds compile |
+
+```toml
+# no_std + alloc
+sangha = { version = "1.1", default-features = false }
+```
+
+Runtime dependencies: `serde`, `thiserror`, `libm`.
+
+Minimum supported Rust version: **1.100**.
 
 ## License
 

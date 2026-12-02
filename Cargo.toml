@@ -1,40 +1,41 @@
 [package]
 name = "sangha"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "GPL-3.0-only"
 publish = true
 description = "Sangha — sociology engine for social networks, game theory, and group dynamics"
-homepage = "https://github.com/MacCracken/sangha"
 repository = "https://github.com/MacCracken/sangha"
 readme = "README.md"
 documentation = "https://docs.rs/sangha"
 keywords = ["sociology", "network", "game-theory", "groups", "population"]
-categories = ["science", "simulation"]
-exclude = [".claude/", ".github/", "docs/", "scripts/"]
+categories = ["science", "simulation", "no-std"]
+exclude = [".claude/", ".github/", "docs/", "scripts/", "bench-history.csv", "benchmarks.md"]
 
 [features]
 default = ["std"]
+# Without `std` the crate is `no_std + alloc`; float math falls back to `libm`.
 std = ["serde/std", "thiserror/std"]
-full = ["std", "logging", "hisab", "pramana"]
-logging = ["dep:tracing-subscriber"]
-hisab = ["dep:hisab"]
-pramana = ["dep:pramana"]
+full = ["std"]
+# Deprecated no-ops, kept so existing `--features logging|hisab|pramana` builds
+# keep compiling. sangha never used these crates: it emits no tracing events
+# and its math is self-contained.
+logging = []
+hisab = []
+pramana = []
 
 [dependencies]
-serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-thiserror = { version = "2", default-features = false }
-tracing = { version = "0.1", default-features = false }
-
-# Optional
-hisab = { version = "1", optional = true }
-pramana = { version = "1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
+serde = { version = "1.0.229", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2.0.21", default-features = false }
+libm = "0.2.16"
 
 [dev-dependencies]
-criterion = { version = "0.8", features = ["html_reports"] }
-serde_json = "1"
+criterion = { version = "0.8.2", features = ["html_reports"] }
+serde_json = "1.0.154"
+
+[package.metadata.docs.rs]
+all-features = true
 
 [[bench]]
 name = "benchmarks"
