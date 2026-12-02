@@ -1,0 +1,316 @@
+# error.cyr — sangha's error codes, its optional error record and 1.1.0's validators (port of rust-old/src/error.rs;
+# ADR-005 row 1, amended at M0 part 3b).
+#
+# A fallible sangha function returns a value-form Result whose Err payload is one of these codes, or a code first in a
+# declared multi-value return: `var t, v = sng_f(..); if (is_err_result(t) == 1) { .. v is the code .. }`. The values
+# follow the order of Rust 1.1.0's `SanghaError` variants and are append-only, never renumbered (the Cyrius form of
+# #[non_exhaustive]). Codes Cyrius needs that Rust has no variant for are appended after them:
+# - SNG_ERR_OUT_OF_MEMORY where Rust aborts on a failed allocation (a `Vec` push). Where 1.1.0 reports one itself
+#   (`try_filled_vec`), the port keeps its ComputationError "cannot allocate N elements" (`_sng_allocation_failed`);
+# - SNG_ERR_BUFFER_TOO_SMALL for a caller buffer too small for a result Rust returns as a `Vec` or a `String`;
+# - SNG_ERR_DESERIALIZE for a JSON reader's refusal (serde_json's own error type in Rust).
+#
+# Every fallible public function takes a trailing `err: *SngError = 0` (Cyrius's default arguments). A caller that
+# omits it gets the code alone; one that passes a record gets it filled on failure with the parts of 1.1.0's message:
+# the kind, the message form, the parameter's name, an index or count, the requirement and the value's bits. Nothing
+# is allocated or formatted when a call fails; `sng_error_message` writes the text on request, with Rust's Display of
+# an f64 (src/fmtf.cyr). The record is the caller's, so threads never share one.
+
+enum SngErr {
+    SNG_ERR_NONE = 0;
+    SNG_ERR_INVALID_NETWORK = 1;
+    SNG_ERR_INVALID_POPULATION = 2;
+    SNG_ERR_SIMULATION_FAILED = 3;
+    SNG_ERR_COMPUTATION_ERROR = 4;
+    # Cyrius only, from here (ADR-005 row 1).
+    SNG_ERR_OUT_OF_MEMORY = 5;
+    SNG_ERR_BUFFER_TOO_SMALL = 6;
+    SNG_ERR_DESERIALIZE = 7;
+}
+
+# The number of codes, SNG_ERR_NONE included: every code is in 0 .. SNG_ERR_COUNT - 1.
+const SNG_ERR_COUNT = 8;
+
+# A buffer of this many bytes holds any message sng_error_message writes (the longest f64 in Rust's Display is 327
+# characters; every name, requirement and text the library records is far shorter than the rest).
+const SNG_ERROR_MESSAGE_MAX = 1024;
+
+# The failure record a fallible function fills when its caller passes one (ADR-005 row 1).
+struct SngError {
+    kind;
+    form;
+    name;
+    index;
+    req;
+    value;
+}
+
+# The message forms (append-only; each module's own `format!` texts join as they port). A record's `form` picks one:
+# 1 `{name} must be {req}, got {value}`; 2 `{name}[{index}] must be {req}, got {value}`;
+# 3 `{name} is not finite (overflow), got {value}`; 4 `cannot allocate {index} elements`;
+# 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`. 0: nothing recorded.
+const _SNG_FORM_NONE = 0;
+const _SNG_FORM_MUST_BE = 1;
+const _SNG_FORM_MUST_BE_AT = 2;
+const _SNG_FORM_NOT_FINITE = 3;
+const _SNG_FORM_ALLOCATION = 4;
+const _SNG_FORM_NODE_BOUNDS = 5;
+const _SNG_FORM_TEXT = 6;
+
+# +inf, for the range tests (Rust's `f64::INFINITY`).
+const _SNG_F64_INF = 1.0 / 0.0;
+
+# The name of an error code: Rust 1.1.0's variant name (`"ComputationError"`) for the codes that mirror one,
+# `"OutOfMemory"`, `"BufferTooSmall"` and `"Deserialize"` for the Cyrius-only codes, `"None"` for SNG_ERR_NONE, and
+# `"Unknown"` for a value that is no code.
+#must_use
+#pure
+fn sng_error_name(code): cstring {
+    match code {
+        SNG_ERR_NONE => { return "None"; }
+        SNG_ERR_INVALID_NETWORK => { return "InvalidNetwork"; }
+        SNG_ERR_INVALID_POPULATION => { return "InvalidPopulation"; }
+        SNG_ERR_SIMULATION_FAILED => { return "SimulationFailed"; }
+        SNG_ERR_COMPUTATION_ERROR => { return "ComputationError"; }
+        SNG_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
+        SNG_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        SNG_ERR_DESERIALIZE => { return "Deserialize"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# The Display prefix of an error code: thiserror's text before `{0}` (`"computation error: "`) for Rust's variants; a
+# fixed text for the Cyrius-only codes, which carry no detail; `""` otherwise.
+#must_use
+#pure
+fn _sng_error_prefix(code): cstring {
+    match code {
+        SNG_ERR_INVALID_NETWORK => { return "invalid network: "; }
+        SNG_ERR_INVALID_POPULATION => { return "invalid population: "; }
+        SNG_ERR_SIMULATION_FAILED => { return "simulation failed: "; }
+        SNG_ERR_COMPUTATION_ERROR => { return "computation error: "; }
+        SNG_ERR_OUT_OF_MEMORY => { return "out of memory: an allocation was refused"; }
+        SNG_ERR_BUFFER_TOO_SMALL => { return "buffer too small: the result does not fit"; }
+        SNG_ERR_DESERIALIZE => { return "deserialize error: malformed JSON document"; }
+        _ => { return ""; }
+    }
+    return "";
+}
+
+# Fills the caller's record, when there is one, and returns `kind`. The failure paths' one store.
+fn _sng_fail(err: *SngError, kind, form, name, index, req, value): i64 {
+    if (err == 0) { return kind; }
+    err.kind = kind;
+    err.form = form;
+    err.name = name;
+    err.index = index;
+    err.req = req;
+    err.value = value;
+    return kind;
+}
+
+# A Cyrius-only failure with no detail (out of memory, a buffer too small, a JSON refusal): the code, recorded.
+fn _sng_fail_plain(err: *SngError, kind): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_NONE, "", 0, "", 0);
+}
+
+# A fixed message (form 6) under `kind`: for the texts the modules write without a value (`"rounds must be > 0"`).
+fn _sng_fail_text(err: *SngError, kind, text): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_TEXT, text, 0, "", 0);
+}
+
+# 1 when the f64 with these bits is finite (not NaN, not ±inf).
+#must_use
+#pure
+fn _sng_bits_finite(w): i64 {
+    if ((w & 0x7FF0000000000000) != 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# `range_error` (cold): a failed range check, reported as "must be finite" when the value isn't finite, as 1.1.0
+# reports it whatever the range asked. `index` < 0 is Rust's `None`.
+fn _sng_range_error(err: *SngError, name, index, req, w): i64 {
+    if (_sng_bits_finite(w) == 0) { req = "finite"; }
+    if (index < 0) { return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, name, 0, req, w); }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE_AT, name, index, req, w);
+}
+
+# `validate_finite(value, name)`: 0, or ComputationError (`{name} must be finite, got {value}`).
+#must_use
+fn _sng_validate_finite(value: f64, name, err: *SngError = 0): i64 {
+    var w = load64(&value);
+    if (_sng_bits_finite(w) == 1) { return 0; }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, name, 0, "finite", w);
+}
+
+# `validate_positive(value, name)`: 0 for 0 < value < +inf, else ComputationError (`… must be positive, …`).
+#must_use
+fn _sng_validate_positive(value: f64, name, err: *SngError = 0): i64 {
+    if (value > 0.0 && value < _SNG_F64_INF) { return 0; }
+    return _sng_range_error(err, name, 0 - 1, "positive", load64(&value));
+}
+
+# `validate_non_negative(value, name)`: 0 for 0 <= value < +inf (-0 included), else ComputationError.
+#must_use
+fn _sng_validate_non_negative(value: f64, name, err: *SngError = 0): i64 {
+    if (value >= 0.0 && value < _SNG_F64_INF) { return 0; }
+    return _sng_range_error(err, name, 0 - 1, "non-negative", load64(&value));
+}
+
+# `validate_unit(value, name)`: 0 for 0 <= value <= 1, else ComputationError (`… must be in [0, 1], …`).
+#must_use
+fn _sng_validate_unit(value: f64, name, err: *SngError = 0): i64 {
+    if (value >= 0.0 && value <= 1.0) { return 0; }
+    return _sng_range_error(err, name, 0 - 1, "in [0, 1]", load64(&value));
+}
+
+# `validate_finite_at(value, name, index)`: 0, or ComputationError (`{name}[{index}] must be finite, got {value}`).
+#must_use
+fn _sng_validate_finite_at(value: f64, name, index, err: *SngError = 0): i64 {
+    var w = load64(&value);
+    if (_sng_bits_finite(w) == 1) { return 0; }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE_AT, name, index, "finite", w);
+}
+
+# `validate_non_negative_at(value, name, index)`: 0 for 0 <= value < +inf, else ComputationError naming the element.
+#must_use
+fn _sng_validate_non_negative_at(value: f64, name, index, err: *SngError = 0): i64 {
+    if (value >= 0.0 && value < _SNG_F64_INF) { return 0; }
+    return _sng_range_error(err, name, index, "non-negative", load64(&value));
+}
+
+# `validate_unit_at(value, name, index)`: 0 for 0 <= value <= 1, else ComputationError naming the element.
+#must_use
+fn _sng_validate_unit_at(value: f64, name, index, err: *SngError = 0): i64 {
+    if (value >= 0.0 && value <= 1.0) { return 0; }
+    return _sng_range_error(err, name, index, "in [0, 1]", load64(&value));
+}
+
+# `finite_result(value, name)`: 0 when the computed value is finite, else ComputationError
+# (`{name} is not finite (overflow), got {value}`).
+#must_use
+fn _sng_finite_result(value: f64, name, err: *SngError = 0): i64 {
+    var w = load64(&value);
+    if (_sng_bits_finite(w) == 1) { return 0; }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_NOT_FINITE, name, 0, "", w);
+}
+
+# `node_out_of_bounds(index, node_count)` (cold): InvalidNetwork (`node index {index} out of bounds for {node_count}
+# nodes`).
+fn _sng_node_out_of_bounds(index, node_count, err: *SngError = 0): i64 {
+    return _sng_fail(err, SNG_ERR_INVALID_NETWORK, _SNG_FORM_NODE_BOUNDS, "", index, "", node_count);
+}
+
+# `allocation_failed(len)` (cold): ComputationError (`cannot allocate {len} elements`), where 1.1.0 reports a failed
+# allocation itself (`try_filled_vec`).
+fn _sng_allocation_failed(len, err: *SngError = 0): i64 {
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_ALLOCATION, "", len, "", 0);
+}
+
+# ── the message ─────────────────────────────────────────────────────────────────────
+
+# Writes the n bytes at p at buf[at..] while they fit in cap; returns at + n either way (the length so far).
+fn _sng_err_put(buf, cap, at, p, n): i64 {
+    if (at + n <= cap) {
+        var k = 0;
+        while (k < n) {
+            store8(buf + at + k, load8(p + k));
+            k = k + 1;
+        }
+    }
+    return at + n;
+}
+
+# _sng_err_put of a C string.
+fn _sng_err_cstr(buf, cap, at, s): i64 {
+    return _sng_err_put(buf, cap, at, s, strlen(s));
+}
+
+# _sng_err_put of a non-negative integer in decimal (Rust's usize Display).
+fn _sng_err_dec(buf, cap, at, n): i64 {
+    var d[24];
+    var k = 23;
+    if (n == 0) {
+        store8(&d + k, 48);
+        k = k - 1;
+    }
+    while (n > 0) {
+        store8(&d + k, 48 + n % 10);
+        k = k - 1;
+        n = n / 10;
+    }
+    return _sng_err_put(buf, cap, at, &d + k + 1, 23 - k);
+}
+
+# _sng_err_put of an f64 (its bits) in Rust's Display, rendered by fmtf into a 400-byte stack buffer (the longest
+# Display of an f64 is 327 characters, so the builder never grows).
+fn _sng_err_f64(buf, cap, at, w): i64 {
+    var fb[400];
+    var fh[24];
+    store64(&fh, &fb);
+    store64(&fh + 8, 0);
+    store64(&fh + 16, 400);
+    var x: f64 = 0.0;
+    store64(&x, w);
+    _sng_fmt_f64_display(&fh, x);
+    return _sng_err_put(buf, cap, at, &fb, load64(&fh + 8));
+}
+
+# The text after the Display prefix (1.1.0's String payload) for the record, at buf[at..]; returns the new length.
+fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
+    var form = err.form;
+    if (form == _SNG_FORM_MUST_BE || form == _SNG_FORM_MUST_BE_AT) {
+        at = _sng_err_cstr(buf, cap, at, err.name);
+        if (form == _SNG_FORM_MUST_BE_AT) {
+            at = _sng_err_cstr(buf, cap, at, "[");
+            at = _sng_err_dec(buf, cap, at, err.index);
+            at = _sng_err_cstr(buf, cap, at, "]");
+        }
+        at = _sng_err_cstr(buf, cap, at, " must be ");
+        at = _sng_err_cstr(buf, cap, at, err.req);
+        at = _sng_err_cstr(buf, cap, at, ", got ");
+        return _sng_err_f64(buf, cap, at, err.value);
+    }
+    if (form == _SNG_FORM_NOT_FINITE) {
+        at = _sng_err_cstr(buf, cap, at, err.name);
+        at = _sng_err_cstr(buf, cap, at, " is not finite (overflow), got ");
+        return _sng_err_f64(buf, cap, at, err.value);
+    }
+    if (form == _SNG_FORM_ALLOCATION) {
+        at = _sng_err_cstr(buf, cap, at, "cannot allocate ");
+        at = _sng_err_dec(buf, cap, at, err.index);
+        return _sng_err_cstr(buf, cap, at, " elements");
+    }
+    if (form == _SNG_FORM_NODE_BOUNDS) {
+        at = _sng_err_cstr(buf, cap, at, "node index ");
+        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_cstr(buf, cap, at, " out of bounds for ");
+        at = _sng_err_dec(buf, cap, at, err.value);
+        return _sng_err_cstr(buf, cap, at, " nodes");
+    }
+    if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
+    return at;
+}
+
+# Writes the record's message into buf (cap bytes): 1.1.0's String payload alone (`x must be finite, got NaN`), the
+# text its tests compare. Ok(length), with a NUL after it when there is room, or Err(SNG_ERR_BUFFER_TOO_SMALL).
+#must_use
+fn _sng_error_detail(err: *SngError, buf, cap): Result {
+    var n = _sng_err_detail(err, buf, cap, 0);
+    if (n > cap) { return Err(SNG_ERR_BUFFER_TOO_SMALL); }
+    if (n < cap) { store8(buf + n, 0); }
+    return Ok(n);
+}
+
+# Writes the record's message into buf (cap bytes, SNG_ERROR_MESSAGE_MAX always enough) as 1.1.0's `SanghaError`
+# Display gives it: `computation error: x must be finite, got NaN`. Ok(length), with a NUL after it when there is
+# room, or Err(SNG_ERR_BUFFER_TOO_SMALL) when the text doesn't fit (nothing beyond cap is written).
+#must_use
+fn sng_error_message(err: *SngError, buf, cap): Result {
+    var n = _sng_err_cstr(buf, cap, 0, _sng_error_prefix(err.kind));
+    n = _sng_err_detail(err, buf, cap, n);
+    if (n > cap) { return Err(SNG_ERR_BUFFER_TOO_SMALL); }
+    if (n < cap) { store8(buf + n, 0); }
+    return Ok(n);
+}

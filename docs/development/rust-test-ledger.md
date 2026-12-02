@@ -1,0 +1,42 @@
+# Rust-test ledger
+
+> **Generated** by `python3 -I -B scripts/rust_test_ledger.py .`; `--check` gates it (port plan §6). Every test
+> of the frozen Rust spec (`rust-old/`, sangha 1.1.0) ports to a Cyrius test whose doc comment names it
+> (`# rust <file>: <test>`), at its module's milestone. Nothing is deferred: a test not ported yet is one whose
+> milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
+> besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
+
+**425 Rust tests:** 9 ported; 7 at M1, 1 at M1 part 3 (the JSON codecs), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+
+| Rust file | Tests | Ported | Due, unported | Later (milestone) |
+|---|---:|---:|---:|---|
+| `src/coalition.rs` | 32 | 0 | 0 | 32 (M5a) |
+| `src/collective.rs` | 45 | 0 | 0 | 45 (M4a) |
+| `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
+| `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
+| `src/error.rs` | 11 | 9 | 0 | 1 (M1 part 3 (the JSON codecs)), 1 (M1 part 4 (the pool)) |
+| `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
+| `src/group.rs` | 16 | 0 | 0 | 16 (M2a) |
+| `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |
+| `src/influence.rs` | 15 | 0 | 0 | 15 (M2a) |
+| `src/math.rs` | 7 | 0 | 0 | 7 (M1) |
+| `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
+| `src/opinion.rs` | 23 | 0 | 0 | 23 (M2b) |
+| `src/population.rs` | 21 | 0 | 0 | 21 (M2a) |
+| `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
+| `tests/integration.rs` | 14 | 0 | 0 | 3 (M2a), 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **9** | **0** | |
+
+## Where each is ported
+
+| Rust test | Cyrius test |
+|---|---|
+| `src/error.rs` `test_error_display` | `tests/error.tcyr` `test_error_display` |
+| `src/error.rs` `test_finite_result` | `tests/error.tcyr` `test_finite_result` |
+| `src/error.rs` `test_indexed_validators_name_the_element` | `tests/error.tcyr` `test_indexed_validators_name_the_element` |
+| `src/error.rs` `test_node_out_of_bounds_variant` | `tests/error.tcyr` `test_node_out_of_bounds_variant` |
+| `src/error.rs` `test_non_finite_reported_as_finite_by_range_validators` | `tests/error.tcyr` `test_non_finite_reported_as_finite` |
+| `src/error.rs` `test_validate_finite` | `tests/error.tcyr` `test_validate_finite` |
+| `src/error.rs` `test_validate_non_negative` | `tests/error.tcyr` `test_validate_non_negative` |
+| `src/error.rs` `test_validate_positive` | `tests/error.tcyr` `test_validate_positive` |
+| `src/error.rs` `test_validate_unit` | `tests/error.tcyr` `test_validate_unit` |

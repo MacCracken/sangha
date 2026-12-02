@@ -17,3 +17,12 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "mat
 
 [test]
 stdlib = ["assert", "bench", "overflow"]
+
+# The library bundle (`cyrius distlib` writes dist/sangha.cyr and its .deps sidecar; dist/ is committed and must be
+# current). Modules in dependency order; no src/ file includes another. Each milestone appends its modules.
+[lib]
+modules = [
+    "src/constants.cyr",
+    "src/fmtf.cyr",
+    "src/error.cyr",
+]

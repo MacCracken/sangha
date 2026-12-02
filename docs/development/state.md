@@ -31,17 +31,20 @@ all"); ADR-004 records them.
 | M0 step 8 — gates and baselines | ✅ part 3a: `scripts/gates.sh` (rasayan's six stages): every step exits 0 in 80 s; six SKIPs name their milestone; the parity summary is one line on ELF, `--bounds`, PE and aarch64 |
 | M0 step 9 — probes | ✅ part 3a: probes 2 (per-node arrays chosen, ADR-008 amended), 3 (checked sizes, the counted fault-injectable allocator), 4 (total-order sort and select), 5 (two-word u128 and its conversion); `freelist` in `[deps] stdlib`. Part 3b: probes 6 (strategies as fn pointer + context), 8 (the error record and messages; `src/fmtf.cyr` vendored; ADR-005 amended), 9 (result shapes; ADR-005 amended), 10 (f64 hygiene), 11 (names and the bundle); `result` in `[deps] stdlib`. All green on three targets. Part 3c: probe 7 (1,040 documents of the 26 serde types byte-identical to serde_json and read back exactly; 44 number texts correctly rounded after the bayan pre-pass); `bayan` in `[deps] stdlib` (42 deps locked) |
 | M0 step 10 — upstream drafts | ✅ part 3c: `docs/development/issues/` (2 new, 7 addenda; none filed: the maintainer files them); the port plan's §8 ledger, L1–L9 |
-| **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end. Next: **M1, the foundation** (error, math, crmath, JSON, adjacency, pool, sort) |
+| **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end |
+| M1 part 1 — the error layer | ✅ `src/error.cyr`; golden `error` 1,603 rows (both Python models agree; 1,603 ok on four targets); `tests/error.tcyr` (9 of error.rs's 11 tests); `[lib]`, `dist/sangha.cyr`; `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` and coverage in the gates |
+| M1 parts 2–4 | ⏳ next: part 2 (math: the Lcg, mean, the Rust-semantics helpers, the vendored correctly rounded primitives, `cr_verify.py`, `exact.py`); part 3 (JSON); part 4 (adjacency, pool, sort) |
 | M1–M7 | ⏳ |
 
 ## Source
 
-Nothing ported yet. `src/constants.cyr` is generated (M0 part 2b); `src/main.cyr` and the
-`tests/sangha.{tcyr,bcyr,fcyr}` stubs are the scaffold's.
+`src/error.cyr` is ported (M1 part 1); `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` is vendored
+(M0 part 3b). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the `tests/sangha.{tcyr,bcyr,fcyr}` stubs
+are the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
 |---|---|---|---|---|---|
-| `error.rs` | 128 | — | 11 | `src/error.cyr` | M1 |
+| `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 part 1 (9 tests; 2 waiting) |
 | `math.rs` | 93 | — | 7 | `src/math.cyr` | M1 |
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | M2a |
 | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | M2a |

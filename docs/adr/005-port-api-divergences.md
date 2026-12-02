@@ -46,6 +46,12 @@ vendored fmtf. Probe 8 matched the reference on 1,646 lines: 1,629 Display rende
 on x86_64, aarch64 and PE. A thread-local record was considered and rejected: it needs a process-wide
 `thread_local_init` and slots from a namespace shared with other libraries.
 
+**Amended 2026-12-02 (M1 part 1): which code a failed allocation gets.** Where 1.1.0 reports a failed allocation
+itself (`try_filled_vec`), the port keeps its `ComputationError` and its text, `cannot allocate {len} elements`.
+`SNG_ERR_OUT_OF_MEMORY` is only for the paths where Rust aborts: a `Vec` push or growth with no `try_reserve`. The
+validators are private (`_sng_validate_*`, as in 1.1.0, where they are `pub(crate)`), and each returns its code with
+the record filled. The messages' parity is class A, against both Python models.
+
 **Amended 2026-12-02 (M0 part 3b, probe 9): result shapes.** A fallible scalar returns the value-form `Result` with
 the f64's bits as the `Ok` payload, as pramana's functions do (`var t, v = f(); var x: f64 = v;`). `-0`, NaN payloads,
 subnormals and `±∞` survive, and `?` propagates the code. A fallible pair (row 11's tuples, `deffuant_interaction`) is

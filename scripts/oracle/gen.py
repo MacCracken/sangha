@@ -484,7 +484,91 @@ def gen_math():
     return m
 
 
-GENERATORS = {"constants": gen_constants, "lcg": gen_lcg, "math": gen_math}
+# ── error (rust-old/src/error.rs) ──
+
+# The message templates and Display prefixes, read from error.rs's text (each snippet must occur exactly once).
+ERROR_FORMS = {
+    "must_be": '"{name} must be {requirement}, got {value}"',
+    "must_be_at": '"{name}[{index}] must be {requirement}, got {value}"',
+    "node_bounds": '"node index {index} out of bounds for {node_count} nodes"',
+    "allocation": '"cannot allocate {len} elements"',
+    "not_finite": '"{name} is not finite (overflow), got {value}"',
+}
+ERROR_PREFIX = {"InvalidNetwork": "invalid network: {0}", "InvalidPopulation": "invalid population: {0}",
+                "SimulationFailed": "simulation failed: {0}", "ComputationError": "computation error: {0}"}
+
+
+def rust_display(x):
+    """Rust 1.100's `{}` of an f64: core's shortest digits (an exact tie rounds up), positional, no `.0`."""
+    if x != x:
+        return "NaN"
+    if math.isinf(x):
+        return "inf" if x > 0 else "-inf"
+    return format(decimal.Decimal(g._rust_shortest(x)).normalize(), "f")
+
+
+def error_templates():
+    for form, snippet in ERROR_FORMS.items():
+        rustsrc.require("error", snippet)
+    for variant, text in ERROR_PREFIX.items():
+        rustsrc.require("error", f'#[error("{text}")] {variant}(String),')
+    return {k: v.strip('"') for k, v in ERROR_FORMS.items()}
+
+
+def error_message(t, form, name="", index=0, req="", value=0.0, count=0):
+    return (t[form].replace("{name}", name).replace("{index}", str(index)).replace("{requirement}", req)
+            .replace("{value}", rust_display(value)).replace("{node_count}", str(count)).replace("{len}", str(index)))
+
+
+def gen_error():
+    m = g.Module("error")
+    t = error_templates()
+    rng = Rng(0x6572726F)   # "erro"
+    xs = list(SPECIAL) + [0.1, -0.1, 1.5, 2.0, -2.0, 1e-7, 1e21, 1e22, 2.0 ** -25, 1.0000000000000002, 0.30000000000000004,
+                          123456.789, -0.0, 5e-324, 1e-5, 1e15, 1e16, 3.0, 0.75]
+    xs += [from_bits(rng.next()) for _ in range(150)]
+    names = ["x", "p", "weight", "discount_factor"]
+    checks = {
+        "validate_finite": (lambda v: math.isfinite(v), "finite"),
+        "validate_positive": (lambda v: 0.0 < v < INF, "positive"),
+        "validate_non_negative": (lambda v: 0.0 <= v < INF, "non-negative"),
+        "validate_unit": (lambda v: 0.0 <= v <= 1.0, "in [0, 1]"),
+    }
+    err = lambda msg: [g.err("ComputationError"), g.s(msg)]   # noqa: E731
+    for k, x in enumerate(xs):
+        name = names[k % len(names)]
+        for fn, (ok, req) in checks.items():
+            r = req if math.isfinite(x) else "finite"
+            outs = [] if ok(x) else err(error_message(t, "must_be", name=name, req=r, value=x))
+            m.row(fn, "A", [g.f(x), g.s(name)], outs)
+        idx = (0, 3, 7, 12345, (1 << 63) - 1)[k % 5]
+        for fn in ("validate_finite", "validate_non_negative", "validate_unit"):
+            ok, req = checks[fn]
+            r = req if math.isfinite(x) else "finite"
+            outs = [] if ok(x) else err(error_message(t, "must_be_at", name="bids", index=idx, req=r, value=x))
+            m.row(fn + "_at", "A", [g.f(x), g.s("bids"), g.i(idx)], outs)
+        outs = [g.f(x)] if math.isfinite(x) else err(error_message(t, "not_finite", name="discounted sum", value=x))
+        m.row("finite_result", "A", [g.f(x), g.s("discounted sum")], outs)
+    for idx in (0, 3, 7, 12345, (1 << 63) - 1):
+        for x in (float("inf"), float("-inf"), float("nan"), -2.0, 2.0, 0.5):
+            for fn in ("validate_finite", "validate_non_negative", "validate_unit"):
+                ok, req = checks[fn]
+                r = req if math.isfinite(x) else "finite"
+                outs = [] if ok(x) else err(error_message(t, "must_be_at", name="opinions", index=idx, req=r, value=x))
+                m.row(fn + "_at", "A", [g.f(x), g.s("opinions"), g.i(idx)], outs)
+    for index, count in ((9, 3), (0, 0), (1000000, 50), ((1 << 63) - 1, 1), (5, 5)):
+        m.row("node_out_of_bounds", "A", [g.i(index), g.i(count)],
+              [g.err("InvalidNetwork"), g.s(error_message(t, "node_bounds", index=index, count=count))])
+    for n in (0, 1, 1048576, (1 << 63) - 1):
+        m.row("allocation_failed", "A", [g.i(n)], [g.err("ComputationError"), g.s(error_message(t, "allocation", index=n))])
+    for variant, prefix in ERROR_PREFIX.items():
+        for payload in ("test", "", "x must be finite, got NaN", "node index 9 out of bounds for 3 nodes"):
+            m.row("SanghaError::fmt", "A", [g.e("SanghaError", variant), g.s(payload)],
+                  [g.s(prefix.replace("{0}", payload))])
+    return m
+
+
+GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math}
 
 
 def render_all():

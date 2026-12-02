@@ -1,0 +1,185 @@
+# error.tcyr — rust-old/src/error.rs's unit tests, ported (M1 part 1). Each test function names the Rust tests it
+# carries (`# rust <file>: <test>`, read by scripts/rust_test_ledger.py). Two wait for their parts: the serde
+# round trip for the JSON codecs (M1 part 3), `try_filled_vec` for the pool (M1 part 4).
+#
+# 1.1.0's tests compare the String inside the error (`Err(SanghaError::ComputationError(m))`, then `m`): here that is
+# the record's detail text (`_sng_error_detail`); the Display text, prefix included, is `sng_error_message`'s.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+
+var _te_buf[1100];
+
+# 1 when the record's detail text is exactly `want`.
+fn te_detail_is(err: *SngError, want): i64 {
+    var t, v = _sng_error_detail(err, &_te_buf, 1100);
+    if (is_err_result(t) == 1) { return 0; }
+    if (v != strlen(want)) { return 0; }
+    return memeq(&_te_buf, want, v);
+}
+
+# 1 when the record's Display text is exactly `want`.
+fn te_message_is(err: *SngError, want): i64 {
+    var t, v = sng_error_message(err, &_te_buf, 1100);
+    if (is_err_result(t) == 1) { return 0; }
+    if (v != strlen(want)) { return 0; }
+    return memeq(&_te_buf, want, v);
+}
+
+# The f64 with these bits.
+fn te_f(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# rust src/error.rs: test_error_display
+fn test_error_display() {
+    test_group("error_display");
+    var e: SngError;
+    _sng_fail_text(&e, SNG_ERR_INVALID_NETWORK, "test");
+    assert(te_message_is(&e, "invalid network: test") == 1, "InvalidNetwork(\"test\") displays as 1.1.0's");
+    assert(memeq(sng_error_name(SNG_ERR_COMPUTATION_ERROR), "ComputationError", 17) == 1, "the variant's name");
+    return 0;
+}
+
+# rust src/error.rs: test_validate_finite
+fn test_validate_finite() {
+    test_group("validate_finite");
+    var e: SngError;
+    assert_eq(_sng_validate_finite(1.0, "x"), 0, "1.0 is finite");
+    assert_eq(_sng_validate_finite(te_f(0x7FF8000000000000), "x", &e), SNG_ERR_COMPUTATION_ERROR, "NaN refused");
+    assert(te_detail_is(&e, "x must be finite, got NaN") == 1, "NaN's message");
+    return 0;
+}
+
+# rust src/error.rs: test_validate_positive
+fn test_validate_positive() {
+    test_group("validate_positive");
+    var e: SngError;
+    assert_eq(_sng_validate_positive(1.0, "x"), 0, "1.0 is positive");
+    assert_eq(_sng_validate_positive(0.0, "x", &e), SNG_ERR_COMPUTATION_ERROR, "0 refused");
+    assert(te_detail_is(&e, "x must be positive, got 0") == 1, "0's message");
+    assert_eq(_sng_validate_positive(0.0 - 1.0, "x"), SNG_ERR_COMPUTATION_ERROR, "-1 refused");
+    return 0;
+}
+
+# rust src/error.rs: test_validate_non_negative
+fn test_validate_non_negative() {
+    test_group("validate_non_negative");
+    var e: SngError;
+    assert_eq(_sng_validate_non_negative(0.0, "x"), 0, "0 is non-negative");
+    assert_eq(_sng_validate_non_negative(1.0, "x"), 0, "1 is non-negative");
+    var m: f64 = 0.0 - 0.1;
+    assert_eq(_sng_validate_non_negative(m, "x", &e), SNG_ERR_COMPUTATION_ERROR, "-0.1 refused");
+    assert(te_detail_is(&e, "x must be non-negative, got -0.1") == 1, "-0.1's message");
+    assert_eq(_sng_validate_non_negative(te_f(0x7FF0000000000000), "x"), SNG_ERR_COMPUTATION_ERROR, "inf refused");
+    return 0;
+}
+
+# rust src/error.rs: test_validate_unit
+fn test_validate_unit() {
+    test_group("validate_unit");
+    var e: SngError;
+    assert_eq(_sng_validate_unit(0.0, "p"), 0, "0 is in [0, 1]");
+    assert_eq(_sng_validate_unit(1.0, "p"), 0, "1 is in [0, 1]");
+    assert_eq(_sng_validate_unit(1.5, "p", &e), SNG_ERR_COMPUTATION_ERROR, "1.5 refused");
+    assert(te_detail_is(&e, "p must be in [0, 1], got 1.5") == 1, "1.5's message");
+    assert_eq(_sng_validate_unit(te_f(0x7FF8000000000000), "p"), SNG_ERR_COMPUTATION_ERROR, "NaN refused");
+    return 0;
+}
+
+# rust src/error.rs: test_indexed_validators_name_the_element
+fn test_indexed_validators_name_the_element() {
+    test_group("indexed_validators");
+    var e: SngError;
+    assert_eq(_sng_validate_finite_at(1.0, "bids", 3), 0, "1.0 at 3 is finite");
+    assert_eq(_sng_validate_finite_at(te_f(0x7FF0000000000000), "bids", 3, &e), SNG_ERR_COMPUTATION_ERROR,
+      "inf at 3 refused");
+    assert(te_detail_is(&e, "bids[3] must be finite, got inf") == 1, "names bids[3]");
+    var m2: f64 = 0.0 - 2.0;
+    assert_eq(_sng_validate_non_negative_at(m2, "bids", 0, &e), SNG_ERR_COMPUTATION_ERROR, "-2 at 0 refused");
+    assert(te_detail_is(&e, "bids[0] must be non-negative, got -2") == 1, "names bids[0]");
+    assert_eq(_sng_validate_unit_at(2.0, "opinions", 7, &e), SNG_ERR_COMPUTATION_ERROR, "2 at 7 refused");
+    assert(te_detail_is(&e, "opinions[7] must be in [0, 1], got 2") == 1, "names opinions[7]");
+    return 0;
+}
+
+# rust src/error.rs: test_non_finite_reported_as_finite_by_range_validators
+fn test_non_finite_reported_as_finite() {
+    test_group("non_finite_reported_as_finite");
+    var e: SngError;
+    assert_eq(_sng_validate_positive(te_f(0x7FF0000000000000), "x", &e), SNG_ERR_COMPUTATION_ERROR, "positive(inf)");
+    assert(te_detail_is(&e, "x must be finite, got inf") == 1, "positive(inf)'s message");
+    var ni: f64 = te_f(0xFFF0000000000000);
+    assert_eq(_sng_validate_non_negative(ni, "x", &e), SNG_ERR_COMPUTATION_ERROR, "non_negative(-inf)");
+    assert(te_detail_is(&e, "x must be finite, got -inf") == 1, "non_negative(-inf)'s message");
+    assert_eq(_sng_validate_unit(te_f(0x7FF8000000000000), "p", &e), SNG_ERR_COMPUTATION_ERROR, "unit(NaN)");
+    assert(te_detail_is(&e, "p must be finite, got NaN") == 1, "unit(NaN)'s message");
+    assert_eq(_sng_validate_unit_at(te_f(0x7FF8000000000000), "p", 2, &e), SNG_ERR_COMPUTATION_ERROR,
+      "unit_at(NaN, 2)");
+    assert(te_detail_is(&e, "p[2] must be finite, got NaN") == 1, "unit_at(NaN, 2)'s message");
+    assert_eq(_sng_validate_non_negative(te_f(0x8000000000000000), "x"), 0, "-0 is non-negative");
+    assert_eq(_sng_validate_positive(te_f(0x0010000000000000), "x"), 0, "MIN_POSITIVE is positive");
+    return 0;
+}
+
+# rust src/error.rs: test_finite_result
+fn test_finite_result() {
+    test_group("finite_result");
+    assert_eq(_sng_finite_result(2.0, "x"), 0, "2.0 is finite");
+    assert_eq(_sng_finite_result(te_f(0x7FF0000000000000), "x"), SNG_ERR_COMPUTATION_ERROR, "inf refused");
+    assert_eq(_sng_finite_result(te_f(0x7FF8000000000000), "x"), SNG_ERR_COMPUTATION_ERROR, "NaN refused");
+    return 0;
+}
+
+# rust src/error.rs: test_node_out_of_bounds_variant
+fn test_node_out_of_bounds_variant() {
+    test_group("node_out_of_bounds");
+    var e: SngError;
+    assert_eq(_sng_node_out_of_bounds(9, 3, &e), SNG_ERR_INVALID_NETWORK, "InvalidNetwork");
+    assert(te_detail_is(&e, "node index 9 out of bounds for 3 nodes") == 1, "its message");
+    return 0;
+}
+
+# The port's own: no record without `err`; a buffer too small is refused; every message fits the advertised maximum.
+fn test_record_and_buffer() {
+    test_group("record_and_buffer");
+    var e: SngError;
+    e.kind = 0 - 7;
+    assert_eq(_sng_validate_finite(1.0, "x", &e), 0, "a pass leaves the record");
+    assert_eq(e.kind, 0 - 7, "untouched");
+    assert_eq(_sng_validate_finite(te_f(0x7FF8000000000000), "x", &e), SNG_ERR_COMPUTATION_ERROR, "NaN refused");
+    var t, v = sng_error_message(&e, &_te_buf, 10);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL, "10 bytes is too small");
+    var t2, v2 = sng_error_message(&e, &_te_buf, 44);
+    assert(is_ok(t2) == 1 && v2 == 44, "exactly 44 bytes fits, without the NUL");
+    var sub: f64 = te_f(0x0000000000000001);
+    assert_eq(_sng_validate_positive(sub, "x"), 0, "the smallest subnormal is positive");
+    assert_eq(_sng_validate_non_negative_at(te_f(0x8000000000000001), "a_rather_long_parameter_name",
+        9223372036854775807, &e), SNG_ERR_COMPUTATION_ERROR, "the smallest negative subnormal refused");
+    var t3, v3 = sng_error_message(&e, &_te_buf, SNG_ERROR_MESSAGE_MAX);
+    assert(is_ok(t3) == 1 && v3 < SNG_ERROR_MESSAGE_MAX, "the longest f64 and index fit the maximum");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_error_display();
+    test_validate_finite();
+    test_validate_positive();
+    test_validate_non_negative();
+    test_validate_unit();
+    test_indexed_validators_name_the_element();
+    test_non_finite_reported_as_finite();
+    test_finite_result();
+    test_node_out_of_bounds_variant();
+    test_record_and_buffer();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

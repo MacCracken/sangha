@@ -18,18 +18,91 @@
 # What is wired up at M0 part 2b:
 # - `const` and `literal` rows (module `constants`): src/constants.cyr, by Rust name. An unknown name is a defect
 #   (-1, so the row fails), never a pending row: every constant is generated;
-# - `math` rows of the IEEE builtins: `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), class A on every target.
+# - `math` rows of the IEEE builtins: `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), class A on every target;
+# - `error` rows (M1 part 1): src/error.cyr's validators, finite_result, node_out_of_bounds, allocation_failed and
+#   SanghaError's Display, class A: the code, and the message text byte for byte.
 # Pending until M1 (port plan §6): the `lcg` module (src/math.cyr's Lcg) and the other `math` rows (the correctly
 # rounded primitives of ADR-006 and the Rust-semantics helpers, probe 1's in waiting).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
 include "tests/parity_core.cyr"
 
-# The Rust variant name of an error code. No src/error.cyr until M1, so no row produces one yet.
+# The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
 #must_use
 fn _par_error_name(code): i64 {
-    return "unknown";
+    return sng_error_name(code);
+}
+
+# ── error rows (M1 part 1) ──────────────────────────────────────────────────────────
+# error.rs's validators, finite_result, node_out_of_bounds, allocation_failed and SanghaError's Display. A failure is
+# its `E:` code followed by the record's detail text (1.1.0's String payload, which its tests compare).
+
+var _par_err_buf[1100];
+
+# Appends the code and the record's detail text.
+fn _par_got_failure(code, e: *SngError) {
+    _par_got_err(code);
+    var t, v = _sng_error_detail(e, &_par_err_buf, 1100);
+    if (is_ok(t) == 1) { _par_got_text(&_par_err_buf, v); } else { _par_got_text("<buffer too small>", 18); }
+    return 0;
+}
+
+# The SanghaError code an `e:SanghaError.<Variant>` input names, or -1.
+fn _par_error_variant(k): i64 {
+    var p = load64(_par_in_v + k * 8);
+    var n = load64(_par_in_l + k * 8);
+    if (_par_eq(p, n, "SanghaError.InvalidNetwork") == 1) { return SNG_ERR_INVALID_NETWORK; }
+    if (_par_eq(p, n, "SanghaError.InvalidPopulation") == 1) { return SNG_ERR_INVALID_POPULATION; }
+    if (_par_eq(p, n, "SanghaError.SimulationFailed") == 1) { return SNG_ERR_SIMULATION_FAILED; }
+    if (_par_eq(p, n, "SanghaError.ComputationError") == 1) { return SNG_ERR_COMPUTATION_ERROR; }
+    return 0 - 1;
+}
+
+# One `error` row.
+fn _par_error(fp, fl): i64 {
+    var e: SngError;
+    var code = 0;
+    if (_par_eq(fp, fl, "node_out_of_bounds") == 1) {
+        _par_got_failure(_sng_node_out_of_bounds(_par_in(0), _par_in(1), &e), &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "allocation_failed") == 1) {
+        _par_got_failure(_sng_allocation_failed(_par_in(0), &e), &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SanghaError::fmt") == 1) {
+        var kind = _par_error_variant(0);
+        if (kind < 0) { return 0 - 1; }
+        _sng_fail_text(&e, kind, _par_in_cstr(1));
+        var t, v = sng_error_message(&e, &_par_err_buf, 1100);
+        if (is_err_result(t) == 1) { return 0 - 1; }
+        _par_got_text(&_par_err_buf, v);
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    var name = _par_in_cstr(1);
+    if (_par_eq(fp, fl, "validate_finite") == 1) { code = _sng_validate_finite(x, name, &e); }
+    elif (_par_eq(fp, fl, "validate_positive") == 1) { code = _sng_validate_positive(x, name, &e); }
+    elif (_par_eq(fp, fl, "validate_non_negative") == 1) { code = _sng_validate_non_negative(x, name, &e); }
+    elif (_par_eq(fp, fl, "validate_unit") == 1) { code = _sng_validate_unit(x, name, &e); }
+    elif (_par_eq(fp, fl, "validate_finite_at") == 1) { code = _sng_validate_finite_at(x, name, _par_in(2), &e); }
+    elif (_par_eq(fp, fl, "validate_non_negative_at") == 1) {
+        code = _sng_validate_non_negative_at(x, name, _par_in(2), &e);
+    } elif (_par_eq(fp, fl, "validate_unit_at") == 1) { code = _sng_validate_unit_at(x, name, _par_in(2), &e); }
+    elif (_par_eq(fp, fl, "finite_result") == 1) {
+        code = _sng_finite_result(x, name, &e);
+        if (code == 0) {
+            _par_got_f(x);
+            return 1;
+        }
+    } else {
+        return 0;
+    }
+    if (code != 0) { _par_got_failure(code, &e); }
+    return 1;
 }
 
 # ── const and literal rows ──────────────────────────────────────────────────────────
@@ -132,6 +205,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
     if (_par_eq(fp, fl, "const") == 1 || _par_eq(fp, fl, "literal") == 1) { return _par_const(); }
     if (_par_eq(mp, ml, "math") == 1) { return _par_math(fp, fl); }
+    if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     return 0;
 }
 

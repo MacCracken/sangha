@@ -352,3 +352,45 @@ Two new issues and seven addenda, none filed (the maintainer files them).
 
 Each target's open and archived issues were searched first, and every addendum's issue is open with no sangha
 section.
+
+## 7. M1 part 1: the error layer (2026-12-02)
+
+**`src/error.cyr`** ports `rust-old/src/error.rs`:
+- the `SNG_ERR_*` codes (1.1.0's four variants, then the Cyrius-only `OUT_OF_MEMORY`, `BUFFER_TOO_SMALL` and
+  `DESERIALIZE`);
+- the `SngError` record (ADR-005 row 1);
+- the seven validators, `finite_result`, `node_out_of_bounds` and `allocation_failed`, each with 1.1.0's check (one
+  comparison, so NaN and ±∞ fail it) and its message parts recorded only on failure;
+- `sng_error_name` and `sng_error_message`.
+
+The message renderer writes into the caller's buffer and allocates nothing. The f64 goes through fmtf into a 400-byte
+stack builder, which never grows (the longest Display is 327 characters). Then every part is bounds-checked into the
+buffer. `SNG_ERROR_MESSAGE_MAX` (1,024) always suffices; a smaller buffer gets `SNG_ERR_BUFFER_TOO_SMALL` and nothing
+past its end is written.
+
+**Golden `error` rows: 1,603.** Every validator over the special values, Display-heavy values (ties, powers of ten,
+`-0.1`, `1.0000000000000002`) and 150 random bit patterns, plus the indexed forms at five indices up to 2⁶³ − 1,
+`finite_result`, `node_out_of_bounds`, `allocation_failed`, and `SanghaError`'s Display for each variant. A failure is
+its `E:` code and the message text.
+
+The two Python models build the text independently:
+- `gen.py` fills the templates it reads from `error.rs` by pinned snippet, with `golden.py`'s shortest digits;
+- `validate.py` fills the templates it reads by its own regexes, with its own Display algorithm. That algorithm keeps,
+  at each precision, the bracketing decimals of the exact value that read back to it, the closer winning and an exact
+  tie going to the larger, as core does.
+
+The two agree on all 1,603 rows. The harness replays them against the Cyrius functions: **1,603 ok on x86_64 ELF,
+`--bounds`, aarch64 and PE**, every code and every message byte for byte.
+
+**Tests:** 9 of `error.rs`'s 11 tests port to `tests/error.tcyr` (49 assertions, warning-free), plus the port's own
+checks of the record and the buffer. `test_error_serde_roundtrip` waits for the JSON codecs (part 3) and
+`test_try_filled_vec` for the pool (part 4); the ledger lists both as waiting.
+
+**Bookkeeping, from this part:**
+- `[lib]` and `dist/sangha.cyr` (817 lines; its stdlib leaves are `str` and `result`);
+- `scripts/rust_test_ledger.py` (425 Rust tests: 9 ported, 0 due and unported);
+- `scripts/surface_parity.py` (error: 7 of 9 public items, 2 waiting for part 3);
+- `cyrius coverage --exec --min 80` (2 of 2 public functions executed).
+
+All are in the gates, which ran green in 147 s.
+

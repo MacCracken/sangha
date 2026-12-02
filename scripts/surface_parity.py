@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Surface parity (port plan §6, every milestone's gate): every public item of sangha 1.1.0 has its Cyrius name.
+
+    python3 -I -B scripts/surface_parity.py .
+
+rasayan 2.0.1's scripts/surface_parity.py (ushma's originally) with sangha's rules (ADR-004 P6, ADR-005). For each Rust
+module whose milestone has come (PORTED), it lists rust-old/src/<module>.rs's public items before `#[cfg(test)]` and
+checks that src/*.cyr defines the name the rules give:
+
+- `pub fn f`                                -> `fn sng_f(`
+- `impl T { pub fn m }`                     -> `fn sng_<t>_m(`, with <t> from TYPES
+- `pub struct T` / `pub enum T`             -> `struct <TYPES[T]>` / `enum <TYPES[T]>`
+- `#[derive(Serialize)]` / `Deserialize`    -> `fn sng_<t>_to_json(` / `fn sng_<t>_from_json(` (ADR-007)
+- `pub const X`                             -> `const SNG_X =` or `var SNG_X:` (src/constants.cyr)
+- `SanghaError::Variant`                    -> `SNG_ERR_<SNAKE>` in `enum SngErr`
+- `T::Variant`, another public enum         -> `SNG_<t>_<SNAKE>` in `enum <TYPES[T]>`
+
+Where the rules give no single name, MAPPED lists the Cyrius names that carry the item, and they are checked too.
+STDLIB names the items the Cyrius stdlib provides (the value-form `Result`). WAITING names items of a PORTED module that
+land in a later part of its milestone, with that part. Every file under rust-old/src is PORTED, SCHEDULED or WIRING
+(src/lib.rs: module declarations, which the [lib] module list replaces). Exits 1 on a missing name, an unaccounted
+file, or a MAPPED, STDLIB or WAITING entry that names no Rust item.
+"""
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+
+PORTED = ["error"]
+SCHEDULED = {
+    "math": "M1", "population": "M2a", "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
+    "game_theory": "M2b", "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
+    "trust": "M5b", "contagion": "M6",
+}
+WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
+# Rust type -> (Cyrius type, the `sng_<t>_` prefix of its functions). Each module adds its types at its milestone.
+TYPES = {
+    "SanghaError": ("SngErr", "error"),
+}
+MAPPED = {
+    "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
+}
+STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
+WAITING = {
+    "error::SanghaError: Serialize": "M1 part 3 (the JSON codecs)",
+    "error::SanghaError: Deserialize": "M1 part 3 (the JSON codecs)",
+}
+
+
+def snake(camel):
+    return re.sub(r"(?<!^)([A-Z])", r"_\1", camel).lower()
+
+
+def rust_source(module):
+    src = (root / f"rust-old/src/{module}.rs").read_text()
+    cut = src.find("#[cfg(test)]")
+    return src if cut < 0 else src[:cut]
+
+
+def rust_items(module):
+    """(label, kind, type, name) for each public item."""
+    src = rust_source(module)
+    items = []
+    impl = None
+    depth = 0
+    derives = []
+    for line in src.splitlines():
+        s = line.strip()
+        dm = re.match(r"#\[derive\(([^)]*)\)\]", s)
+        if dm and depth == 0:
+            derives = [d.strip().split("::")[-1] for d in dm.group(1).split(",")]
+        if depth == 0:
+            im = re.match(r"impl(?:<[^>]*>)?\s+(?:(\w+(?:::\w+)*)\s+for\s+)?(\w+)", s)
+            if im:
+                impl = im.group(2) if im.group(1) is None else None
+            tm = re.match(r"pub (struct|enum) (\w+)", s)
+            if tm:
+                kind, ty = tm.groups()
+                items.append((f"{kind} {ty}", kind, ty, ty))
+                for d in ("Serialize", "Deserialize"):
+                    if d in derives:
+                        items.append((f"{ty}: {d}", d, ty, ty))
+                if "Error" in derives:
+                    items.append((f"{ty}: Display", "Display", ty, ty))
+                derives = []
+            cm = re.match(r"pub const ([A-Z][A-Z0-9_]*)\s*:", s)
+            if cm:
+                items.append((f"const {cm.group(1)}", "const", None, cm.group(1)))
+            am = re.match(r"pub type (\w+)", s)
+            if am:
+                items.append((f"type {am.group(1)}", "type", None, am.group(1)))
+        tr = re.match(r"impl(?:<[^>]*>)?\s+(?:serde::)?(Deserialize)(?:<'de>)?\s+for\s+(\w+)", s)
+        if tr and depth == 0:
+            items.append((f"{tr.group(2)}: Deserialize", "Deserialize", tr.group(2), tr.group(2)))
+        fm = re.match(r"pub (?:const )?fn (\w+)", s)
+        if fm:
+            if impl and depth >= 1:
+                items.append((f"{impl}::{fm.group(1)}", "method", impl, fm.group(1)))
+            elif depth == 0:
+                items.append((fm.group(1), "fn", None, fm.group(1)))
+        depth += line.count("{") - line.count("}")
+        if depth == 0 and s.endswith("}"):
+            impl = None
+    for em in re.finditer(r"^pub enum (\w+) \{\n(.*?)^\}", src, re.M | re.S):
+        kind = "variant" if em.group(1) == "SanghaError" else "member"
+        for v in re.findall(r"^\s{4}([A-Z]\w+)", em.group(2), re.M):
+            items.append((f"{em.group(1)}::{v}", kind, em.group(1), v))
+    seen, out = set(), []
+    for it in items:
+        if it[0] not in seen:
+            seen.add(it[0])
+            out.append(it)
+    return out
+
+
+cyr = "\n".join(p.read_text() for p in sorted((root / "src").glob("*.cyr")))
+
+
+def defined(spec):
+    """`fn x`, `const X`, `struct X` or `enum X`, defined at the start of a line."""
+    kind, name = spec.split(" ", 1)
+    pat = {"fn": rf"^fn {name}\(", "const": rf"^(?:const {name}\s*=|var {name}\s*:)",
+           "struct": rf"^struct {name}\b", "enum": rf"^enum {name}\b"}[kind]
+    return re.search(pat, cyr, re.M) is not None
+
+
+def counterpart(kind, ty, name):
+    """The Cyrius names an item's rule gives, or None when the rule gives none."""
+    t = TYPES.get(ty)
+    if kind == "fn":
+        return [f"fn sng_{name}"]
+    if kind == "method" and t:
+        return [f"fn sng_{t[1]}_{name}"]
+    if kind in ("struct", "enum") and t:
+        return [f"{kind} {t[0]}"]
+    if kind == "Serialize" and t:
+        return [f"fn sng_{t[1]}_to_json"]
+    if kind == "Deserialize" and t:
+        return [f"fn sng_{t[1]}_from_json"]
+    if kind == "const":
+        return [f"const SNG_{name}"]
+    if kind == "variant":
+        return [f"SngErr SNG_ERR_{snake(name).upper()}"]
+    if kind == "member" and t:
+        return [f"{t[0]} SNG_{t[1].upper()}_{snake(name).upper()}"]
+    return None
+
+
+def member_defined(spec):
+    enum, name = spec.split(" ", 1)
+    m = re.search(rf"^enum {enum} \{{(.*?)^\}}", cyr, re.M | re.S)
+    return m is not None and re.search(rf"\b{name}\s*=", m.group(1)) is not None
+
+
+problems = 0
+seen = set()
+files = sorted(p.stem for p in (root / "rust-old/src").glob("*.rs"))
+for f in files:
+    if f not in PORTED and f not in SCHEDULED and f not in WIRING:
+        problems += 1
+        print(f"UNACCOUNTED  rust-old/src/{f}.rs is neither PORTED, SCHEDULED nor WIRING")
+waiting = 0
+for module in PORTED:
+    items = rust_items(module)
+    found = 0
+    for label, kind, ty, name in items:
+        key = f"{module}::{label}"
+        if key in STDLIB:
+            seen.add(key)
+            found += 1
+            continue
+        if key in WAITING:
+            seen.add(key)
+            waiting += 1
+            continue
+        names = MAPPED.get(key)
+        if names is not None:
+            seen.add(key)
+        else:
+            names = counterpart(kind, ty, name)
+        if names is None:
+            problems += 1
+            print(f"MISSING  {key}: no rule gives its Cyrius name and MAPPED has no entry")
+            continue
+        absent = [n for n in names if not (member_defined(n) if kind in ("variant", "member") else defined(n))]
+        if absent:
+            problems += 1
+            print(f"MISSING  {key}: {', '.join(absent)}")
+        else:
+            found += 1
+    print(f"{module:<14} {found}/{len(items)} Rust public items have their Cyrius names"
+          + (f" ({waiting} waiting for a later part)" if waiting else ""))
+for key in list(MAPPED) + list(STDLIB) + list(WAITING):
+    if key not in seen:
+        problems += 1
+        print(f"STALE    {key} names no public Rust item of a PORTED module")
+print(f"surface parity: {len(PORTED)} modules ported, {len(SCHEDULED)} scheduled; {problems} problem(s)")
+sys.exit(1 if problems else 0)

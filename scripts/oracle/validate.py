@@ -17,6 +17,7 @@ import ast
 import ctypes
 import ctypes.util
 import math
+from fractions import Fraction
 import pathlib
 import re
 import struct
@@ -416,6 +417,138 @@ def check_constants_file(rows):
     return errs
 
 
+# ── error.rs: Rust's Display of an f64, and the message templates, stated independently ──
+
+def reads_back(c, x):
+    """1 when the decimal c reads as the double x (a decimal past f64's range reads as inf, never as x)."""
+    try:
+        return float(c) == x
+    except OverflowError:
+        return False
+
+
+def display_f64(x):
+    """Rust's `{}` of an f64 from the exact value: at each precision p, of the two p-digit decimals around |x| keep
+    those that read back to x; the closer wins, an exact tie the larger (core's rule); written positionally."""
+    if math.isnan(x):
+        return "NaN"
+    if math.isinf(x):
+        return "inf" if x > 0 else "-inf"
+    neg = math.copysign(1.0, x) < 0
+    if x == 0:
+        return "-0" if neg else "0"
+    X = Fraction(abs(x))
+    k = 0                                   # 10^k <= X < 10^(k+1)
+    while Fraction(10) ** (k + 1) <= X:
+        k += 1
+    while Fraction(10) ** k > X:
+        k -= 1
+    for p in range(1, 18):
+        unit = Fraction(10) ** (k - p + 1)
+        lo = (X / unit).numerator // (X / unit).denominator * unit
+        cands = [c for c in (lo, lo + unit) if c > 0 and reads_back(c, abs(x))]
+        if cands:
+            best = min(cands, key=lambda c: (abs(c - X), -c))
+            break
+    # Positional text of the decimal `best`.
+    q = 0
+    v = best
+    while v.denominator != 1:
+        v *= 10
+        q += 1
+    digits = str(v.numerator)
+    if q:
+        digits = digits.rjust(q + 1, "0")
+        text = digits[:-q] + "." + digits[-q:]
+        text = text.rstrip("0").rstrip(".")
+    else:
+        text = digits
+    return ("-" if neg else "") + text
+
+
+def error_forms():
+    """error.rs's message templates by what they say, and its Display prefixes by variant, read with regexes."""
+    text = lib_text("error")
+    forms = {}
+    for t in re.findall(r'format!\(\s*"([^"]*)"', text):
+        if "{index}]" in t:
+            forms["at"] = t
+        elif "must be" in t:
+            forms["must"] = t
+        elif "node index" in t:
+            forms["node"] = t
+        elif "cannot allocate" in t:
+            forms["alloc"] = t
+        elif "not finite" in t:
+            forms["overflow"] = t
+    prefixes = dict((v, t) for t, v in re.findall(r'#\[error\("([^"]*)"\)\]\s*(\w+)\(String\)', text))
+    if len(forms) != 5 or len(prefixes) != 4:
+        raise ValueError(f"validate: error.rs's templates read as {forms}, {prefixes}")
+    return forms, prefixes
+
+
+ERR_FORMS, ERR_PREFIXES = error_forms()
+
+
+def fill(t, **kw):
+    for k, v in kw.items():
+        t = t.replace("{" + k + "}", v)
+    return t
+
+
+def tok_s(t):
+    out = bytearray()
+    body = t[2:]
+    k = 0
+    while k < len(body):
+        if body[k] == "%":
+            out.append(int(body[k + 1:k + 3], 16))
+            k += 3
+        else:
+            out.append(ord(body[k]))
+            k += 1
+    return out.decode("utf-8")
+
+
+def s_tok(text):
+    return "s:" + "".join(chr(c) if 0x21 <= c <= 0x7E and c != 0x25 else f"%{c:02X}" for c in text.encode("utf-8"))
+
+
+RANGES = {"validate_finite": (lambda v: math.isfinite(v), "finite"),
+          "validate_positive": (lambda v: v > 0 and v != math.inf, "positive"),
+          "validate_non_negative": (lambda v: v >= 0 and v != math.inf, "non-negative"),
+          "validate_unit": (lambda v: 0 <= v <= 1, "in [0, 1]")}
+
+
+def error_model(fn, ins):
+    if fn in RANGES or (fn.endswith("_at") and fn[:-3] in RANGES):
+        base = fn[:-3] if fn.endswith("_at") else fn
+        ok, req = RANGES[base]
+        x, name = tok_f(ins[0]), tok_s(ins[1])
+        if ok(x) and not math.isnan(x):
+            return []
+        req = req if math.isfinite(x) else "finite"
+        if fn.endswith("_at"):
+            msg = fill(ERR_FORMS["at"], name=name, index=str(tok_i(ins[2])), requirement=req, value=display_f64(x))
+        else:
+            msg = fill(ERR_FORMS["must"], name=name, requirement=req, value=display_f64(x))
+        return ["E:ComputationError", s_tok(msg)]
+    if fn == "finite_result":
+        x, name = tok_f(ins[0]), tok_s(ins[1])
+        if math.isfinite(x):
+            return [ins[0]]
+        return ["E:ComputationError", s_tok(fill(ERR_FORMS["overflow"], name=name, value=display_f64(x)))]
+    if fn == "node_out_of_bounds":
+        return ["E:InvalidNetwork",
+                s_tok(fill(ERR_FORMS["node"], index=str(tok_i(ins[0])), node_count=str(tok_i(ins[1]))))]
+    if fn == "allocation_failed":
+        return ["E:ComputationError", s_tok(fill(ERR_FORMS["alloc"], len=str(tok_i(ins[0]))))]
+    if fn == "SanghaError::fmt":
+        variant = ins[0].split(".", 1)[1]
+        return [s_tok(ERR_PREFIXES[variant].replace("{0}", tok_s(ins[1])))]
+    return None
+
+
 # ── rows ──
 
 def f_tok(x):
@@ -440,6 +573,9 @@ def model(fn, ins, consts):
         return const_tokens(ty, eval_rust_expr(expr))
     if fn == "literal":
         return flat_tokens(literal_value(ins[0][2:]))
+    err_rows = error_model(fn, ins)
+    if err_rows is not None:
+        return err_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

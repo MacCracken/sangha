@@ -54,6 +54,15 @@ jobs:
         # Not piped: the step must see audit's own exit status.
         run: cyrius audit
 
+      - name: The bundle is current
+        # dist/ is generated and committed: it must be what `cyrius distlib` writes now.
+        run: cyrius distlib --check
+
+      - name: Parity bookkeeping (no Rust is run; rust-old/ is read as text)
+        run: |
+          python3 -I -B scripts/surface_parity.py .
+          python3 -I -B scripts/rust_test_ledger.py . --check
+
   reference:
     # The golden corpus against its accurate models (ADR-004): Python and MPFR, no Rust toolchain. rust-old/ is read
     # as text, never built or run.
