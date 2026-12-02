@@ -1,0 +1,618 @@
+# sangha Rust → Cyrius port plan
+
+> **Plan of record** for porting sangha to Cyrius. Rust **1.1.0** is the final Rust release (tag `1.1.0`, `24976de`).
+> It is the **functional spec**: it says *what* to port. Every module, function, check order, error, default, test,
+> benchmark and the example has a Cyrius counterpart. The **reference is accuracy**: every golden value is the accurate
+> value of the spec's algorithm, computed by Python models with MPFR and exact arithmetic. **No Rust runs anywhere in
+> the tooling.** The Cyrius port ships as **2.0.0**.
+>
+> The method is the one tanmatra introduced and kimiya, ushma, pramana and rasayan refined: a frozen spec, golden
+> rows, parity classes and per-milestone range-edge sweeps.
+> - [rasayan's plan](../../../rasayan/docs/development/rasayan-port-plan.md) is the structural template.
+> - Both rasayan (ADR 0005) and pramana (ADR 010) switched mid-port from a Rust generator to Python models with no Rust
+>   in the tooling. sangha starts there (§0.1).
+> - The Rust → Cyrius mapping (§1.2, §7) comes from the Cyrius 6.7.18 guide, the stdlib source and vidya's examples.
+>   Probes against the installed toolchain checked it on 2026-12-02. It does not come from sibling ports.
+>
+> ▶ **Start on Cyrius 6.7.18** once the maintainer has decided P1–P13 (§0.2).
+>
+> 🟡 **Status:** drafted 2026-12-02. Waiting for decisions on P1–P13. Nothing is ported.
+
+| Thing | Value | Source |
+|---|---|---|
+| Rust source (spec) | sangha **1.1.0**, tag `1.1.0` = `24976de` (2026-12-01): **2,595** code lines in 15 files of `src/` (no tests, comments or blanks), **98** public functions and methods, **26** public types (20 structs, 6 enums; every one serde, 10 with a validating `Deserialize`), 1 public constant (`DUNBAR_LAYERS`); features `std` (default), `full`; `logging`, `hisab`, `pramana` deprecated no-ops | `Cargo.toml`, `src/`, `grep` |
+| Rust health, 2026-12-01 on rustc 1.100.0 | ✅ 411 unit + 14 integration + 1 doc test in all-features, no-default-features and MSRV 1.100; `cargo fmt --check`, clippy `-D warnings` in both feature modes, rustdoc `-D warnings`, `cargo audit` (77 crates), `cargo deny` (all ok), thumbv7em + wasm32 builds | `CHANGELOG.md` 1.1.0, local run |
+| Correctness baseline | the 1.1.0 P(-1) audit: Watts-Strogatz rewiring rate, Barabási-Albert `m = 1`, tragedy-of-commons payoff, exact signed trust propagation, betrayal direction, `add_trust` upsert, `repeated_game_discount` near δ = 1, scaled core tolerance, `contagion_threshold` on periodic matrices, panic-free validated deserialisation, overflow and allocation errors | `CHANGELOG.md` 1.1.0 |
+| Cyrius toolchain | **6.7.18** (installed, latest; every sibling pins it) | `~/.cyrius/current`, `cyrius --version` |
+| Cyrius libraries | stdlib: f64 builtins, `alloc`/`freelist`/arena, `overflow`, `str`/`fmt`, **bayan** (JSON reader), `assert`, `bench`. Vendored: the correctly rounded primitives from **pramana** `src/crmath.cyr` + `crmath_ext.cyr` (P4: the only sibling set with `log1p`), **fmtf** (impetus's shortest-digit printer, via rasayan's `scripts/vendor_fmtf.py`), the f64 sort/select stand-in from pramana `src/sort.cyr` (§1.2 row 8) | `~/.cyrius/current/lib`, sibling repos |
+| Spec's math | `exp` (3 call sites), `ln` (4), `exp_m1` (1), `ln_1p` (1), `powi` (1, Rust std → compiler-rt `__powidf2`), `sqrt` (3), `f64::midpoint` (1), `total_cmp` sort/select (1 sort + 3 selects); `min`/`max`/`clamp` and `clamp01`, whose NaN semantics are load-bearing (§2 item 8). No trig, no `mul_add` | `grep` of non-test `src/` |
+| Dependents | **bhava** 1.x (Rust): optional `sociology` feature → `sangha = { version = "1", default-features = false }`, 20 call shapes in `src/sociology.rs`. **kiran**/**joshua**: no local repo; check crates.io reverse dependencies at M0 step 0. agnosai (Cyrius) and bodh don't depend on sangha. **No Cyrius consumer yet.** | `~/Repos/*/Cargo.toml`, `cyrius.cyml` |
+| Target | sangha **2.0.0**, Cyrius | this document |
+
+---
+
+## 0. Decisions
+
+### 0.1 Already decided (maintainer, 2026-12-02)
+
+- **sangha ports to Cyrius** like the other AGNOS libraries. 1.1.0 is the last Rust release, tagged at `24976de`.
+- **Rust is the functional parity spec, and every oracle targets accuracy.** In the maintainer's words: *"rust is
+  the functionality parity while we want accuracy as any created oracles... but not in rust as we are moving away
+  from that language, we do not want to make it an additional dependency."*
+  - The port matches what 1.1.0 *does*: functions, check order, errors, results.
+  - Each golden value is the accurate value of that algorithm in binary64, with every primitive correctly rounded.
+    It is never another implementation's printed bits (rasayan ADR 0005 §1).
+  - **No Rust in the tooling.** No cargo step, Rust crate or Rust binary exists anywhere in `scripts/`, the gates or
+    CI. `rust-old/` is read as text, never compiled or run, never edited, never re-released. rasayan and pramana
+    learned this mid-port; sangha starts there.
+- **The fix work is already batched into 1.1.0** (the 2026-12-01 P(-1) audit), so the spec is the corrected model.
+- **The maintainer does all git, including staging and stash.** Each verified milestone part ends with a summary and
+  a request to commit before the next part starts.
+
+### 0.2 Proposed: P1–P13, for the maintainer to accept, amend or reject
+
+ADR 004 records the accepted set. ADRs 005–008 follow at M0 step 2. sangha's existing ADRs 001–003 stay and are
+re-read at M0 step 2: 001 (flat modules) and 003 (bitmask coalitions) carry over unchanged, and 002 (adjacency slices)
+becomes P8.
+
+| # | Decision | Why | Alternative |
+|---|---|---|---|
+| P1 | **Everything ports.** All 13 public modules (`error` among them) plus the crate-private `math`: 98 public functions and methods, JSON codecs for all 26 types, the 426 tests (411 unit, 14 integration, 1 doc), the 39 benchmarks and the example. `std`/`no_std`/`full` collapse into one `[lib]` bundle. The deprecated `logging`/`hisab`/`pramana` features did nothing in 1.1.0 and have nothing to port. | bhava's sociology bridge uses six modules and should lose nothing. The language review (§1.2) found no Rust feature without a Cyrius counterpart, so pramana's rule applies: **no deferral without a written language reason**. | Port the models only and drop the codecs. |
+| P2 | **The spec is frozen at 1.1.0.** Where it is wrong, the port does it right and an ADR 005 row records the difference. The roadmap's "Known model limitations" (distrust propagation, jury `p ≤ 0.5`, negative herd immunity, β = 0 / γ = 0, `CoalitionStructure` partitions, parallel edges, Watts-Strogatz O(n²) when k ≈ n, the modelling weights) **port as 1.1.0 has them**. They are design questions for 2.1.x (§9). | 1.1.0's audit already batched the fixes. Changing a model during the port mixes two kinds of change, and the golden rows could no longer say which one moved a value. | Settle the limitations first in a Rust 1.2.0 (kimiya/bijli), or decide each one during the port. |
+| P3 | **The accurate value is the reference, and the tooling is Python** (§5.1). Python's binary64 arithmetic (each `+ − × ÷` correctly rounded), MPFR at 53 bits round-to-nearest for every transcendental (ctypes, `libmpfr.so.6`), and Python integers for the LCG and all counting. Two independent Python models plus the port must agree on every row. A third check reports each row's distance from the *mathematically exact* answer (`fractions`, or MPFR at 256 bits). It is reported, never gated. **The corpus is committed**: an MPFR reference is the same on every machine, so `gen.py --check` regenerates it byte for byte (rasayan). It has a 20 MB budget; past that, pramana's generated corpus with committed digests takes over by an ADR amendment. | It meets the maintainer's direction exactly. A second, independent model guards against a misreading of the Rust text that the port would share (rasayan ADR 0005, Negative). The exact-distance report shows where an algorithm itself loses accuracy, as `repeated_game_discount` did before 1.1.0. | A single model. Or pramana's generated corpus from the start. |
+| P4 | **Correctly rounded primitives**, vendored and renamed `_sng_cr_*`: `exp`, `ln`, `expm1`, `log1p` and `pow`. They come from pramana's `src/crmath.cyr` + `crmath_ext.cyr` (kimiya's two-phase Ziv lineage; the only sibling copy with `log1p`). If a shared upstream module exists at M0, sangha depends on it instead. The same file carries Rust-semantics helpers: `min`/`max`/`clamp` with Rust's NaN rules, `is_finite`, `is_nan`, `total_cmp`. **`powi(δ, n)` becomes the correctly rounded `pow(δ, n)`** (ADR 005 row 8). `sqrt` stays the builtin, which is IEEE and correctly rounded. | The stdlib `exp`/`ln` builtins are within 1 ulp but not correctly rounded. They also give different bits on different targets: on x86 the builtin differed from its polyfill on 9.8 % (`exp`) and 3.2 % (`ln`) of 20 k seeded arguments. There is no public `expm1`, `log1p`, `powi`, `is_finite` or NaN constant (§1.2). `__powidf2`'s repeated squaring is not correctly rounded, and 1.1.0 itself already gave two answers here: its `no_std` build used libm `pow`. | Stdlib polyfills (same bits on every target, ≤ 1 ulp) accepted under an ADR. |
+| P5 | **Range-edge sweep inside each milestone**, not a library-wide audit afterwards. | kimiya audited after M4 and had to reopen every module: 1.7 days and about 30 ADR rows. | Port first, audit later. |
+| P6 | **Written prefix:** `sng_*` functions, `SNG_*` constants, enum members and error codes, `Sng<Type>` structs, `_sng_*` private helpers, plus the file-level `private` marker. Methods `Type::m` become `sng_<type>_<m>` (`sng_network_add_edge`). Free functions keep their Rust names (`sng_gini_coefficient`). | Cyrius has one global namespace, and the last duplicate definition wins, even for a file's own internal calls (issue `duplicate-fn-across-bundles-last-wins`). `mod` mangling is broken for bundles. sangha's names (`mean`, `density`, `sir_step`, `shapley_value`) are exactly the kind siblings define. The prefixes `sng_`/`SNG_`/`Sng` have **no hits in any `.cyr` file under `~/Repos` or the 6.7.18 stdlib** (checked 2026-12-02). `sg_` is shorter but appears as stdlib function locals (sigil, tls_native) and in hisab's comments, and `sgh_` is used by shravan. | `sg_`. |
+| P7 | **JSON byte-identical to serde_json**, following rasayan ADR 0004. Writers on `str_builder`, reserving the worst case before writing (a failed grow aborts), with the vendored **fmtf** printer. Readers on bayan's value tree with serde's derive rules, followed by **1.1.0's validation**: 10 types re-check on read. Non-finite values are written as `null` and refused on read. pramana's text pre-pass covers bayan's gaps: integer `-0`, integers ≥ 2⁶³, duplicate keys, nesting > 128. | Consumers save and exchange states and networks. `#derive(Serialize)` can't express sangha's shapes: no u64, no fixed arrays (`[[(f64, f64); 2]; 2]`), no tuples, `Option` or newtypes, and enum fields are skipped. It also has five open bugs. bayan's Grisu2 is not shortest. fmtf matched serde_json on 330,628 doubles in rasayan. | `#derive` with parsed-value comparison. |
+| P8 | **One adjacency type** (`SngAdjacency`) serves as `SocialNetwork.edges`, `TrustNetwork.relations` and the `adjacency` parameter of `hatfield_contagion_step`, `mood_propagation` and `contagion_threshold`. This is ADR-002's slice pattern, carried over. Each node's `(neighbour, weight)` list keeps **insertion order**. Its representation is chosen at M0 probe 2. Two candidates: per-node arrays with explicit capacity on the freelist, or one packed edge array with per-node chains. The requirements: O(1) amortised `add_edge`, no abort on allocation failure, zero heap growth when reused. | Neighbour order is observable. It decides which path `shortest_path` returns among equal lengths, the summation order in Brandes, clustering and contagion, and the seeded generators' output. `vec_push` and `vec_get` abort, and `vec` has no `free`. | A CSR snapshot (faster reads, but `add_edge` after a read means a rebuild). |
+| P9 | **Memory.** Every allocation sized by a caller is checked. Failure returns `SNG_ERR_*` (1.1.0's "cannot allocate N elements"), never an abort. That rules out `vec_push`, `str_builder` growth and `*?` on caller sizes. Size arithmetic uses a checked stand-in on `mulh64`. Results that own memory are freelist-owned with a `_drop`; constructors fill caller storage and return a code (pramana ADR 007 rows 2–3). Per-call scratch comes from a pool the caller can reuse (pramana `src/pool.cyr`, kimiya ADR 0007), never from the bump heap: BFS queues, Brandes arrays, 2ⁿ subset sums, power-iteration vectors, trust layers. A 10⁶-call soak per family must show zero heap growth. | `alloc` is a bump allocator with no `free`. `vec` growth abandons the old buffer, and nothing lets a caller contain what a library allocates (issue `no-scoped-allocator-for-alloc`). A long simulation calling `sng_betweenness_centrality` in a loop must not grow. | Plain `alloc` per call (unbounded growth). |
+| P10 | **Seeded generators are bit-identical.** The `Lcg` uses wrapping `*`/`+` and logical `>>`. Watts-Strogatz rewires lap by lap with redraws; Barabási-Albert uses the stub list. The default seed is 42. The whole adjacency is class A. | Consumers' world seeds must give the same networks in 2.0. The arithmetic is pure integer, and `(s >> 11) · 2⁻⁵³` is exact. vidya's maze example already runs the same MMIX constants in Cyrius. | A new generator (breaks every seed). |
+| P11 | **Iterative and stateful code is transcribed exactly** (rasayan P9): the same operation order, iteration caps and termination tests. This covers power iteration with its shifted fallback (iteration counts go in the rows), Brandes accumulation, trust propagation's per-layer commits, every step function, `sir_trajectory` and the iterated prisoner's dilemma. Single-step rows and class T trajectories check them. | Algebraically equal rewrites change bits: rasayan found that the textbook secant step changed 28 % of its solves. Power iteration's stopping test turns a 1-ulp difference into a different iteration count. | Trajectories compared within a tolerance. |
+| P12 | **Where the spec is unspecified, the port fixes and documents a rule** (ADR 005 rows 9–11). (a) **TrimmedMean** sums the kept values in ascending total order: `select_nth_unstable_by` leaves them in an order the Rust implementation chooses, so 1.1.0's last bits are not specified. (b) **The sign of a zero from `f64::max`/`min`** follows IEEE 754-2019 `maximum`/`minimum` (`max(−0, +0) = +0`). Rust doesn't guarantee it, and it reaches results through the Median's `fold(…, f64::max)` and the step functions' `.max(0.0)` floors. (c) **Float `sum()` starts at −0.0**, as rustc 1.100's `Sum` does: specified, but easy to get wrong (ushma's bug). | One defined algorithm per function gives the same bits on every target and a reference the Python model can compute. pramana met the zero-sign leak in 9,393 of 180,000 medians and fixed a rule the same way (its ADR 007 row 14). | Correctly rounded (compensated) means: more accurate, but a new algorithm, so it is a 2.1 candidate (§9). |
+| P13 | **Errors.** `SanghaError`'s four kinds become append-only `SNG_ERR_*` codes in the value-form `Result`. Cyrius-only codes (`OUT_OF_MEMORY`, `BUFFER_TOO_SMALL`, `DESERIALIZE`) are appended after them. The failure's detail (parameter name, index, requirement, value) goes to an error record. From it, `sng_error_message` renders **1.1.0's Display text byte for byte**, with f64s in Rust's Display form via fmtf, so the 1.1.0 message tests and `SanghaError`'s JSON port as class A rows. Probe 8 decides where the record lives: thread-local last error, or an optional out-pointer. | 1.1.0's messages name the failing element (`bids[3] must be finite, got inf`), consumers log them, and its tests assert them. Rendering only on request keeps the hot path free of allocation, as 1.1.0's cold `range_error` already does. | Codes only, as rasayan and pramana did: messages not compared, and error JSON written with an empty message. |
+
+---
+
+## 1. References
+
+### 1.1 Sources
+
+- **Cyrius 6.7.18** (`/home/macro/Repos/cyrius`):
+  - `docs/guides/cyrius-guide.md` (types 12–180, operators and overflow 1056–1135, structs 1511–2864, multi-return
+    4089–4210, f64 builtins 4743–4766, enums 6965–7064, `Result`/`?` 7244–7290, packaging 5178–5752, closures 9291);
+  - `docs/stdlib-reference.md`, `docs/stdlib-modules.md`, `docs/platform-status.md`;
+  - the ADRs (002 everything-is-i64, 003 heap layout);
+  - `docs/development/issues/`. The README's open list is stale; trust each file's `Status:` line. More than 70 are open
+    at 6.7.18.
+  - stdlib source: `vec.cyr` (sort 356, select 375), `alloc.cyr`, `freelist.cyr`, `overflow.cyr`, `math.cyr`,
+    `ganita.cyr`, `bayan.cyr`, `assert.cyr`, `bench.cyr`.
+- **vidya** (`/home/macro/Repos/vidya/content/<group>/<topic>/cyrius.cyr`, 85 examples; the reference is in
+  `content/cyrius/*.cyml`):
+  - `games/maze_generation` (the same MMIX LCG), `games/grid_pathfinding` (BFS), `fundamentals/error_handling`,
+    `languages/module_systems`, `data/serialization`, `features.cyml` 1276–1510 (`#derive`);
+  - field notes `the_logical_shift_trap`, `fn_main_is_not_the_entry_point`,
+    `unwrap_is_option_only_result_silently_corrupts`.
+- **Process models** (method only):
+  - **rasayan 2.0.1:**
+    - the plan structure, ADRs 0002 (API divergences), 0004 (serde-compatible JSON) and 0005 (accuracy is the
+      reference);
+    - `scripts/oracle/` (`golden.py` format 1, `gen.py`, `validate.py`, `mpfr_ref.py`, `mathx_tables.py`, `cr_verify.py`,
+      `probe_tables.py`);
+    - `scripts/gates.sh`, `surface_parity.py`, `rust_test_ledger.py`, `vendor_fmtf.py`;
+    - the harness (`tests/parity.tcyr`, `parity_core.cyr`, `ulp.cyr`), its CI (a `reference` job with `libmpfr6`, no
+      Rust).
+  - **pramana 2.0.1:**
+    - §1.2's language review and the no-deferral rule;
+    - ADR 007 (divergences: constructors into caller storage, `PmnU128`, counts ≥ 2⁶³ refused, the stable selection
+      rule), ADR 008 (stand-ins with `UPSTREAM(Ln)` notes, `scripts/upstream_ledger.py`), ADR 010 (Python is the proof);
+    - `src/crmath*.cyr`, `src/sort.cyr`, `src/pool.cyr`;
+    - the RNG stream method: 40 seeds × 256 draws plus 10⁶-draw digests, class A.
+  - **kimiya 2.0.1:**
+    - `src/mathx.cyr`, where the correctly rounded primitives originated, and ADR 0007 (shared work-table pool);
+    - `handoff/HANDOFF.md`'s working loop: the main session writes an independent Python model while an agent
+      implements.
+
+### 1.2 Language review
+
+Every Rust construct sangha uses, checked against 6.7.18. **[P]** means verified by a probe on 2026-12-02; the rest
+comes from the docs and is re-checked at M0. **Verdict:** nothing leaves the port. Each gap has a stand-in. Stand-ins
+carry an `UPSTREAM(Ln)` note and a row in the §8 ledger (pramana ADR 008).
+
+| # | Rust in sangha | Cyrius 6.7.18 | Verdict |
+|---|---|---|---|
+| 1 | `usize`/`u64` integers; the LCG's `wrapping_mul`/`wrapping_add`, `>> 11`, `>> 33` | Scalars are i64 (ADR 002). `*`/`+` wrap silently **[P]**. `>>` is **logical** and `>>>` arithmetic, the reverse of C/Java (guide 1080) **[P]**. `/` and `%` are signed **[P]**. A `u64` annotation has no unsigned semantics (guide 4328) | ok. `(s >> 33) < 2³¹` and `(s >> 11) < 2⁵³` keep the LCG out of signed territory. `usize` parameters become i64, and values ≥ 2⁶³ are refused (ADR 005 row 5) |
+| 2 | `checked_mul`-style size arithmetic, `try_reserve_exact`, the `u128` path-length accumulator | `+? −? *?` exit the process (code 57) **[P]**, and no checked op returns a flag. `mulh64` gives the unsigned high word **[P]**. `u128` locals carry `+`/`−` and unsigned compares (guide 1094–1128) **[P]**. `bayan_u128_*` covers the rest | stand-in `_sng_mul_ok` on `mulh64`; `average_path_length` sums in a `u128` local, with its exact conversion to f64 checked at probe 5 |
+| 3 | integer `/` and `%`: `n / 10`, `n / 2`, `n % 2`, `(i + j) % n`, `(s >> 33) % n` | `x / 0` and `INT64_MIN / −1` raise SIGFPE (exit 136) with no diagnostic **[P]** | ok: every divisor is validated non-zero first. Rule: every integer `/` and `%` is guarded |
+| 4 | `as f64` from counts (36 sites); `as usize` | `f64_from` is signed i64 → f64, round to nearest even **[P]**. `f64_to` truncates, sends NaN to 0 and saturates **[P]** | ok |
+| 5 | `1e-9`, `1e-10`, `1e-6`, `f64::EPSILON`, `NEG_INFINITY`, `NAN` | Decimal literals are correctly rounded, but there is **no exponent form** **[P]**. A NaN const is refused. `1.0 / 0.0` gives INF. No public NaN, INF, EPSILON, `is_nan` or `is_finite` | constants are generated as positional decimals (M0 step 6); bit helpers come with P4 |
+| 6 | f64 compares; truthiness | Typed f64 `== < >` are IEEE **[P]** (the guide's note at 111–117 is stale). `if (x)` on an f64 tests the **bits**, and nothing diagnoses it **[P]** | ok. Rule: never truth-test an f64 |
+| 7 | `min`/`max`/`clamp`, `clamp01`, `fold(NEG_INFINITY, f64::max)` | `f64_min`/`f64_max` drop a NaN only as the first operand, and `min(+0, −0)` returns the second **[P]** | `_sng_min`/`_sng_max`/`_sng_clamp` with Rust's NaN rules, plus P12(b) for ±0 |
+| 8 | `sort_unstable_by(f64::total_cmp)`, `select_nth_unstable_by`, `sort_unstable` on `usize` | `vec_sort_by` is an unstable introsort, and `vec_select_nth` a quickselect that aborts on a bad `k`. There is no f64, slice or stable form. The total-order key `b ^ ((b >>> 63) >> 1)` sorts −5, −0, +0, 3, NaN correctly **[P]** | stand-in: pramana's `src/sort.cyr` (f64 slices, total order, selection), `UPSTREAM` row |
+| 9 | `exp`, `ln`, `exp_m1`, `ln_1p`, `powi`, `sqrt` | The `exp`/`ln` builtins are within 1 ulp and differ by target (x87 vs polyfill); the polyfills give the same bits everywhere but are not correctly rounded. ganita's `f64_pow` is within 1 ulp. No public `expm1`, `log1p` or `powi`. `sqrt` is IEEE | P4 |
+| 10 | `Vec<T>`, `Vec<Vec<(usize, f64)>>`, `Vec<f64>` | `vec_get`/`vec_set`/`vec_push` abort, capacity is capped at 2²⁸ (abort), and there is no `vec_free`. `vec_push_a` returns −1. `alloc`/`fl_alloc` return 0. `Vec<f64>` elements are untyped words: `for x in v { x * 2.0 }` gives 0 **[P]** | P8/P9: sangha's arrays own an explicit capacity on the freelist; f64 elements are bound to a `: f64` local before any operator |
+| 11 | plain-data structs with public fields; nested; returned by value | Works: copies by value, more than 16 bytes through a hidden pointer **[P]**. Open issues: `field-store-of-struct-call-copies-a-field-argument` (silent wrong code, 7 forms) and `small-struct-result-payload-read-as-address` (exit 139) | `Sng<Type>` structs; a call result goes through a local before a field store; constructors fill caller storage and return a code |
+| 12 | `#[non_exhaustive]` unit enums (`Strategy`, `AggregationMethod`, `AuctionType`, `StabilityStatus`, `TuckmanStage`) | `enum E { A = 0; … }`; `switch` without fallthrough; `match` warns when non-exhaustive | explicit, append-only `SNG_` values; property functions keep an `_ =>` arm |
+| 13 | `Result`, `?`, `thiserror` | `Result: stack` is a tag/payload pair that must be bound whole (`var t, v = f();`). `?` propagates. `#must_use` warns falsely on `f()?;` | P13 codes; write `?` out where the false positive fires (rasayan M1) |
+| 14 | `Option<usize>`, `Option<f64>`, `Option<Vec<usize>>`, `Option<Strategy>` | `Option: stack` (`tagged.cyr`), one word. `unwrap` on a Result silently corrupts (vidya field note) | sentinel or found-flag per family (ADR 005 row 2) |
+| 15 | tuple returns `(f64, f64)`; `Vec<(f64, f64)>` | Declared multi-return `: (f64, f64)` up to 3 values **[D]**; each element is one word | ok; Lorenz points become a flat `x0, y0, x1, y1, …` buffer |
+| 16 | `iterated_prisoners_dilemma<F1: FnMut, F2: FnMut>` | `&f` with `fncallN`/`callptr`; `*fn` parameter types are not checked. Closures capture by value, but a captured f64 on the left of `*` gives 0 **[P]** | function pointer + context (pramana ADR 007 row 5); no closures in `src/` |
+| 17 | serde derive + serde_json, 11 validating `Deserialize`s | `#derive(Serialize)` has no u64, arrays or tagged variants, plus five open bugs. bayan's Grisu2 round-trips but is not shortest. `f64_parse_n` drops exponent digits past six | P7 |
+| 18 | error `String`s, Display of f64 | `Str`, `str_builder` (aborts on grow, no `add_f64`), `fmt_float(v, d)` fixed decimals | P13 renderer into a caller buffer, reserving first; fmtf for f64 Display |
+| 19 | features `std`/`no_std`/`full`; crate modules | No std split. `[features]` gates only optional deps; `[lib.<profile>]` bundles. One global namespace with a file `private` marker; `mod` broken. An unlisted stdlib include silently resolves from the toolchain | one `[lib]`; P6; every stdlib module listed in `[deps] stdlib` |
+| 20 | criterion; `#[test]`; doc test; example | `.bcyr` (`bench_new`/`bench_run`; `cyrius bench` stops a file after 300 s); `.tcyr` (`assert*`, exit with `assert_summary()`); `fail_after_n_allocs`. There is no float-tolerance assert | 39 twins split across files per module; a bit-exact assert helper beside `tests/ulp.cyr`; allocation-failure tests via `fail_after_n_allocs`; the doc test as a `.tcyr` |
+| 21 | determinism across targets | `+ − × ÷ √`, the polyfills and ganita `pow` are bit-identical on x86_64 and aarch64; the `exp`/`ln` builtins are not **[P]** | P4; gates on x86_64 ELF, PE (wine) and aarch64 (qemu) |
+| 22 | a seeded RNG | `random.cyr` is getrandom only, with no seedable PRNG | the hand-rolled `Lcg` (P10) |
+| 23 | `#[inline]`, hot loops | `#inline` refuses helpers with more than 2 parameters, a pointer parameter or a body over 32 tokens. Struct values cost about 2.5× f64 locals in pair loops. `memcpy` is a byte loop | measured, not gated; hot loops work on locals |
+
+`HashMap` is not used anywhere in sangha, so the per-process hash seed (nondeterministic iteration) never arises.
+
+---
+
+## 2. What this port has to handle
+
+1. **Graph order is observable** (P8).
+   - BFS visits neighbours in insertion order. `shortest_path` returns the first of the equal-length paths, and Brandes
+     accumulates δ in BFS order.
+   - Clustering has two paths: up to 16 neighbours, dedup on insert and pair tests; above that, sort plus a u64 mask
+     (k ≤ 64) or a sorted `linked` list.
+   - Parallel edges and self-loops are ignored by clustering and betweenness, but counted by `degree`, `edge_count`
+     and `density`.
+   - Golden rows give whole adjacency lists and paths, class A.
+2. **Seeded generators** (P10).
+   - The `Lcg`: `s ← s · 6364136223846793005 + 1442695040888963407 (mod 2⁶⁴)`, `next_f64 = (s >> 11) · 2⁻⁵³`,
+     `next_index = (s >> 33) % n`. The last keeps 1.0's 31-bit modulo.
+   - Watts-Strogatz rewires lap by lap (j outer), redraws on a collision and skips a saturated node.
+   - Barabási-Albert's `m = 1` targets node 0 while the stub list is empty.
+   - Unseeded entry points use seed 42.
+   - Rows: raw streams (40 seeds × 256 words plus 10⁶-draw digests, as pramana), whole adjacencies for small `n`,
+     and FNV fingerprints for large `n`. 1.1.0's three Barabási-Albert fingerprints must hold:
+     `(100, 3, 42)`, `(50, 2, 7)`, `(30, 5, 123)`.
+3. **Exponential and quadratic structures under caps.**
+   - `CoalitionGame` holds 2ⁿ values (`MAX_PLAYERS` = 20, so 8 MiB of f64).
+   - Shapley uses the weight recurrence `w[s] = w[s−1] · s / (n − s)`. Core stability uses subset sums
+     `sums[m] = sums[m & (m − 1)] + a[low]` with a tolerance `1e-9 · max(1, |v(N)|, Σ|a|)`.
+   - Condorcet uses an n×n flat matrix; Barabási-Albert's stub list holds `2·m·n` entries; the trust frontier keeps at
+     most two entries per node per layer.
+   - Every size is checked (§1.2 row 2) and every allocation fallible (P9).
+4. **Iterative numerics** (P11).
+   - `contagion_threshold` runs power iteration with relative tolerance 1e-10. If that fails to converge, it retries on
+     `A + sI` with `s` = the maximum row sum and subtracts `s`. A zero spectral radius has its own path.
+   - `sir_trajectory` chains `sir_step`. The Hatfield, mood, SIS and Deffuant steps are single passes.
+   - Iteration counts go in the rows.
+5. **Transcendental sites and branch points** (class C, P4).
+   - `jury_theorem`: log-factorials `Σ ln i`, `ln p`, `ln(1 − p)`, then `exp` per term and `min(1)`.
+   - `social_loafing`: `ln n`, with a 10 % floor.
+   - `conformity_threshold`: `exp(−0.5 n)`. It returns a boolean, so its rows straddle the threshold.
+   - `trust_decay`: `exp`.
+   - `repeated_game_discount` has three branches:
+     - `δ == 1`;
+     - `powi(δ, n) ≤ 0.5`, the switch;
+     - `n > i32::MAX` or `δⁿ > 0.5`, which takes `−expm1(n · log1p(δ − 1))`.
+     Rows sit on both sides of the 0.5 switch. P4 may move a δ whose `δⁿ` lies within an ulp of 0.5 to the other branch
+     (ADR 005 row 8).
+6. **Order statistics and summation** (P12).
+   - Gini and Lorenz sort ascending by total order and scale by the maximum. A maximum of 0 means zero inequality, and
+     the result is clamped at ≥ 0.
+   - The Median uses selection plus Rust 1.100's `f64::midpoint`, transcribed with its overflow branches.
+   - TrimmedMean uses `trim = n / 10`; with `trim = 0` it is the plain mean.
+   - `math::mean` falls back to `Σ(x / n)` when the plain sum overflows.
+   - Float sums start at −0.0.
+7. **Integer semantics.**
+   - `usize` becomes i64 (ADR 005 row 5). 1.1.0's tests at `usize::MAX` run at `i64::MAX` or expect the refusal.
+   - `average_path_length` accumulates in `u128` before `as f64`.
+   - `i32::try_from(rounds)` decides the discount branch.
+   - Every integer division is guarded (§1.2 row 3).
+8. **Rust's NaN semantics are load-bearing in places.**
+   - The guard layer rejects NaN and ±∞ up front, with 1.1.0's messages.
+   - `clamp01`, and so `Opinion::new`, maps NaN to 0.0 through `f64::max(NaN, 0.0) = 0.0`. 1.1.0 tests this.
+   - The port's `_sng_min`/`_sng_max`/`_sng_clamp` reproduce Rust; the stdlib `f64_min`/`f64_max` do not (§1.2 row 7).
+9. **Validating readers and fallible constructors.**
+   - 10 types re-validate on read: `SocialNetwork`, `TrustNetwork`, `TrustRelation`, `CoalitionGame`, `Opinion`,
+     `EmotionalState`, `SisState`, `HatfieldConfig`, `PublicGoodsGame` and `TragedyOfCommons`. Each checks its shape
+     in O(1) first, then runs `validate()`, with 1.1.0's check order and messages. The other 16 types read with
+     serde's plain derive rules.
+   - `SocialNetwork::new`/`TrustNetwork::new` panic in Rust when allocation fails (documented). In Cyrius they return
+     an error (ADR 005 row 6).
+10. **Higher-order API.**
+    - `iterated_prisoners_dilemma(strategy1, strategy2, rounds)` takes `FnMut(Option<Strategy>) -> Strategy`.
+    - `tit_for_tat`, `always_cooperate` and `always_defect` become plain functions behind pointers. A context pointer
+      carries any state; `SNG_STRATEGY_NONE` stands for `None`.
+11. **Results shaped as `Option` and `Vec`.**
+    - `Option`: `condorcet_winner`, `VoteResult.winner`, `shortest_path`, `get_trust`.
+    - `Vec`: the Nash list (at most 4), `free_rider_equilibrium`, `social_optimum`, the commons rounds and equilibria,
+      `lorenz_curve`, `degree_distribution`, the Hatfield and mood steps, `sir_trajectory`, `ShapleyValues`, and
+      `merge_coalitions`/`split_coalition`.
+    - These become caller buffers with a count, or freelist-owned handles (ADR 005 rows 2–4).
+12. **Consumers.**
+    - bhava 1.x's sociology bridge makes 20 calls across six modules: `DUNBAR_LAYERS`, `SocialNetwork::new`,
+      `clustering_coefficient`, `EmotionalState`, `HatfieldConfig`, `hatfield_contagion_step`, `mood_propagation`,
+      `emotional_convergence`, `contagion_threshold`, `social_proof_weight`, `conformity_threshold`, `social_loafing`,
+      `groupthink_risk`, `wisdom_of_crowds` (Mean, Median, TrimmedMean), `CoalitionGame::new`, `shapley_value`.
+    - Their call shapes get dedicated golden rows in the milestone that ports each function. bhava ports after
+      sangha; until then crates.io keeps 1.1.0.
+13. **Open toolchain issues to work around** (§1.2; re-checked at M0):
+    - aborting `vec_*` verbs;
+    - the struct field-store miscompile;
+    - the small-struct `Result` payload;
+    - min/max NaN;
+    - no stable or f64 sort;
+    - the `#must_use` false positive on `?`;
+    - `#derive` gaps;
+    - bayan's exponent digits;
+    - `cyrius port` overwriting project docs (M0 step 1);
+    - an attribute before a `var` attaching to the next fn.
+
+---
+
+## 3. Scope
+
+### 3.1 Everything, by milestone
+
+| Milestone | Rust module | Code lines | Public fns | Unit tests | Cyrius module(s) |
+|---|---|---|---|---|---|
+| M1 | `error.rs` | 128 | — (crate-private validators) | 11 | `src/error.cyr` |
+| M1 | `math.rs` | 93 | — (crate-private: `Lcg`, `mean`, `clamp01`, shims) | 7 | `src/math.cyr` |
+| M1 | *(correctly rounded primitives, P4)* | — | — | — | `src/crmath.cyr`, `src/crmath_data.cyr` (vendored, `_sng_cr_*`) |
+| M1 | *(JSON, P7)* | — | — | — | `src/fmtf.cyr` (vendored), `src/json.cyr` |
+| M1 | *(adjacency, pool, sort; P8, P9)* | — | — | — | `src/adjacency.cyr`, `src/pool.cyr`, `src/sort.cyr` |
+| M1 | *(constants)* | — | `DUNBAR_LAYERS` | — | `src/constants.cyr` (generated) |
+| M2a | `population.rs` | 97 | 7 | 21 | `src/population.cyr` |
+| M2a | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` |
+| M2a | `group.rs` | 47 | 3 | 16 | `src/group.cyr` |
+| M2b | `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` |
+| M2b | `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` |
+| M2b | `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` |
+| M3 | `network.rs` | 487 | 17 | 62 | `src/network.cyr` |
+| M4a | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` |
+| M4b | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` |
+| M5a | `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` |
+| M5b | `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` |
+| M6 | `contagion.rs` | 348 | 11 | 46 | `src/contagion.cyr` |
+
+**Totals:**
+- 98 of 98 public functions and methods; JSON codecs for all 26 types, in each type's milestone.
+- 411 unit, 14 integration and 1 doc test; 39 benchmarks; 1 example (`basic.rs`, M7).
+- `lib.rs` (18 lines of module wiring plus the doc test) becomes the `[lib]` module list and a `.tcyr`.
+
+### 3.2 Rust features → Cyrius
+
+| Rust feature | Cyrius |
+|---|---|
+| `default` / `std` | `[lib]` |
+| `default-features = false` (`no_std + alloc`, bhava's choice) | `[lib]`. Cyrius has no std split, and the bundle lists only the stdlib modules it uses |
+| `full` | `[lib]` |
+| `logging`, `hisab`, `pramana` (deprecated no-ops since 1.1.0) | not carried: they did nothing. pramana (now Cyrius) is a 2.x candidate for statistics (§9) |
+
+### 3.3 API changes in the Cyrius version (ADR 005, starting list)
+
+| # | Rust 1.1.0 | Cyrius 2.0.0 | Golden comparison |
+|---|---|---|---|
+| 1 | `SanghaError` variants with `String` payloads | `SNG_ERR_*` codes (append-only) and an error record; `sng_error_name`, `sng_error_message` (P13) | code and message, class A |
+| 2 | `Option<T>` returns and fields | per family: an index or −1 (`condorcet_winner`, `VoteResult.winner`); a found-flag plus out-pointer (`get_trust`, `shortest_path`); `SNG_STRATEGY_NONE` | presence class A, value per its class |
+| 3 | `Vec<…>` results | caller buffer `(out, cap)` plus count when the length is known (`SNG_ERR_BUFFER_TOO_SMALL`); otherwise a freelist-owned handle with `_drop` | element-wise |
+| 4 | types that own `Vec`s (`SocialNetwork`, `TrustNetwork`, `CoalitionGame`, `CoalitionStructure`, `RankedBallot`, `VoteResult`, `PublicGoodsOutcome`, `ShapleyValues`) | freelist-owned handles: `sng_<type>_new(&out, …)` → code, accessors, `sng_<type>_drop` | fields per class |
+| 5 | `usize` parameters (counts, indices, rounds, sizes) | i64; negative values and values ≥ 2⁶³ are refused with `SNG_ERR_*` (pramana ADR 007 row 18) | code, class A |
+| 6 | `SocialNetwork::new`, `TrustNetwork::new` panic on allocation failure; the other constructors are infallible | every allocating constructor returns a code | class A |
+| 7 | generic `FnMut` strategies | function pointer + context | IPD histories, class T |
+| 8 | `powi(δ, n)` (`__powidf2`; libm `pow` under `no_std`) | the correctly rounded `pow` (P4) | class C against the accurate value |
+| 9 | TrimmedMean's summation order (unspecified) | ascending total order (P12a) | class B |
+| 10 | the sign of `f64::max`/`min` on ±0 (unspecified) | IEEE 754-2019 `maximum`/`minimum` (P12b) | zero sign enforced |
+| 11 | tuple and fixed-array fields (`[[(f64, f64); 2]; 2]`, `(usize, f64)`) | consecutive fields in row-major order (rasayan ADR 0002 row 14) | per field |
+| 12 | `#[derive(PartialEq)]` | `sng_<type>_eq` for the handle types (row 4); plain structs compare field by field | class A |
+| 13 | `#[derive(Debug)]` (`{:?}` text) | **proposed not carried**: JSON is the stable form. pramana carried Debug (its D12) after finding it late, so decide at acceptance | — |
+
+### 3.4 Not carried
+
+Rust mechanics only:
+- `#[inline]`;
+- `#[must_use]` (becomes `#must_use`, plus `#pure` where it applies);
+- `#[non_exhaustive]` (becomes append-only enum values);
+- `Clone`/`Copy` derives (become struct copies);
+- `no_std` with `extern crate alloc` and the libm shim (become P4);
+- `#![forbid(unsafe_code)]`;
+- lifetimes and generics over slices.
+
+Nothing observable is dropped beyond §3.3 row 13.
+
+---
+
+## 4. M0: prep, then initialize with `cyrius port`
+
+0. **Freeze the spec.** *Maintainer: git only.*
+   - `1.1.0` is already tagged (`24976de`). Publishing to crates.io keeps bhava building until it ports.
+   - Re-run `./scripts/bench-history.sh` at the tag **on a quiet machine**. The record's last point (`cd60991-dirty`)
+     caught a load spike on five rows (influence, group, collective). That run becomes the Rust column of
+     `docs/benchmarks-rust-v-cyrius.md`, a frozen record, since no Rust runs afterwards.
+   - Check crates.io reverse dependencies (kiran, joshua) and record them in the header table.
+   - Record the spec's environment (rustc 1.100.0, x86_64) for history only: no golden value depends on it (P3).
+1. **Back up, then scaffold.**
+   - Copy `CLAUDE.md`, `docs/development/roadmap.md` and this plan aside first. `cyrius port` overwrites `CLAUDE.md` and
+     the roadmap, pins `version = "0.1.0"` and leaves `bench` out of `[test] stdlib`. The dry run on a scratch copy of
+     sangha mentioned none of this **[P]** (issue `cyrius-port-clobbers-project-docs-and-omits-bench`).
+   - Run `cyrius port --dry-run .`, then `cyrius port .`. It moves the Rust tree into `rust-old/`.
+   - Move by hand into `rust-old/`: `scripts/bench-history.sh`, `benchmarks.md`, `bench-history.csv`,
+     `docs/architecture/overview.md`, `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml` and the Rust
+     workflows (`rust-old/.github/workflows/`). Add `rust-old/LINES_OF_SOURCE.txt`.
+   - `rust-old/` is text from here on.
+2. **Repair and write the process documents.**
+   - Restore the backed-up files.
+   - Rewrite `CLAUDE.md` for Cyrius from rasayan's: the cleanliness check, warning-free `cyrius test`, f64 hygiene, no
+     aborts in `src/`, P6 names, the oracle commands, `python3 -I -B`, lines ≤ 120 characters, and no git operations of
+     any kind, including stash.
+   - Add `docs/development/state.md`. Set `VERSION` back to 1.1.0 until M7.
+   - Write ADRs 004 (the accepted P-set and the method), 005 (divergences, §3.3), 006 (correct rounding, P4), 007
+     (JSON, P7) and 008 (adjacency, pool and ownership; P8, P9).
+   - CI gets two jobs: `build-and-test` and `reference` (`apt install libmpfr6`; `gen.py --check`, `validate.py`,
+     `mpfr_ref.py --check`). **No Rust job, not even before the tag.** `release.yml` needs `ci`.
+3. **`cyrius.cyml`.**
+   - `version = "${file:VERSION}"`, `cyrius = "6.7.18"`.
+   - `[deps] stdlib = [...]` lists every module the code calls. An unlisted one resolves silently from the toolchain.
+   - `[lib]` lists the modules in dependency order; no `src/` file includes another.
+   - `[test] stdlib = ["assert", "bench"]`. No external dependencies.
+4. **Math check** (probe 1). Compare Python's model with Cyrius on three targets:
+   - the `Lcg` (10⁶ words × 5 seeds as FNV digests);
+   - `(s >> 33) % n` and the logical shifts;
+   - `f64_from` above 2⁵³;
+   - `f64_to` on NaN and ±∞;
+   - `_sng_min`/`_sng_max`/`_sng_clamp` on NaN and ±0;
+   - total-order keys;
+   - the −0.0-seeded sum;
+   - `midpoint`'s branches.
+5. **Oracle tooling** (`scripts/oracle/`, §5.1). `golden.py` is rasayan's format-1 codec, renamed. Add `mpfr.py`, then
+   `gen.py` with one emitter per module, the independent `validate.py`, `exact.py` and `cr_verify.py`. Python 3 stdlib
+   plus `libmpfr.so.6` only, always run with `-I -B`.
+6. **Generated constants** (`src/constants.cyr`). Generate them from the Rust text, with a proof that every
+   `const`/`static` is covered:
+   - `DUNBAR_LAYERS` and `MAX_PLAYERS`;
+   - the tolerances (`1e-9`, `1e-10`, `1e-6`) as positional decimals;
+   - the LCG constants and seed 42;
+   - the prisoner's dilemma payoffs and the private thresholds (`SMALL_NEIGHBORHOOD` = 16, the 64-neighbour mask
+     limit).
+7. **Parity harness.** Copy `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr` from rasayan.
+   - Each row ends ok, FAILED, measured, accepted or pending; the exit code is the number of failing modules.
+   - Class T is compared bit-exact, and every float class enforces the zero's sign.
+8. **Baselines** on x86_64 ELF, x86_64 PE (wine) and aarch64 (qemu).
+   - Run one target at a time and check for the summary line: wine truncates output under load and still exits 0.
+   - `scripts/gates.sh` (rasayan's six stages: reference, build, tests on every target, hygiene, probes, bookkeeping)
+     runs every gate this way, with logs under `build/gates/`.
+9. **Probes** (`scripts/probes/`, written up in `docs/development/port-parity.md`):
+   1. the math check (step 4);
+   2. the adjacency representation (P8): build BA(10⁴, 3) and WS(10⁴, 10) both ways, time `add_edge` and BFS, and
+      soak 10⁶ build/drop cycles for zero heap growth;
+   3. fallible allocation and checked sizes: 2²⁰-entry games, n² Condorcet matrices, `2·m·n` stubs at the overflow
+      edge, all returning codes, with `fail_after_n_allocs`;
+   4. sort and select: pramana's `src/sort.cyr` against Python's `sorted` on 10⁶ values with ±0, plus its cost;
+   5. the `u128` accumulator and its exact conversion to f64 (or pramana's `PmnU128`);
+   6. strategies as function pointer + context for the IPD;
+   7. JSON byte identity with serde_json on sangha's shapes: tuples, nested fixed arrays, `Option`, unit enums, the
+      `Opinion` newtype, the externally tagged `SanghaError`, `Vec<Vec<(usize, f64)>>`; and bayan reading exponents;
+   8. the error record and message rendering (P13), including Rust's f64 Display;
+   9. out-pointer and multi-return results, against the small-struct `Result` issue;
+   10. f64 hygiene on this toolchain (rasayan probe 12);
+   11. the manifest and `dist/sangha.cyr`, linked beside pramana's and rasayan's bundles: no duplicate names;
+   12. the scratch pool soak: 10⁶ calls of betweenness, `average_path_length`, Shapley and power iteration with zero
+       heap growth. It moves to the milestone that ports each.
+10. **File gaps upstream** found by the probes (§8). Draft them in `docs/development/issues/` for the maintainer to file.
+
+**M0 gate:**
+- `cyrius build` and `cyrius bench` run;
+- the harness runs on 0 modules with no warnings;
+- `lint`, `fmt --check` and `audit` are clean;
+- every reference-side check passes in CI's `reference` job.
+
+---
+
+## 5. Oracles and parity policy
+
+### 5.1 How a golden value is made
+
+- **Inputs:**
+  - edges: ±0, subnormals, the caps, NaN/±∞ for the guards, both sides of every branch;
+  - every 1.1.0 test case;
+  - seeded grids from a documented Python generator (rasayan's xorshift64*);
+  - bhava's call shapes.
+- **Outputs (`gen.py`):** a Python transcription of `rust-old/src`, in the source's operation order.
+  - Binary64 `+ − × ÷` (each correctly rounded).
+  - MPFR at 53 bits, round-to-nearest, for `exp`, `ln`, `expm1`, `log1p` and `pow`, through `mpfr.py`'s ctypes
+    binding.
+  - Python integers mod 2⁶⁴ for the `Lcg` and all counting.
+  - Known model traps (kimiya's handoff): `Fraction` loses a zero's sign, Python's division by zero raises, and
+    subnormal results can double-round.
+- **Second model (`validate.py`):** written separately. It has its own reader of the Rust text (comments and
+  everything after `#[cfg(test)]` stripped; pinned source snippets checked before use) and its own MPFR binding. It
+  recomputes every row. In kimiya's loop, the main session writes this model while an agent implements the module;
+  all but one of the disagreements that loop found were mistakes in the model, not the port. Two independent readings
+  that agree at 0 ulp are the proof.
+- **Accuracy report (`exact.py`):** the mathematically exact answer for every float row: `fractions` where the path is
+  rational, MPFR at 256 bits otherwise. It records each row's distance in ulps.
+  - The per-function maximum goes in `port-parity.md`, never as a gate.
+  - A large distance is a finding for 2.1.x, not a reason to change the port.
+- **Format 1** (rasayan `golden.py`):
+  - Rows are `fn ⇥ class ⇥ inputs ⇥ outputs ⇥ note` under a five-line header.
+  - The header carries the reference statement (MPFR version; "functional spec: … read as text").
+  - Tokens: `f:<16 hex>` (IEEE bits), `i:<dec>`, `e:Enum.Variant`, `s:<percent-encoded>`, `n:`, `E:Variant`,
+    `v:<len>` followed by its elements.
+- **The corpus is committed** (P3) with a 20 MB budget. `gen.py --check` regenerates it in memory, byte for byte.
+
+### 5.2 Classes
+
+| Class | Tolerance | sangha examples |
+|---|---|---|
+| **A, exact** | bit-identical; equal integers, codes and bytes | `Lcg` streams and seeded networks; degrees, edge counts, distributions, BFS distances and paths; Nash lists; plurality, Borda and Condorcet results; `majority_rule`, `folk_theorem_threshold`, `has_consensus`, `emotional_convergence`; stability status; merge/split; auction winners; error codes and messages; JSON documents; constants; power-iteration counts |
+| **B, arithmetic** | ≤ 2 ulp, expected 0 | `+ − × ÷ √` only: density, average degree, clustering, `average_path_length`, betweenness; Gini, Lorenz; wisdom (Mean, Median, TrimmedMean); echo chamber, Deffuant; logistic, SIR, SIS, R₀, herd immunity, endemic equilibrium; social proof, Bass; groupthink, collective intelligence; public goods, free rider, social optimum, efficiency; auction prices; the commons; Shapley, coalition value, core tolerance; reputation, betrayal, trust propagation; Hatfield, mood; the power-iteration estimate |
+| **C, transcendental** | **0 ulp** against the accurate value: correctly rounded primitives on both sides | `jury_theorem`, `social_loafing`, `conformity_threshold` (its boolean is A, its pressure term C), `trust_decay`, `repeated_game_discount` (all three branches) |
+| **D, iterative** | relative ≤ 1e-12 | only where an ADR names a path that cannot be transcribed bit for bit; none planned (P11) |
+| **T, trajectory** | the full state at every frame, bit for bit | `sir_trajectory`; multi-step Deffuant, Hatfield, mood and SIS scripts; IPD histories |
+
+- **A zero carries the reference's sign** in every class (P12).
+- **Never widen a class to make a row pass.** A failure is a port defect, an upstream defect (file it) or a spec defect
+  (do it right, with an ADR 005 row; P2).
+- **Reference-value tests travel with the code:**
+  - networks: lattice clustering 0.5, the square's betweenness 1/6, unchanged by a parallel edge; Barabási-Albert with
+    `m = 1` is a tree; the Watts-Strogatz rewiring rate at β = 0.3;
+  - games: the glove game's Shapley values and core; the tragedy's Nash point as a best response, and the social
+    optimum's welfare of 8,100; prisoner's dilemma Nash = (Defect, Defect);
+  - epidemics and voting: herd immunity 2/3 at R₀ = 3; a Condorcet cycle gives no winner; the jury probability rises
+    with size;
+  - signed trust: brute-force walk enumeration over 200 random graphs.
+- **Test branch points on both sides:**
+  - `SMALL_NEIGHBORHOOD` (16) and the 64-neighbour mask;
+  - `MAX_PLAYERS` (20);
+  - trim `n / 10` (n = 9, 10, 19, 20);
+  - the discount's 0.5 switch, `δ = 1`, and rounds at `i32::MAX ± 1`;
+  - the power iteration's convergence test and its shifted retry;
+  - `clamp01`'s NaN;
+  - the 10 % loafing floor;
+  - the core tolerance's three maxima;
+  - every guard on NaN, ±∞, ±0 and negatives.
+
+---
+
+## 6. Milestones
+
+**Every part ends with these gates:**
+- `cyrius build`;
+- `cyrius test` and `test --bounds` with no warnings;
+- the full corpus on ELF, PE and aarch64 via `scripts/gates.sh`;
+- `cyrius bench`, recorded against the Rust record;
+- `vet`, `lint`, `fmt --check`, `doc --check` and `audit`;
+- `coverage --exec` ≥ 80 %;
+- `fuzz --poison --bounds` on every reader of untrusted input (the JSON decoders, adjacency built from caller data);
+- `distlib --all` and `--check`; `deps --locked`;
+- **surface parity**: every Rust `pub fn` has a counterpart (`surface_parity.py`);
+- the Rust-test ledger: tests carry `# rust <file>: <test>` markers (`rust_test_ledger.py --check`);
+- the part's range-edge sweep (P5) and JSON codecs;
+- CHANGELOG, `state.md` and §10 below.
+
+| Milestone | Modules | Key work | Golden grid (minimum) |
+|---|---|---|---|
+| **M1 Foundation** (parts: errors; math + primitives; JSON; adjacency + pool + sort) | error, math, crmath, fmtf/json, adjacency, pool, sort, constants | `SNG_ERR_*` and the error record; the validators with 1.1.0's checks and messages; `sng_error_message`; the Rust-semantics helpers; the `Lcg`; `mean`; the vendored primitives with `cr_verify.py` at sangha's argument ranges; JSON writers and readers with the pre-pass; P8's adjacency and P9's pool and ownership | every validator over NaN, ±∞, ±0, negatives and edges; `Lcg` streams; primitives on dense sweeps; every JSON shape (probe 7) |
+| **M2 Scalar models** (M2a population, influence, group; M2b opinion, inequality, game_theory) | 6 small modules | SIR steps, logistic growth, R₀, herd immunity and `sir_trajectory` (class T); Bass; conformity (C); loafing (C); groupthink; the `Opinion` newtype and its reader; Deffuant; echo chamber; Gini and Lorenz on the sort stand-in; `PayoffMatrix`, Nash, the IPD with pointer strategies | grids and edges per function; bhava's influence and group shapes; trajectories at several `dt` |
+| **M3 Social networks** (M3a the type, reader, degree, density and distribution; M3b the generators; M3c clustering, BFS, paths and betweenness) | network | the adjacency in insertion order; the validated reader; Watts-Strogatz and Barabási-Albert class A; clustering's two paths; BFS with the unreached sentinel; the `u128` sum; Brandes skipping parallel edges | 1.1.0's three fingerprints; WS at β ∈ {0, 0.1, 0.3, 1}; BA `m = 1` trees; n up to 10⁴; malformed networks; parallel edges and self-loops; bhava's shapes; probe 12's soak |
+| **M4 Collective choice & coordination** (M4a collective, M4b coordination) | collective, coordination | ballots and `VoteResult` handles; plurality, Borda, Condorcet (flat n² matrix); wisdom (selection, P12a); jury (C); public goods; auctions; the commons (1.1.0 payoff); the discount (C, three branches); the folk theorem | ties; Condorcet cycles; n = 1; δ near 1 and both sides of the 0.5 switch; bhava's three wisdom shapes |
+| **M5 Coalitions & trust** (M5a coalition, M5b trust) | coalition, trust | `CoalitionGame` (2ⁿ, cap 20), the Shapley recurrence, core stability with the scaled tolerance, merge and split; `TrustNetwork` upsert and reader, decay (C), betrayal, reputation, signed propagation with layer dedup | a permutation brute force (n ≤ 8) in the model; the glove game; n = 20 timing; 200 random signed graphs; the layer-width bound; bhava's Shapley shape |
+| **M6 Contagion** (parts: steps and convergence; the threshold) | contagion | Hatfield (single pass), SIS, mood, convergence; power iteration with the shifted fallback and iteration counts | directed periodic matrices, the 3-cycle, star and ring spectra, a zero radius, negative weights refused; class T runs; bhava's five contagion shapes |
+| **M7 Release 2.0.0** | all | the ledger at 426 of 426; surface parity at 98 of 98; `docs/benchmarks-rust-v-cyrius.md` (39 twins, `\| Benchmark \| Rust 1.1.0 \| Cyrius 2.0.0 \| Cyrius / Rust \|`); the example as `docs/examples/basic.cyr` plus a gated `basic.expected` written by `gen.py`; `docs/guides/migration-2.0.md` for bhava (§3.3, P6 names); README and getting-started; `VERSION` 2.0.0; the CHANGELOG's 2.0.0 section | the full corpus green on ELF, PE and aarch64 |
+
+**Order:** M1 → M7.
+- M2's small modules exercise the harness on classes A, B, C and T before the large ones.
+- M3 brings the adjacency, the RNG and the pool's first heavy user.
+- M6 comes last because its tests and benches build their inputs with M3's generators.
+- M4 and M5 don't depend on M3 and could swap.
+- Each part is about one module or one family of functions, per CLAUDE.md's task sizing.
+
+---
+
+## 7. Rust → Cyrius mapping
+
+### 7.1 Math
+
+| Rust | Call sites | Cyrius | Class |
+|---|---|---|---|
+| `ln` (std `f64::ln`; libm `log` under `no_std`) | 4: `jury_theorem` (`Σ ln i`, `ln p`, `ln(1 − p)`), `social_loafing` | `_sng_cr_ln` | C |
+| `exp` | 3: `jury_theorem` (per term), `conformity_threshold`, `trust_decay` | `_sng_cr_exp` | C |
+| `exp_m1` | 1: `repeated_game_discount` | `_sng_cr_expm1` | C |
+| `ln_1p` | 1: `repeated_game_discount` | `_sng_cr_log1p` | C |
+| `powi` | 1: `repeated_game_discount` (`δⁿ`, n ≤ i32::MAX) | `_sng_cr_pow(δ, n)` (P4, ADR 005 row 8) | C |
+| `sqrt` (libm `sqrt` under `no_std`) | 3: `contagion_threshold` (`1/√n` twice, the norm) | builtin `f64_sqrt` (IEEE) | B |
+| `f64::midpoint` | 1: the Median | `_sng_midpoint`, Rust 1.100's branches transcribed | B |
+| `min` / `max` / `clamp`, `clamp01`, `fold(…, f64::max)` | 4 / 15 (3 on `usize`) / 11, 2, 3 | `_sng_min` / `_sng_max` / `_sng_clamp` (Rust NaN rules, P12b zeros) | A |
+| `is_finite` | 8, plus the validators | `_sng_is_finite` (bit test) | A |
+| `abs` | 12 | builtin `f64_abs` | A |
+| `total_cmp` sort and select; `sort_unstable` on `usize` | 1 + 3; 2 | the sort stand-in (§1.2 row 8) | A |
+| `as f64` from counts | 36 | `f64_from` (round to nearest even) | A |
+| `wrapping_mul` / `wrapping_add`, `>> 11`, `>> 33` | the `Lcg` | native `*`, `+`, `>>` | A |
+| `try_reserve_exact`, sizes | 4, plus the checked products | `fl_alloc` returning 0 → `SNG_ERR_OUT_OF_MEMORY`; `_sng_mul_ok` | A |
+
+### 7.2 Libraries
+
+| Rust | Cyrius |
+|---|---|
+| `serde` + `serde_json` | hand-written codecs: bayan value tree plus the pre-pass (read); `str_builder` plus vendored fmtf (write) (P7) |
+| `thiserror` | `SNG_ERR_*`, `sng_error_name`/`_message` (P13) |
+| `libm` (the `no_std` shim) | vendored correctly rounded primitives (P4) |
+| `criterion` | `cyrius bench` `.bcyr`, every Rust benchmark twinned |
+| `serde_json` in tests | JSON rows in the corpus |
+
+### 7.3 Types and idioms
+
+| Rust | Cyrius |
+|---|---|
+| plain-data structs (`SirState`, `SisState`, `EmotionalState`, `HatfieldConfig`, `PublicGoodsGame`, `TragedyOfCommons`, `AuctionResult`, `ReputationScore`, `TrustRelation`, `NashEquilibrium`, `PayoffMatrix`) | `Sng<Type>` structs with typed f64 fields; `sng_<type>_new(&out, …)` → code |
+| types that own `Vec`s | freelist-owned handles with `_drop` (ADR 005 row 4) |
+| `Opinion(f64)` newtype | an f64 plus a validating reader (a bare JSON number) |
+| `[[(f64, f64); 2]; 2]` | eight consecutive f64 fields, row-major |
+| `(f64, f64)` returns | declared multi-return `: (f64, f64)` |
+| `&[T]` slices | `(ptr, len)` pairs |
+| `Vec<Vec<(usize, f64)>>` | `SngAdjacency` (P8) |
+| `usize` | i64 (ADR 005 row 5) |
+| `u64` seed | an i64 bit pattern |
+| `u128` accumulator | a `u128` local (probe 5) |
+| `Option`, `Result` | ADR 005 rows 1–2 |
+| generic `FnMut` | function pointer + context |
+| `#[must_use]`, `#[inline]` | `#must_use`, `#pure`; inlining is the compiler's (never put an attribute before a `var`) |
+
+---
+
+## 8. Upstream (file at M0, then as found)
+
+A ledger, as pramana does it (§10 there, ADR 008). Its columns: `| # | Status | stand-in | Gap | Upstream request |
+Converts to | Parity rows to re-run |`. `scripts/upstream_ledger.py --check` runs in the gates. Each stand-in carries an
+`UPSTREAM(Ln)` note and converts when the library ships, with its parity rows re-run.
+
+Expected rows (confirm each at 6.7.18 and link the existing issue where one is open):
+- **L1:** a shared correctly rounded math module. sangha would be the next private copy after impetus, kimiya, ushma,
+  rasayan and pramana. It needs public `expm1`, `log1p`, `pow`, `is_finite`, `is_nan` and the NaN/INF/EPSILON
+  constants.
+- **L2:** Rust-compatible `f64_min`/`f64_max` (NaN and ±0).
+- **L3:** an f64 slice sort and select, with a total order and a stable form.
+- **L4:** non-aborting `vec` verbs and a `vec_free`; `str_builder` growth that frees.
+- **L5:** a scoped or caller-supplied allocator for library calls.
+- **L6:** checked integer arithmetic that returns a flag.
+- **L7:** f64 exponent literals.
+- **L8:** `f64_parse_n` exponent digits.
+- **L9:** `#derive(Serialize)` shapes (u64, arrays, tagged variants).
+- **L10:** an unsigned divide and compare.
+
+Vendored-source `--check`s report "unverified" in CI, where the sibling repos are absent (pramana roadmap).
+
+---
+
+## 9. After 2.0.0
+
+The roadmap holds the post-port work by release.
+- **2.0.x** changes no API:
+  - retire `rust-old/`, after carrying over the architecture overview and the bench baseline;
+  - bhava's move to 2.0;
+  - the upstream conversions (§8);
+  - performance and docs.
+- **2.1.x:** the 1.1.0 "Known model limitations", each as its own decision:
+  - distrust propagation (Guha, Kumar, Raghavan & Tomkins 2004 one-step distrust);
+  - `jury_theorem` for `p ≤ 0.5`;
+  - herd immunity clamped at 0 for R₀ < 1;
+  - β = 0 / γ = 0 as valid degenerate models;
+  - partition checks for `CoalitionStructure`;
+  - a parallel-edge policy;
+  - Watts-Strogatz's marker array;
+  - Latané's social impact `I ∝ Nᵗ`;
+  - the exact-distance report's findings, including correctly rounded means (P12).
+- **2.2.x onward:** the 1.x roadmap's open items:
+  - `betweenness_centrality_all`, Erdős–Rényi, Louvain communities, SEIR, the voter model, evolutionary games, approval
+    and instant-runoff voting;
+  - directed and temporal networks, Schelling, Axelrod, power-law fitting, motifs;
+  - pramana (now Cyrius) for statistics, in place of the retired Rust `pramana`/`hisab` features.
+
+---
+
+## 10. Tracking
+
+| Milestone | Status | Golden rows | Reference tests | Benches | Notes |
+|---|---|---|---|---|---|
+| M0 Prep + scaffold | ⏳ waiting for P1–P13 | — | — | Rust record to re-run quietly at `1.1.0` | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
+| M1 Foundation | ⏳ | — | 0 of 18 (error 11, math 7) | — | |
+| M2 Scalar models | ⏳ | — | 0 of 109 unit (+ integration rows) | — | |
+| M3 Social networks | ⏳ | — | 0 of 62 unit | — | |
+| M4 Collective & coordination | ⏳ | — | 0 of 105 unit | — | |
+| M5 Coalitions & trust | ⏳ | — | 0 of 71 unit | — | |
+| M6 Contagion | ⏳ | — | 0 of 46 unit | — | |
+| M7 Release 2.0.0 | ⏳ | — | 0 of 426 (411 unit, 14 integration, 1 doc) | 0 of 39 twins | |
