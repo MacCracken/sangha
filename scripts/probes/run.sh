@@ -14,6 +14,7 @@
 #   p4_sort       f64 total-order sort and select, integer sort   reference
 #   p5_u128       u128 sums and their conversion to f64           reference
 #   p6_strategies the IPD with strategies as fn pointer + context  reference
+#   p7_json       serde_json's bytes for every serde type; reads    reference (it writes build/probes/p7_*.tsv too)
 #   p8_messages   the error record, 1.1.0's messages, Display      reference (the probe reads the reference's inputs)
 #   p9_results    Result payloads, multi-value returns, structs    self-checking
 #   p11_bundle    the library files with the manifest's stdlib     self-checking
@@ -29,7 +30,7 @@ OUT=build/probes
 mkdir -p "$OUT"
 FAILED=()
 
-for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128 p6_strategies p8_messages p9_results p11_bundle; do
+for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128 p6_strategies p7_json p8_messages p9_results p11_bundle; do
     ref=0
     if [ -f "scripts/probes/$p.py" ]; then
         ref=1

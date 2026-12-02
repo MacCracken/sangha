@@ -268,8 +268,10 @@ ADR-005's row 1 is amended accordingly.
 **The field-store miscompile reproduces at 6.7.18** (recorded, not gated): `a = half(b)` stores `b`, not `half(b)`.
 The workaround (bind the call to a local first) is checked and correct, so CLAUDE.md's rule stands.
 
-`Result` compiled although `result` wasn't in `[deps] stdlib`. That is the open issue
-`unlisted-stdlib-include-resolves-from-the-toolchain`, and `result` is now listed.
+`Result` compiled although `result` wasn't in `[deps] stdlib`, because `io` (listed) includes `lib/result.cyr`, which
+`cyrius deps` had vendored and locked since part 1. *Corrected at part 3c:* part 3b's write-up blamed the open issue
+`unlisted-stdlib-include-resolves-from-the-toolchain`; that was wrong, nothing resolved from the toolchain. `result` is
+listed now anyway, as the code calls it directly.
 
 ### Probe 10: f64 hygiene (`p10_f64_hygiene.cyr`, rasayan's probe 12)
 
@@ -291,3 +293,62 @@ A first run read no stdlib at all, because `~/.cyrius/current` is a file holding
 sanity check caught it (`fl_alloc` was not found), and the path is now `~/.cyrius/lib`; the plan's header is
 corrected too. `p11_bundle.cyr` compiles `src/constants.cyr` and `src/fmtf.cyr` with every stdlib module the
 manifest lists: warning-free, its values as generated, on three targets.
+
+## 6. Probe 7, JSON, and the upstream drafts (M0 step 9 and step 10, part 3c, 2026-12-02)
+
+### Probe 7: serde_json's bytes, and reading them back (`p7_json.cyr`, reference `p7_json.py`)
+
+The reference reads every serde type from `rust-old/src` as text:
+- the 20 structs' fields in order (with a bracket-aware splitter for `Vec<Vec<(usize, f64)>>` and
+  `[[(f64, f64); 2]; 2]`);
+- the `Opinion` newtype;
+- the 4 unit enums;
+- `SanghaError`'s 4 newtype variants.
+
+It writes 40 seeded documents per type (1,040), as serde_json 1.0.154 writes them. The values cover:
+- specials (±0, ±∞, NaN, the subnormals, MAX, the form thresholds `1e-5`, `1e15`, `1e16`, 2⁻²⁵);
+- random bit patterns, and usizes up to 2⁶³ − 1;
+- strings with every escape, DEL and non-ASCII.
+
+For each document, the probe:
+- **writes it from its leaves** through the pieces ADR-007's codecs are made of: fmtf's `_sng_fmt_f64_json`, the
+  stdlib's `str_builder_add_json_str` escaper, integers, `null`, and unit variants as strings;
+- **parses serde_json's bytes with bayan** and walks the tree against the leaves.
+
+Results, the same on x86_64, aarch64 and PE:
+- **every document written byte-identical, and every one read back exactly, for all 26 types**;
+- the stdlib escaper matches serde_json's (`\b \f \n \r \t`, other controls as lowercase `\u00xx`; DEL and non-ASCII
+  verbatim), so the port needs no escaper of its own.
+
+**Number texts.** 44 tricky texts were parsed alone, against Python's correctly rounded `float`. Two differed at first,
+both bayan gaps that rasayan and pramana have recorded:
+- the integer `-0` read as +0, where serde_json gives −0.0;
+- `123456789012345678901234567890` refused, where serde_json reads `1.2345678901234568e29`.
+
+pramana's pre-pass (`_pmn_json_lift`, its ledger L11), cut to what sangha's readers need, closes both: `-0` and any
+integer of 2⁶³ or more get `.0` appended before bayan parses. With it all 44 are identical:
+- the subnormal and normal boundary cases (`5e-324`, `2.4703282292062327e-324`, `2.2250738585072011e-308`);
+- `1.7976931348623158e308`;
+- a 61-digit π;
+- `1e±1000000`.
+
+The pre-pass is the readers' stand-in (ADR-007), recorded in the §8 ledger, with an addendum drafted for bayan.
+`bayan` is now in `[deps] stdlib` (42 deps locked).
+
+### Step 10: the upstream drafts (`docs/development/issues/`)
+
+Two new issues and seven addenda, none filed (the maintainer files them).
+- **New (cyrius feature requests):**
+  - checked arithmetic that reports overflow instead of exiting (probe 3);
+  - a u128 → f64 conversion (probe 5).
+- **Addenda:**
+  - cyrius, `f64_min`/`f64_max` (probe 1, with the ±0 case);
+  - cyrius, no stable sort (probe 4: a total-order slice sort, and the stand-in's 610 ms);
+  - cyrius, `vec` aborts (probes 2–3);
+  - cyrius, `cyrius port` overwriting project docs (also `docs/adr/README.md` and `template.md`);
+  - cyrius, the field-store miscompile (still reproduces);
+  - ganita, the correctly rounded tier (sangha would be the seventh private copy);
+  - bayan, the integer gaps (probe 7).
+
+Each target's open and archived issues were searched first, and every addendum's issue is open with no sangha
+section.

@@ -60,3 +60,18 @@ doubles.
   types, and the bytes would differ from 1.x's.
 - **bayan's printer.** Rejected: not shortest, so the bytes differ from serde_json's on about 5 % of doubles
   (rasayan's count).
+
+## Amendment, 2026-12-02 (M0 part 3c): probe 7
+
+Probe 7 (`port-parity.md` §6) reads every serde type from the Rust text: 20 structs, `Opinion`, 4 unit enums and
+`SanghaError`. It writes 1,040 seeded documents from the pieces this ADR names: fmtf's serde_json form, the stdlib's
+`str_builder_add_json_str`, integers, `null`, and unit variants as strings. Every document is byte-identical to
+serde_json 1.0.154's, and every one reads back exactly through bayan's tree, on x86_64, aarch64 and PE.
+
+The stdlib's escaper is serde_json's, so the codecs use it directly.
+
+bayan's two integer gaps, `-0` read as +0 and integers ≥ 2⁶³ refused, are closed by the text pre-pass this ADR names.
+It is cut to what sangha needs: `-0` and any integer of 2⁶³ or more get `.0`, so an f64 reader gets serde_json's value
+and a usize reader refuses as ADR-005 row 5 requires. With it, 44 hard number texts read correctly rounded. Ledger row
+L7; an addendum is drafted for bayan.
+

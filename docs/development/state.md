@@ -29,8 +29,9 @@ all"); ADR-004 records them.
 | M0 step 6 — generated constants | ✅ part 2b: `src/constants.cyr` from `gen.py` (8 `const` items, 10 inline literals from pinned snippets, every exponent-notation literal proved pinned); `validate.py` reads it back under its own name table; golden `constants` 18 rows |
 | M0 step 7 — parity harness | ✅ part 2b: `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr` (rasayan's); 1,087 rows ok, 0 failed, 23,711 pending (LCG and math until M1), identical on x86_64 ELF, `--bounds`, aarch64 and PE; `overflow` in `[test] stdlib` (29 deps locked) |
 | M0 step 8 — gates and baselines | ✅ part 3a: `scripts/gates.sh` (rasayan's six stages): every step exits 0 in 80 s; six SKIPs name their milestone; the parity summary is one line on ELF, `--bounds`, PE and aarch64 |
-| M0 step 9 — probes | 🟡 part 3a: probes 2 (per-node arrays chosen, ADR-008 amended), 3 (checked sizes, the counted fault-injectable allocator), 4 (total-order sort and select), 5 (two-word u128 and its conversion); `freelist` in `[deps] stdlib`. Part 3b: probes 6 (strategies as fn pointer + context), 8 (the error record and messages; `src/fmtf.cyr` vendored; ADR-005 amended), 9 (result shapes; ADR-005 amended), 10 (f64 hygiene), 11 (names and the bundle); `result` in `[deps] stdlib`. All green on three targets. Part 3c: probe 7 (JSON) |
-| M0 step 10 — upstream drafts | ⏳ part 3c |
+| M0 step 9 — probes | ✅ part 3a: probes 2 (per-node arrays chosen, ADR-008 amended), 3 (checked sizes, the counted fault-injectable allocator), 4 (total-order sort and select), 5 (two-word u128 and its conversion); `freelist` in `[deps] stdlib`. Part 3b: probes 6 (strategies as fn pointer + context), 8 (the error record and messages; `src/fmtf.cyr` vendored; ADR-005 amended), 9 (result shapes; ADR-005 amended), 10 (f64 hygiene), 11 (names and the bundle); `result` in `[deps] stdlib`. All green on three targets. Part 3c: probe 7 (1,040 documents of the 26 serde types byte-identical to serde_json and read back exactly; 44 number texts correctly rounded after the bayan pre-pass); `bayan` in `[deps] stdlib` (42 deps locked) |
+| M0 step 10 — upstream drafts | ✅ part 3c: `docs/development/issues/` (2 new, 7 addenda; none filed: the maintainer files them); the port plan's §8 ledger, L1–L9 |
+| **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end. Next: **M1, the foundation** (error, math, crmath, JSON, adjacency, pool, sort) |
 | M1–M7 | ⏳ |
 
 ## Source
@@ -60,8 +61,8 @@ Nothing ported yet. `src/constants.cyr` is generated (M0 part 2b); `src/main.cyr
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probes 1–6 and 8–11 on three targets
-  (`scripts/probes/run.sh`, 56 s); `bash scripts/gates.sh` runs everything (82 s).
+- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probes 1–11 on three targets
+  (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
 - Golden corpus: 24,798 rows in 3 modules (`constants`, `lcg`, `math`). The parity harness (`tests/parity.tcyr`)
   replays them: 1,087 ok (every constant, `sqrt` and `abs`), 0 failed, 23,711 pending until M1.
 

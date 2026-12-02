@@ -1,0 +1,523 @@
+# Probe 7 (port plan §4 step 9, P7, ADR-007): sangha's serde shapes written as serde_json 1.0.154 writes them, and
+# read back with bayan, against scripts/probes/p7_json.py.
+#
+#   python3 -I -B scripts/probes/p7_json.py > build/probes/p7_json.ref     # writes build/probes/p7_*.tsv
+#   cyrius build scripts/probes/p7_json.cyr build/probes/p7_json && ./build/probes/p7_json
+#
+# Reads the reference's build/probes/p7_docs.tsv: each document's value as serde's derive walks it (the leaves) and
+# serde_json's bytes for it. For every document:
+# - writes it from the leaves, through the pieces the port's codecs (ADR-007) are made of: `_sng_fmt_f64_json` (the
+#   vendored fmtf: zmij's shortest digits, `null` for NaN and ±inf), the stdlib's JSON string escaper
+#   (`str_builder_add_json_str`), integers, `null`, unit variants as strings, and object and array punctuation. The
+#   bytes must be serde_json's;
+# - parses serde_json's bytes with bayan, after the pre-pass below, and walks the tree against the leaves: every key in
+#   order, every f64 bit for bit (a non-finite one as `null`), every integer, string and variant.
+# Then parses each number text of build/probes/p7_floats.tsv alone and prints its bits, against Python's correctly
+# rounded `float`. Lines starting "= " are compared with the reference; "p7: " lines explain a difference.
+
+include "src/fmtf.cyr"
+
+# Print a C string.
+fn p7_s(t) {
+    print(t, strlen(t));
+    return 0;
+}
+
+# End a line.
+fn p7_nl() {
+    print("\n", 1);
+    return 0;
+}
+
+# Print a non-negative integer in decimal.
+fn p7_dec(n) {
+    var buf[24];
+    var k = 23;
+    if (n == 0) {
+        store8(&buf + k, 48);
+        k = k - 1;
+    }
+    while (n > 0) {
+        store8(&buf + k, 48 + n % 10);
+        k = k - 1;
+        n = n / 10;
+    }
+    print(&buf + k + 1, 23 - k);
+    return 0;
+}
+
+var _p7_hexd = "0123456789abcdef";
+
+# Print a 64-bit word as 16 lowercase hex digits.
+fn p7_hex16(w) {
+    var buf[16];
+    var k = 15;
+    while (k >= 0) {
+        store8(&buf + k, load8(_p7_hexd + (w & 15)));
+        w = w >> 4;
+        k = k - 1;
+    }
+    print(&buf, 16);
+    return 0;
+}
+
+# The value of one lowercase hex digit, or -1.
+fn p7_hexv(c) {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return 0 - 1;
+}
+
+# The word written as 16 hex digits at p.
+fn p7_hexword(p) {
+    var w = 0;
+    var k = 0;
+    while (k < 16) {
+        w = (w << 4) | p7_hexv(load8(p + k));
+        k = k + 1;
+    }
+    return w;
+}
+
+# The unsigned decimal at [p, p + n) (below 2^63 here).
+fn p7_decval(p, n) {
+    var v = 0;
+    var k = 0;
+    while (k < n) {
+        v = v * 10 + (load8(p + k) - 48);
+        k = k + 1;
+    }
+    return v;
+}
+
+# Decodes the hex string at [p, p + n) into buf; returns the byte count.
+fn p7_unhex(p, n, buf) {
+    var k = 0;
+    while (k + 1 < n) {
+        store8(buf + k / 2, p7_hexv(load8(p + k)) * 16 + p7_hexv(load8(p + k + 1)));
+        k = k + 2;
+    }
+    return n / 2;
+}
+
+# ── the leaves: one token at a time ──
+
+var _p7_lp = 0;
+var _p7_ll = 0;
+var _p7_li = 0;
+var _p7_ts = 0;
+var _p7_tl = 0;
+
+# The next token into (_p7_ts, _p7_tl); 0 at the end.
+fn p7_next() {
+    if (_p7_li >= _p7_ll) { return 0; }
+    var s = _p7_li;
+    var e = s;
+    while (e < _p7_ll && load8(_p7_lp + e) != 32) { e = e + 1; }
+    _p7_ts = _p7_lp + s;
+    _p7_tl = e - s;
+    _p7_li = e + 1;
+    return 1;
+}
+
+# The first byte of the next token without taking it, or 0 at the end.
+fn p7_peek() {
+    if (_p7_li >= _p7_ll) { return 0; }
+    return load8(_p7_lp + _p7_li);
+}
+
+var _p7_sbuf = 0;
+
+# Appends the token's string (`s:<hex>`) as a JSON string, through the stdlib's escaper.
+fn p7_put_str(sb) {
+    var n = p7_unhex(_p7_ts + 2, _p7_tl - 2, _p7_sbuf);
+    var cell[16];
+    store64(&cell, _p7_sbuf);
+    store64(&cell + 8, n);
+    str_builder_add_json_str(sb, &cell);
+    return 0;
+}
+
+# ── the writer ──
+
+var _p7_lk: i64[64];
+var _p7_lc: i64[64];
+var _p7_depth = 0;
+var _p7_after_key = 0;
+
+# Before a value: a comma between array elements (none after an object key).
+fn p7_value_prefix(sb) {
+    if (_p7_after_key == 1) {
+        _p7_after_key = 0;
+        return 0;
+    }
+    if (_p7_depth > 0 && _p7_lk[_p7_depth] == 2) {
+        if (_p7_lc[_p7_depth] > 0) { str_builder_putc(sb, 44); }
+        _p7_lc[_p7_depth] = _p7_lc[_p7_depth] + 1;
+    }
+    return 0;
+}
+
+# Writes the document the leaves at [p, p + n) describe.
+fn p7_write(sb, p, n) {
+    _p7_lp = p;
+    _p7_ll = n;
+    _p7_li = 0;
+    _p7_depth = 0;
+    _p7_after_key = 0;
+    while (p7_next() == 1) {
+        var c = load8(_p7_ts);
+        if (c == 123 || c == 91) {
+            p7_value_prefix(sb);
+            str_builder_putc(sb, c);
+            _p7_depth = _p7_depth + 1;
+            if (c == 123) { _p7_lk[_p7_depth] = 1; } else { _p7_lk[_p7_depth] = 2; }
+            _p7_lc[_p7_depth] = 0;
+        } elif (c == 125 || c == 93) {
+            str_builder_putc(sb, c);
+            _p7_depth = _p7_depth - 1;
+        } elif (c == 107) {
+            if (_p7_lc[_p7_depth] > 0) { str_builder_putc(sb, 44); }
+            _p7_lc[_p7_depth] = _p7_lc[_p7_depth] + 1;
+            str_builder_putc(sb, 34);
+            var k = 2;
+            while (k < _p7_tl) {
+                str_builder_putc(sb, load8(_p7_ts + k));
+                k = k + 1;
+            }
+            str_builder_putc(sb, 34);
+            str_builder_putc(sb, 58);
+            _p7_after_key = 1;
+        } elif (c == 102) {
+            p7_value_prefix(sb);
+            var x: f64 = 0.0;
+            store64(&x, p7_hexword(_p7_ts + 2));
+            _sng_fmt_f64_json(sb, x);
+        } elif (c == 117) {
+            p7_value_prefix(sb);
+            str_builder_add_int(sb, p7_decval(_p7_ts + 2, _p7_tl - 2));
+        } elif (c == 110) {
+            p7_value_prefix(sb);
+            str_builder_add_cstr(sb, "null");
+        } elif (c == 101) {
+            p7_value_prefix(sb);
+            str_builder_putc(sb, 34);
+            var j = 2;
+            while (j < _p7_tl) {
+                str_builder_putc(sb, load8(_p7_ts + j));
+                j = j + 1;
+            }
+            str_builder_putc(sb, 34);
+        } elif (c == 115) {
+            p7_value_prefix(sb);
+            p7_put_str(sb);
+        }
+    }
+    return 0;
+}
+
+# ── the pre-pass (pramana's L11 stand-in, cut to what sangha's readers need) ──
+# bayan's tree reads the integer `-0` as +0 and refuses an integer at or above 2^63; serde_json reads `-0` as -0.0
+# into an f64 and a large integer as its correctly rounded double. Before parsing, every integer token (no `.`, `e`
+# or `E`) that is `-0` or has a magnitude of 2^63 or more gets `.0` appended, so bayan reads it as a float. A usize
+# reader then refuses it, as ADR-005 row 5 refuses any count of 2^63 or more. Strings are copied untouched.
+
+# 1 when the n digits at p (no leading zero) are at most 9223372036854775807's.
+fn p7_fits_i64(p, n) {
+    if (n < 19) { return 1; }
+    if (n > 19) { return 0; }
+    var bound = "9223372036854775807";
+    var k = 0;
+    while (k < 19) {
+        var a = load8(p + k);
+        var b = load8(bound + k);
+        if (a < b) { return 1; }
+        if (a > b) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Rewrites src[0, n) into dst (room for 2n + 32 bytes); returns the new length.
+fn p7_lift(src, n, dst) {
+    var i = 0;
+    var o = 0;
+    var in_str = 0;
+    while (i < n) {
+        var c = load8(src + i);
+        if (in_str == 1) {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+            if (c == 92 && i < n) {
+                store8(dst + o, load8(src + i));
+                o = o + 1;
+                i = i + 1;
+            } elif (c == 34) {
+                in_str = 0;
+            }
+        } elif (c == 34) {
+            in_str = 1;
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var s = i;
+            var is_int = 1;
+            while (i < n) {
+                var d = load8(src + i);
+                if (d == 46 || d == 101 || d == 69) { is_int = 0; }
+                if ((d >= 48 && d <= 57) || d == 45 || d == 43 || d == 46 || d == 101 || d == 69) {
+                    i = i + 1;
+                } else {
+                    break;
+                }
+            }
+            var k = s;
+            while (k < i) {
+                store8(dst + o, load8(src + k));
+                o = o + 1;
+                k = k + 1;
+            }
+            if (is_int == 1) {
+                var ds = s;
+                if (load8(src + s) == 45) { ds = s + 1; }
+                var neg_zero = 0;
+                if (ds == s + 1 && i - ds == 1 && load8(src + ds) == 48) { neg_zero = 1; }
+                if (neg_zero == 1 || p7_fits_i64(src + ds, i - ds) == 0) {
+                    store8(dst + o, 46);
+                    store8(dst + o + 1, 48);
+                    o = o + 2;
+                }
+            }
+        } else {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    return o;
+}
+
+var _p7_lbuf = 0;
+
+# bayan's tree of src[0, n) after the pre-pass.
+fn p7_parse(src, n) {
+    var m = p7_lift(src, n, _p7_lbuf);
+    return bayan_json_v_parse_buf(_p7_lbuf, m);
+}
+
+# ── the reader check ──
+
+# 1 when the Str at sp holds exactly the n bytes at q.
+fn p7_str_is(sp, q, n) {
+    if (sp == 0) { return 0; }
+    if (load64(sp + 8) != n) { return 0; }
+    if (n == 0) { return 1; }
+    return memeq(load64(sp), q, n);
+}
+
+# 1 when bayan's node matches the next value of the leaves (recursively), else 0.
+fn p7_walk(node) {
+    if (p7_next() == 0 || node == 0) { return 0; }
+    var c = load8(_p7_ts);
+    var tag = load64(node);
+    if (c == 123) {
+        if (tag != 6) { return 0; }
+        var i = 0;
+        while (p7_peek() == 107) {
+            p7_next();
+            if (p7_str_is(bayan_json_v_obj_key(node, i), _p7_ts + 2, _p7_tl - 2) != 1) { return 0; }
+            if (p7_walk(bayan_json_v_obj_val(node, i)) != 1) { return 0; }
+            i = i + 1;
+        }
+        p7_next();
+        if (i != bayan_json_v_obj_len(node)) { return 0; }
+        return 1;
+    }
+    if (c == 91) {
+        if (tag != 5) { return 0; }
+        var j = 0;
+        while (p7_peek() != 93) {
+            if (p7_walk(bayan_json_v_arr_get(node, j)) != 1) { return 0; }
+            j = j + 1;
+        }
+        p7_next();
+        if (j != bayan_json_v_arr_len(node)) { return 0; }
+        return 1;
+    }
+    if (c == 102) {
+        var w = p7_hexword(_p7_ts + 2);
+        if ((w & 0x7FF0000000000000) == 0x7FF0000000000000) {
+            if (tag == 0) { return 1; }
+            return 0;
+        }
+        if (tag != 3 && tag != 2) { return 0; }
+        if (bayan_json_v_float(node) == w) { return 1; }
+        return 0;
+    }
+    if (c == 117) {
+        if (tag != 2) { return 0; }
+        if (bayan_json_v_int(node) == p7_decval(_p7_ts + 2, _p7_tl - 2)) { return 1; }
+        return 0;
+    }
+    if (c == 110) {
+        if (tag == 0) { return 1; }
+        return 0;
+    }
+    if (c == 101) {
+        if (tag != 4) { return 0; }
+        return p7_str_is(bayan_json_v_str(node), _p7_ts + 2, _p7_tl - 2);
+    }
+    if (c == 115) {
+        if (tag != 4) { return 0; }
+        var n = p7_unhex(_p7_ts + 2, _p7_tl - 2, _p7_sbuf);
+        return p7_str_is(bayan_json_v_str(node), _p7_sbuf, n);
+    }
+    return 0;
+}
+
+# ── the documents ──
+
+var _p7_type_p = 0;
+var _p7_type_l = 0;
+var _p7_n = 0;
+var _p7_wbad = 0;
+var _p7_rbad = 0;
+var _p7_bad = 0;
+
+# Prints the two summary lines of the type just finished.
+fn p7_type_done() {
+    if (_p7_n == 0) { return 0; }
+    p7_s("= write ");
+    print(_p7_type_p, _p7_type_l);
+    p7_s(" ");
+    p7_dec(_p7_n);
+    if (_p7_wbad == 0) { p7_s(" identical"); } else { p7_s(" "); p7_dec(_p7_wbad); p7_s(" differ"); }
+    p7_nl();
+    p7_s("= read ");
+    print(_p7_type_p, _p7_type_l);
+    p7_s(" ");
+    p7_dec(_p7_n);
+    if (_p7_rbad == 0) { p7_s(" exact"); } else { p7_s(" "); p7_dec(_p7_rbad); p7_s(" differ"); }
+    p7_nl();
+    _p7_bad = _p7_bad + _p7_wbad + _p7_rbad;
+    return 0;
+}
+
+# The index of byte c in [p + from, p + end), or end.
+fn p7_find(p, from, end, c) {
+    var k = from;
+    while (k < end && load8(p + k) != c) { k = k + 1; }
+    return k;
+}
+
+# Every document of p7_docs.tsv: written from its leaves and read back.
+fn p7_docs() {
+    var lenw[8];
+    var buf = file_read_whole("build/probes/p7_docs.tsv", &lenw);
+    if (buf == 0) {
+        p7_s("p7: cannot read build/probes/p7_docs.tsv (run scripts/probes/p7_json.py first)");
+        p7_nl();
+        return 1;
+    }
+    var len = load64(&lenw);
+    var line = 0;
+    while (line < len) {
+        var eol = p7_find(buf, line, len, 10);
+        var t1 = p7_find(buf, line, eol, 9);
+        var t2 = p7_find(buf, t1 + 1, eol, 9);
+        var t3 = p7_find(buf, t2 + 1, eol, 9);
+        if (t3 < eol) {
+            var tl = t1 - line;
+            if (tl != _p7_type_l || memeq(buf + line, _p7_type_p, tl) != 1) {
+                p7_type_done();
+                _p7_type_p = buf + line;
+                _p7_type_l = tl;
+                _p7_n = 0;
+                _p7_wbad = 0;
+                _p7_rbad = 0;
+            }
+            _p7_n = _p7_n + 1;
+            var jp = buf + t3 + 1;
+            var jl = eol - t3 - 1;
+            var sb = str_builder_new();
+            p7_write(sb, buf + t2 + 1, t3 - t2 - 1);
+            var got = str_builder_build(sb);
+            if (str_len(got) != jl || memeq(str_data(got), jp, jl) != 1) {
+                _p7_wbad = _p7_wbad + 1;
+                if (_p7_wbad <= 3) {
+                    p7_s("p7: write ");
+                    print(buf + line, t2 - line);
+                    p7_s(": got ");
+                    print(str_data(got), str_len(got));
+                    p7_s("  want ");
+                    print(jp, jl);
+                    p7_nl();
+                }
+            }
+            var root = p7_parse(jp, jl);
+            _p7_lp = buf + t2 + 1;
+            _p7_ll = t3 - t2 - 1;
+            _p7_li = 0;
+            if (p7_walk(root) != 1 || _p7_li < _p7_ll) {
+                _p7_rbad = _p7_rbad + 1;
+                if (_p7_rbad <= 3) {
+                    p7_s("p7: read ");
+                    print(buf + line, t2 - line);
+                    p7_s(": ");
+                    print(jp, jl);
+                    p7_nl();
+                }
+            }
+        }
+        line = eol + 1;
+    }
+    p7_type_done();
+    return 0;
+}
+
+# Every number text of p7_floats.tsv, parsed alone: "= float <k> <bits>" or "= float <k> refused".
+fn p7_floats() {
+    var lenw[8];
+    var buf = file_read_whole("build/probes/p7_floats.tsv", &lenw);
+    if (buf == 0) { return 1; }
+    var len = load64(&lenw);
+    var line = 0;
+    var k = 0;
+    while (line < len) {
+        var eol = p7_find(buf, line, len, 10);
+        var t1 = p7_find(buf, line, eol, 9);
+        var t2 = p7_find(buf, t1 + 1, eol, 9);
+        if (t2 < eol) {
+            var node = p7_parse(buf + t1 + 1, t2 - t1 - 1);
+            p7_s("= float ");
+            p7_dec(k);
+            p7_s(" ");
+            if (node == 0 || (load64(node) != 3 && load64(node) != 2)) {
+                p7_s("refused");
+            } else {
+                p7_hex16(bayan_json_v_float(node));
+            }
+            p7_nl();
+            k = k + 1;
+        }
+        line = eol + 1;
+    }
+    return 0;
+}
+
+# Everything; the done line marks a complete run.
+fn main() {
+    alloc_init();
+    _p7_sbuf = alloc(4096);
+    _p7_lbuf = alloc(65536);
+    if (p7_docs() != 0) { return 1; }
+    if (p7_floats() != 0) { return 1; }
+    p7_s("p7_json: done");
+    p7_nl();
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

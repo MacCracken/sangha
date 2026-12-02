@@ -35,6 +35,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 - M0 part 3b: `src/fmtf.cyr` (impetus's shortest-digit printer, vendored by `scripts/vendor_fmtf.py`); probes 6
   (strategies), 8 (error messages; the optional `err` record, ADR-005 amended), 9 (result shapes, ADR-005 amended), 10
   (f64 hygiene) and 11 (names and the bundle).
+- M0 part 3c, completing M0: probe 7 (serde_json's bytes for all 26 serde types and reading them back, with a pre-pass
+  for bayan's integer gaps; ADR-007 amended); the upstream drafts (`docs/development/issues/`) and the port plan's §8
+  ledger.
 
 ### Changed
 

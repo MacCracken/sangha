@@ -17,10 +17,15 @@
 > ▶ **On Cyrius 6.7.18.**
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted P1–P13** (§0.2) the same day ("Accept all"), and
-> ADR 004 records them. Done 2026-12-02: **M0 part 1** (steps 0–2 and the base of step 3), **part 2a** (step 4, the
-> core of step 5), **part 2b** (steps 6–7: the generated constants, the parity harness), **part 3a** (step 8, the
-> gates and baselines; probes 2–5, which settled ADR-008) and **part 3b** (probes 6 and 8–11, fmtf vendored; ADR-005
-> amended). Next: part 3c (probe 7, JSON byte for byte; step 10, the upstream drafts), which completes M0.
+> ADR 004 records them. **M0 is done** (2026-12-02), in parts:
+> - part 1: steps 0–2 and the base of step 3;
+> - part 2a: step 4, the core of step 5;
+> - part 2b: steps 6–7, the generated constants and the parity harness;
+> - part 3a: step 8 and probes 2–5, which settled ADR-008;
+> - part 3b: probes 6 and 8–11, which vendored fmtf and amended ADR-005;
+> - part 3c: probe 7, JSON byte for byte, and step 10, the upstream drafts.
+>
+> Next: **M1, the foundation** (§6).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -436,7 +441,11 @@ Nothing observable is dropped beyond §3.3 row 13.
    - Probe 11: the names scan and the bundle.
 
    `src/fmtf.cyr` was vendored for probe 8 by `scripts/vendor_fmtf.py`: impetus's at its pinned hash, proved
-   identical to rasayan's copy. Probe 7 (JSON) is part 3c.
+   identical to rasayan's copy.
+
+   *As built (part 3c):* probe 7 covers sangha's 26 serde types, read from the Rust text. Its documents are
+   written byte-identical to serde_json and read back exactly with bayan, after a pre-pass for bayan's integer gaps
+   (§8 L7). Step 10's drafts are in `docs/development/issues/` (§8).
 10. **File gaps upstream** found by the probes (§8). Draft them in `docs/development/issues/` for the maintainer to file.
 
 **M0 gate:**
@@ -601,25 +610,30 @@ Nothing observable is dropped beyond §3.3 row 13.
 
 ## 8. Upstream (file at M0, then as found)
 
-A ledger, as pramana does it (§10 there, ADR 008). Its columns: `| # | Status | stand-in | Gap | Upstream request |
-Converts to | Parity rows to re-run |`. `scripts/upstream_ledger.py --check` runs in the gates. Each stand-in carries an
-`UPSTREAM(Ln)` note and converts when the library ships, with its parity rows re-run.
+A ledger, as pramana keeps one (§10 there, ADR 008). Each stand-in carries an `UPSTREAM(Ln)` note in the source once it
+lands in `src/` (from M1), and converts when the library ships, with its parity rows re-run.
+`scripts/upstream_ledger.py --check` joins the gates at M1, with the first note. The drafts are in
+[`issues/`](issues/README.md) (M0 step 10, 2026-12-02); none is filed yet, as the maintainer files them.
 
-Expected rows (confirm each at 6.7.18 and link the existing issue where one is open):
-- **L1:** a shared correctly rounded math module. sangha would be the next private copy after impetus, kimiya, ushma,
-  rasayan and pramana. It needs public `expm1`, `log1p`, `pow`, `is_finite`, `is_nan` and the NaN/INF/EPSILON
-  constants.
-- **L2:** Rust-compatible `f64_min`/`f64_max` (NaN and ±0).
-- **L3:** an f64 slice sort and select, with a total order and a stable form.
-- **L4:** non-aborting `vec` verbs and a `vec_free`; `str_builder` growth that frees.
-- **L5:** a scoped or caller-supplied allocator for library calls.
-- **L6:** checked integer arithmetic that returns a flag.
-- **L7:** f64 exponent literals.
-- **L8:** `f64_parse_n` exponent digits.
-- **L9:** `#derive(Serialize)` shapes (u64, arrays, tagged variants).
-- **L10:** an unsigned divide and compare.
+| # | Status | Stand-in | Gap | Upstream request | Converts to | Parity rows to re-run |
+|---|---|---|---|---|---|---|
+| L1 | open | `src/crmath.cyr` (M1, vendored from pramana) | no shared correctly rounded `exp`, `ln`, `expm1`, `log1p`, `pow` | ganita: addendum to `2026-11-09-correctly-rounded-exp-sin-cos-hypot` | ganita's tier | `math` class C, every class-C module row |
+| L2 | open | `_sng_min` / `_sng_max` / `_sng_clamp` (M1; probe 1) | `f64_min`/`f64_max` drop NaN only as the first operand; ±0 returns the second | cyrius: addendum to `2026-11-11-f64-min-max-drop-nan-only-as-first-operand` | a stdlib maximumNumber with IEEE 754-2019 zeros | `math` max/min/clamp |
+| L3 | open | `src/sort.cyr` (M1; probe 4) | no slice sort or select by total order (`vec_sort_by` takes a vec, `vec_select_nth` aborts) | cyrius: addendum to `2026-11-11-no-stable-sort` | a stdlib slice sort with a key | inequality, collective (median, trimmed mean), network (clustering) |
+| L4 | open | per-node arrays and the counted freelist wrapper (ADR-008; probes 2, 3) | `vec` verbs abort; no `vec_free`; growth keeps the old buffer | cyrius: addendum to `2026-11-11-vec-keeps-outgrown-buffer-and-aborts` | `vec` | network, trust, contagion soaks |
+| L5 | open | the checked-size helpers (probe 3) | `+?` `-?` `*?` exit the process; nothing reports overflow | cyrius: new, `2026-12-02-no-checked-arithmetic-that-reports-overflow` | the stdlib's checked forms | the allocation-failure tests |
+| L6 | open | the two-word u128 and its conversion (probe 5) | no u128 → f64 (nor u64 ≥ 2⁶³) | cyrius: new, `2026-12-02-no-u128-to-f64-conversion` | `f64_from_u128` | network `average_path_length` |
+| L7 | open | the JSON pre-pass (probe 7; pramana's L11, cut down) | bayan reads integer `-0` as +0 and refuses integers ≥ 2⁶³ | bayan: addendum to `2026-11-09-json-integer-above-i64-max-refuses-the-document` | bayan's tree | every JSON read row |
+| L8 | open | CLAUDE.md's rule (bind a struct call to a local before a field store) | the field-store miscompile (probe 9) | cyrius: addendum to `2026-11-09-field-store-of-struct-call-copies-a-field-argument` | the fix | the step functions' rows |
+| L9 | open | M0 step 1's backup-and-restore (done) | `cyrius port` overwrites docs, including `docs/adr/README.md` | cyrius: addendum to `2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench` | — (one-time) | — |
 
-Vendored-source `--check`s report "unverified" in CI, where the sibling repos are absent (pramana roadmap).
+Not in the ledger, since sangha has no stand-in for them:
+- exponent literals: the constants are generated positionally (§4 step 6);
+- `f64_parse_n`'s exponent digits: no reader text reaches it (probe 7);
+- `#derive` shapes: the codecs are hand-written by decision (ADR-007);
+- a scoped allocator: the pool and freelist cover it (ADR-008).
+
+Vendored-source `--check`s report SKIP where the sibling checkouts are absent, as in CI (pramana's roadmap).
 
 ---
 
@@ -653,7 +667,7 @@ The roadmap holds the post-port work by release.
 
 | Milestone | Status | Golden rows | Reference tests | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold | 🟡 **Part 3b done 2026-12-02**: probes 6 (216 IPD games), 8 (1,646 lines: Display and error.rs's messages; the error detail goes through an optional `err` out-pointer, ADR-005 amended), 9 (Result payloads, the `(i64, f64, f64)` pair, constructors; the field-store miscompile reproduces), 10 (8 diagnostics at the pin) and 11 (39 names, no collision across 310 files; the bundle warning-free), all on three targets; `src/fmtf.cyr` vendored; `result` in `[deps] stdlib`; the gates 82 s, all green. Next: part 3c (probe 7, step 10). **Part 3a done 2026-12-02**: step 8, `scripts/gates.sh` (all steps exit 0, 80 s; six SKIPs, each naming its milestone) and the three-target baseline (one identical parity summary on ELF, `--bounds`, PE, aarch64); probes 2–5 green on three targets (per-node arrays chosen, ADR-008 amended; `freelist` in `[deps] stdlib`, 31 deps locked). Next: part 3b, probes 6–11 and step 10. **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. **Part 2a done 2026-12-02**: step 4, probe 1 (1,173 lines identical on ELF, aarch64, PE; the stdlib's `f64_max`/`f64_min` differ from Rust on NaN and ±0, so the port's helpers are needed); step 5's core, `scripts/oracle/` with two independent models in agreement and a CI reference job (`exact.py`, `cr_verify.py` move to M1). Next: part 2b, steps 6–7 | `constants` 18, `lcg` 262, `math` 24,518 (24,798; 3.0 MB) | — | Rust column final (39); Cyrius: the scaffold's no-op. **Part 2b done 2026-12-02**: step 6, `src/constants.cyr` generated (8 consts, 10 pinned literals, two completeness proofs); step 7, the harness (1,087 ok, 0 failed, 23,711 pending, the same on ELF, `--bounds`, aarch64 and PE; it fails as it should on a wrong constant and a flipped golden bit); gen.py now reads the spec under its argument. Next: part 3, steps 8–10 | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
+| M0 Prep + scaffold | ✅ **done 2026-12-02** (`bash scripts/gates.sh` green end to end). **Part 3c**: probe 7 (1,040 documents of all 26 serde types written byte-identical to serde_json and read back exactly, 44 number texts read correctly rounded after a pre-pass for bayan's two integer gaps; `bayan` in `[deps] stdlib`); step 10 (2 new upstream drafts, 7 addenda, none filed; the §8 ledger). Next: M1. **Part 3b done 2026-12-02**: probes 6 (216 IPD games), 8 (1,646 lines: Display and error.rs's messages; the error detail goes through an optional `err` out-pointer, ADR-005 amended), 9 (Result payloads, the `(i64, f64, f64)` pair, constructors; the field-store miscompile reproduces), 10 (8 diagnostics at the pin) and 11 (39 names, no collision across 310 files; the bundle warning-free), all on three targets; `src/fmtf.cyr` vendored; `result` in `[deps] stdlib`; the gates 82 s, all green. Next: part 3c (probe 7, step 10). **Part 3a done 2026-12-02**: step 8, `scripts/gates.sh` (all steps exit 0, 80 s; six SKIPs, each naming its milestone) and the three-target baseline (one identical parity summary on ELF, `--bounds`, PE, aarch64); probes 2–5 green on three targets (per-node arrays chosen, ADR-008 amended; `freelist` in `[deps] stdlib`, 31 deps locked). Next: part 3b, probes 6–11 and step 10. **part 1 done 2026-12-02**: steps 0–2 and the base of step 3. Step 0: the Rust bench record (two full runs of the 1.1.0 code, per-row minimum), crates.io reverse dependencies (bhava 2.0.0 only). Step 1: `cyrius port` (rehearsed first on a scratch copy; `target/` removed), then the Rust scripts, overview, guides, workflows, README and CONTRIBUTING moved into `rust-old/` by hand. Step 2: CLAUDE.md for Cyrius, the roadmap and ADR index restored, ADRs 004–008, `state.md`, Cyrius CI. Step 3 (base): manifest, `lib/` vendored, `cyrius.lock`; build, test, bounds, bench, audit, `deps --locked` and vet clean. **Part 2a done 2026-12-02**: step 4, probe 1 (1,173 lines identical on ELF, aarch64, PE; the stdlib's `f64_max`/`f64_min` differ from Rust on NaN and ±0, so the port's helpers are needed); step 5's core, `scripts/oracle/` with two independent models in agreement and a CI reference job (`exact.py`, `cr_verify.py` move to M1). Next: part 2b, steps 6–7 | `constants` 18, `lcg` 262, `math` 24,518 (24,798; 3.0 MB) | — | Rust column final (39); Cyrius: the scaffold's no-op. **Part 2b done 2026-12-02**: step 6, `src/constants.cyr` generated (8 consts, 10 pinned literals, two completeness proofs); step 7, the harness (1,087 ok, 0 failed, 23,711 pending, the same on ELF, `--bounds`, aarch64 and PE; it fails as it should on a wrong constant and a flipped golden bit); gen.py now reads the spec under its argument. Next: part 3, steps 8–10 | §1.2's **[P]** rows were probed 2026-12-02 in a scratch directory; M0 step 9 re-runs them as `scripts/probes/` |
 | M1 Foundation | ⏳ | — | 0 of 18 (error 11, math 7) | — | |
 | M2 Scalar models | ⏳ | — | 0 of 109 unit (+ integration rows) | — | |
 | M3 Social networks | ⏳ | — | 0 of 62 unit | — | |
