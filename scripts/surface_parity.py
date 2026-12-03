@@ -27,9 +27,9 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 
-PORTED = ["error", "math"]
+PORTED = ["error", "math", "population"]
 SCHEDULED = {
-    "population": "M2a", "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
+    "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
     "game_theory": "M2b", "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
@@ -37,6 +37,7 @@ WIRING = {"lib": "module declarations and the features: the [lib] module list (A
 # Rust type -> (Cyrius type, the `sng_<t>_` prefix of its functions). Each module adds its types at its milestone.
 TYPES = {
     "SanghaError": ("SngErr", "error"),
+    "SirState": ("SngSirState", "sir_state"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],

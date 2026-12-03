@@ -25,6 +25,7 @@ include "src/math.cyr"
 include "src/json.cyr"
 include "src/sort.cyr"
 include "src/adjacency.cyr"
+include "src/population.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -394,6 +395,52 @@ fn bench_adjacency(): i64 {
     return 0;
 }
 
+# ── the Rust twins (rust-old/benches/benchmarks.rs, the same inputs) ──
+
+var _bn_args: f64[8];
+
+# population/sir_step: sir_step(0.99, 0.01, 0.0, 0.5, 0.1, 0.01), 10^6 times. The arguments are read from a global
+# array each time, as criterion's black_box keeps them opaque.
+fn bench_population_sir_step(): i64 {
+    _bn_args[0] = 0.99;
+    _bn_args[1] = 0.01;
+    _bn_args[2] = 0.0;
+    _bn_args[3] = 0.5;
+    _bn_args[4] = 0.1;
+    _bn_args[5] = 0.01;
+    var st: SngSirState;
+    var b = bench_new("population/sir_step");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        _bn_sink = _bn_sink + sng_sir_step(_bn_args[0], _bn_args[1], _bn_args[2], _bn_args[3], _bn_args[4],
+          _bn_args[5], &st);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    _bn_sink = _bn_sink + load64(&st);
+    return 0;
+}
+
+# population/logistic_growth: logistic_growth(500.0, 0.5, 1000.0), 10^6 times.
+fn bench_population_logistic(): i64 {
+    _bn_args[0] = 500.0;
+    _bn_args[1] = 0.5;
+    _bn_args[2] = 1000.0;
+    var b = bench_new("population/logistic_growth");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_logistic_growth(_bn_args[0], _bn_args[1], _bn_args[2]);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -410,6 +457,8 @@ fn main(): i64 {
     bench_pool_claim();
     bench_sort();
     bench_adjacency();
+    bench_population_sir_step();
+    bench_population_logistic();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

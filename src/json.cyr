@@ -27,8 +27,13 @@
 #    - a usize: a JSON integer from 0 to 2⁶³ − 1. Rust reads up to 2⁶⁴ − 1; sangha's counts are i64 and refuse the
 #      rest (ADR-005 row 5). A float refuses, even `1.0` or `-0`;
 #    - a String: a JSON string whose bytes are UTF-8 (serde_json checks a string it reads);
-#    - an enum's externally tagged newtype variant: the one-member object `{"Name": value}`.
-#    (A struct's reader and a unit variant's join with the first type that needs them, in M2.)
+#    - an enum's externally tagged newtype variant: the one-member object `{"Name": value}`;
+#    - a struct (M2a part 1, with `SirState`): serde derive's map form, every field once, unknown members skipped, or
+#      its sequence form, the fields in order (`_sng_json_struct`).
+#    (A unit variant's reader joins with the first enum that needs it.)
+#    One divergence is accepted (ADR-005 row 14): serde_json skips an unknown member's value without bayan's checks,
+#    so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape reads in
+#    Rust and is refused here. No document sangha or 1.1.0 writes has one.
 # Every serde_json refusal is SNG_ERR_DESERIALIZE; memory that can't be had is SNG_ERR_OUT_OF_MEMORY.
 #
 # **The error codec**: `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes:
@@ -583,6 +588,52 @@ fn _sng_json_name_index(key, names, n): i64 {
         j = j + 1;
     }
     return 0 - 1;
+}
+
+# A struct, by serde derive's rules: slots[0, nf) get the nodes of the fields named names[0, nf) (C strings, in
+# declaration order).
+# - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
+#   member is skipped, unread; a field named twice refuses, and so does one never named. Every key must be UTF-8:
+#   serde_json parses a struct's keys as strings, the unknown ones too.
+# - **The sequence form,** a JSON array of exactly nf values, in field order.
+# Anything else refuses (SNG_ERR_DESERIALIZE). The fields' values are the caller's to read.
+#must_use
+fn _sng_json_struct(v, names, nf, slots): i64 {
+    var i = 0;
+    while (i < nf) {
+        store64(slots + i * 8, 0);
+        i = i + 1;
+    }
+    if (v == 0) { return SNG_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_ARR) {
+        if (bayan_json_v_arr_len(v) != nf) { return SNG_ERR_DESERIALIZE; }
+        i = 0;
+        while (i < nf) {
+            store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+            i = i + 1;
+        }
+        return SNG_ERR_NONE;
+    }
+    if (t != JTAG_OBJ) { return SNG_ERR_DESERIALIZE; }
+    var m = bayan_json_v_obj_len(v);
+    var k = 0;
+    while (k < m) {
+        var key = bayan_json_v_obj_key(v, k);
+        if (key == 0 || _sng_json_utf8(str_data(key), str_len(key)) == 0) { return SNG_ERR_DESERIALIZE; }
+        var j = _sng_json_name_index(key, names, nf);
+        if (j >= 0) {
+            if (load64(slots + j * 8) != 0) { return SNG_ERR_DESERIALIZE; }   # serde's "duplicate field"
+            store64(slots + j * 8, bayan_json_v_obj_val(v, k));
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while (i < nf) {
+        if (load64(slots + i * 8) == 0) { return SNG_ERR_DESERIALIZE; }       # serde's "missing field"
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
 }
 
 # An enum's newtype variant, externally tagged: the one-member object {"Name": value}. out gets the variant's index

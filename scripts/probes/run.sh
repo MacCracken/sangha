@@ -4,7 +4,7 @@
 #   bash scripts/probes/run.sh            # build every probe, run each on x86_64 ELF, aarch64 (qemu) and PE (wine)
 #
 # A probe must build with no warning line on every target, exit 0 and print its "<probe>: done" line (a wine run can
-# truncate its output under load and still exit 0). A probe with a Python reference (scripts/probes/<probe>.py:
+# truncate its output under load and still exit 0; such a run is retried once, and the retry is printed). A probe with a Python reference (scripts/probes/<probe>.py:
 # Rust's semantics read from source text, nothing run in Rust) must also agree with it on every "= " line
 # (scripts/probes/compare.py: class A, a NaN matching any NaN); one without checks its own claims and exits 1 when
 # one fails. Targets run one at a time.
@@ -56,6 +56,12 @@ for p in p1_math p2_adjacency p3_alloc p4_sort p5_u128 p6_strategies p7_json p8_
         fi
         $run > "$OUT/$p-$t.out" 2> "$OUT/$p-$t.err"
         rc=$?
+        # An emulator under load can exit 0 without the probe's output: one retry, reported (cr_verify.py's rule).
+        if [ "$rc" -eq 0 ] && ! grep -q "^$p: done" "$OUT/$p-$t.out"; then
+            echo "  (retrying $p on $t: exit 0 with $(wc -l < "$OUT/$p-$t.out") lines)"
+            $run > "$OUT/$p-$t.out" 2> "$OUT/$p-$t.err"
+            rc=$?
+        fi
         if [ "$rc" -ne 0 ] || ! grep -q "^$p: done" "$OUT/$p-$t.out"; then
             FAILED+=("run $p ($t): exit $rc, $(wc -l < "$OUT/$p-$t.out") lines")
             continue

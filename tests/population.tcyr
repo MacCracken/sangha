@@ -1,0 +1,373 @@
+# population.tcyr — rust-old/src/population.rs's 21 unit tests and the 3 of tests/integration.rs that use only it,
+# ported (M2a part 1), each naming the Rust test it carries; then the port's own: the trajectory's caller buffer, the
+# JSON forms and refusals, and ADR-005 row 14.
+#
+# The golden corpus (tests/golden/population.tsv) checks every function bit for bit on its grids; these are 1.1.0's
+# own assertions, with its tolerances.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/population.cyr"
+
+# |a − b| < tol.
+fn tp_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 of a value-form Result known to be Ok (0.0 otherwise, which the tests' tolerances reject).
+fn tp_val(t, v): f64 {
+    var x: f64 = 0.0;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# The f64 with these bits.
+fn tp_f(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# rust src/population.rs: test_logistic_growth_at_zero
+fn test_logistic_growth_at_zero() {
+    test_group("logistic_growth_at_zero");
+    var t, v = sng_logistic_growth(0.0, 0.5, 100.0);
+    assert(is_ok(t) == 1 && tp_near(tp_val(t, v), 0.0, 0.0000000001) == 1, "dN = 0 at N = 0");
+    return 0;
+}
+
+# rust src/population.rs: test_logistic_growth_at_capacity
+fn test_logistic_growth_at_capacity() {
+    test_group("logistic_growth_at_capacity");
+    var t, v = sng_logistic_growth(100.0, 0.5, 100.0);
+    assert(is_ok(t) == 1 && tp_near(tp_val(t, v), 0.0, 0.0000000001) == 1, "dN = 0 at N = K");
+    return 0;
+}
+
+# rust src/population.rs: test_logistic_growth_max_at_half_k
+fn test_logistic_growth_max_at_half_k() {
+    test_group("logistic_growth_max_at_half_k");
+    var t1, v1 = sng_logistic_growth(50.0, 1.0, 100.0);
+    var t2, v2 = sng_logistic_growth(25.0, 1.0, 100.0);
+    var t3, v3 = sng_logistic_growth(75.0, 1.0, 100.0);
+    var half: f64 = tp_val(t1, v1);
+    var quarter: f64 = tp_val(t2, v2);
+    var three: f64 = tp_val(t3, v3);
+    assert(half > quarter && half > three, "the rate peaks at K/2");
+    return 0;
+}
+
+# rust src/population.rs: test_r_naught
+fn test_r_naught() {
+    test_group("r_naught");
+    var t, v = sng_r_naught(0.5, 0.2);
+    assert(tp_near(tp_val(t, v), 2.5, 0.0000000001) == 1, "0.5 / 0.2 = 2.5");
+    return 0;
+}
+
+# rust src/population.rs: test_herd_immunity_r0_3
+# rust tests/integration.rs: test_herd_immunity_r0_3
+fn test_herd_immunity_r0_3() {
+    test_group("herd_immunity_r0_3");
+    var t, v = sng_herd_immunity_threshold(3.0);
+    var third: f64 = 2.0 / 3.0;
+    assert(tp_near(tp_val(t, v), third, 0.0000000001) == 1, "1 - 1/3");
+    return 0;
+}
+
+# rust src/population.rs: test_herd_immunity_r0_2_5
+fn test_herd_immunity_r0_2_5() {
+    test_group("herd_immunity_r0_2_5");
+    var t, v = sng_herd_immunity_threshold(2.5);
+    assert(tp_near(tp_val(t, v), 0.6, 0.0000000001) == 1, "1 - 1/2.5 = 0.6");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_step_conservation
+fn test_sir_step_conservation() {
+    test_group("sir_step_conservation");
+    var st: SngSirState;
+    assert_eq(sng_sir_step(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, &st), SNG_ERR_NONE, "a step");
+    var total: f64 = st.s + st.i;
+    var total2: f64 = total + st.r;
+    assert(tp_near(total2, 1.0, 0.01) == 1, "S + I + R stays near 1");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_declining_epidemic
+# rust tests/integration.rs: test_sir_r0_below_1_declines
+fn test_sir_declining_epidemic() {
+    test_group("sir_declining_epidemic");
+    var st: SngSirState;
+    assert_eq(sng_sir_step(0.99, 0.01, 0.0, 0.1, 0.5, 0.1, &st), SNG_ERR_NONE, "a step with R0 = 0.2");
+    assert(st.i < 0.01, "infection declines");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_state_serde_roundtrip
+fn test_sir_state_serde_roundtrip() {
+    test_group("sir_state_serde_roundtrip");
+    var st: SngSirState;
+    sng_sir_state_new(&st, 0.9, 0.05, 0.05);
+    var sb = str_builder_new();
+    assert_eq(sng_sir_state_to_json(&st, sb), SNG_ERR_NONE, "to_string");
+    var back: SngSirState;
+    assert_eq(sng_sir_state_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "from_str");
+    assert(tp_near(st.s, back.s, 0.0000000001) == 1, "s survives");
+    return 0;
+}
+
+# rust src/population.rs: test_logistic_growth_step
+fn test_logistic_growth_step() {
+    test_group("logistic_growth_step");
+    var t, v = sng_logistic_growth_step(50.0, 1.0, 100.0, 0.1);
+    assert(tp_near(tp_val(t, v), 52.5, 0.0000000001) == 1, "50 + 25 * 0.1 = 52.5");
+    return 0;
+}
+
+# rust src/population.rs: test_logistic_growth_step_error
+fn test_logistic_growth_step_error() {
+    test_group("logistic_growth_step_error");
+    var t1, v1 = sng_logistic_growth_step(50.0, 1.0, 100.0, 0.0);
+    var m1: f64 = -1.0;
+    var t2, v2 = sng_logistic_growth_step(50.0, 1.0, 100.0, m1);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "dt = 0 and dt < 0 are errors");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_trajectory_length
+fn test_sir_trajectory_length() {
+    test_group("sir_trajectory_length");
+    var buf = alloc(101 * 24);
+    var t, n = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 100, buf, 101);
+    assert(is_ok(t) == 1 && n == 101, "the initial state plus 100 steps");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_trajectory_conservation
+fn test_sir_trajectory_conservation() {
+    test_group("sir_trajectory_conservation");
+    var buf = alloc(51 * 24);
+    var t, n = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 50, buf, 51);
+    var all = is_ok(t);
+    var k = 0;
+    while (k < n) {
+        var s: f64 = load64(buf + k * 24);
+        var i: f64 = load64(buf + k * 24 + 8);
+        var r: f64 = load64(buf + k * 24 + 16);
+        var si: f64 = s + i;
+        var total: f64 = si + r;
+        if (tp_near(total, 1.0, 0.05) != 1) { all = 0; }
+        k = k + 1;
+    }
+    assert(all == 1, "every state sums to about 1");
+    return 0;
+}
+
+# rust src/population.rs: test_herd_immunity_r0_below_1
+fn test_herd_immunity_r0_below_1() {
+    test_group("herd_immunity_r0_below_1");
+    var t, v = sng_herd_immunity_threshold(0.5);
+    var h: f64 = tp_val(t, v);
+    assert(is_ok(t) == 1 && h < 0.0, "negative: no immunity needed");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_state_new
+fn test_sir_state_new() {
+    test_group("sir_state_new");
+    var st: SngSirState;
+    sng_sir_state_new(&st, 0.9, 0.05, 0.05);
+    assert(tp_near(st.s, 0.9, 0.0000000001) == 1, "s");
+    assert(tp_near(st.i, 0.05, 0.0000000001) == 1, "i");
+    assert(tp_near(st.r, 0.05, 0.0000000001) == 1, "r");
+    return 0;
+}
+
+# rust src/population.rs: test_r_naught_error
+fn test_r_naught_error() {
+    test_group("r_naught_error");
+    var t1, v1 = sng_r_naught(0.0, 0.5);
+    var t2, v2 = sng_r_naught(0.5, 0.0);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "beta = 0 and gamma = 0 are errors");
+    return 0;
+}
+
+# rust src/population.rs: test_overflow_is_error_not_infinity
+fn test_overflow_is_error_not_infinity() {
+    test_group("overflow_is_error_not_infinity");
+    var big: f64 = tp_f(0x7E37E43C8800759C);         # 1e300
+    var small: f64 = tp_f(0x01A56E1FC2F8F359);       # 1e-300
+    var t1, v1 = sng_r_naught(big, small);
+    assert(is_err_result(t1) == 1, "r_naught(1e300, 1e-300)");
+    var t2, v2 = sng_herd_immunity_threshold(tp_f(0x00000000000007E8));   # 1e-320
+    assert(is_err_result(t2) == 1, "herd_immunity_threshold(1e-320)");
+    var t3, v3 = sng_logistic_growth(big, 10000000000.0, 1.0);
+    assert(is_err_result(t3) == 1, "logistic_growth(1e300, 1e10, 1)");
+    var st: SngSirState;
+    var b200: f64 = tp_f(0x6974E718D7D7625A);        # 1e200
+    assert(sng_sir_step(b200, b200, 0.0, 10000000000.0, 0.1, 1.0, &st) != SNG_ERR_NONE, "sir_step overflow");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_trajectory_validates_initial_state
+fn test_sir_trajectory_validates_initial_state() {
+    test_group("sir_trajectory_validates_initial_state");
+    var buf = alloc(24);
+    var t1, v1 = sng_sir_trajectory(tp_f(0x7FF8000000000000), 0.01, 0.0, 0.5, 0.1, 0.01, 0, buf, 1);
+    var m: f64 = -0.01;
+    var t2, v2 = sng_sir_trajectory(0.99, m, 0.0, 0.5, 0.1, 0.01, 0, buf, 1);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "a NaN or negative initial state errs, at 0 steps");
+    var t3, n = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 0, buf, 1);
+    var s: f64 = load64(buf);
+    var i: f64 = load64(buf + 8);
+    var r: f64 = load64(buf + 16);
+    assert(is_ok(t3) == 1 && n == 1 && s == 0.99 && i == 0.01 && r == 0.0, "[SirState::new(0.99, 0.01, 0.0)]");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_trajectory_huge_steps_is_error_not_panic
+fn test_sir_trajectory_huge_steps_is_error_not_panic() {
+    test_group("sir_trajectory_huge_steps_is_error_not_panic");
+    var buf = alloc(24);
+    var e: SngError;
+    var t, v = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 9223372036854775807, buf, 1, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL, "usize::MAX (i64::MAX here) steps: an error");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_step_reference_value
+fn test_sir_step_reference_value() {
+    test_group("sir_step_reference_value");
+    var st: SngSirState;
+    assert_eq(sng_sir_step(0.9, 0.1, 0.0, 0.5, 0.2, 0.1, &st), SNG_ERR_NONE, "a step");
+    assert(tp_near(st.s, 0.8955, 0.000000000000001) == 1, "S = 0.8955");
+    assert(tp_near(st.i, 0.1025, 0.000000000000001) == 1, "I = 0.1025");
+    assert(tp_near(st.r, 0.002, 0.000000000000001) == 1, "R = 0.002");
+    return 0;
+}
+
+# rust src/population.rs: test_sir_state_serde_exact
+fn test_sir_state_serde_exact() {
+    test_group("sir_state_serde_exact");
+    var st: SngSirState;
+    sng_sir_state_new(&st, 0.9, 0.05, 0.05);
+    var sb = str_builder_new();
+    var back: SngSirState;
+    assert_eq(sng_sir_state_to_json(&st, sb), SNG_ERR_NONE, "to_string");
+    assert_eq(sng_sir_state_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "from_str");
+    assert(back.s == st.s && back.i == st.i && back.r == st.r, "state == back");
+    return 0;
+}
+
+# rust tests/integration.rs: test_logistic_growth_max_at_half_k
+fn test_integration_logistic_max_at_half_k() {
+    test_group("integration_logistic_max_at_half_k");
+    var t1, v1 = sng_logistic_growth(500.0, 1.0, 1000.0);
+    var t2, v2 = sng_logistic_growth(250.0, 1.0, 1000.0);
+    var half: f64 = tp_val(t1, v1);
+    var quarter: f64 = tp_val(t2, v2);
+    assert(half > quarter, "dN(K/2) > dN(K/4)");
+    return 0;
+}
+
+# The port's own: the trajectory's caller buffer, a negative step count, a failure part way.
+fn test_trajectory_buffer() {
+    test_group("trajectory_buffer");
+    var buf = alloc(11 * 24);
+    var e: SngError;
+    var t1, v1 = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 10, buf, 10, &e);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_BUFFER_TOO_SMALL, "10 steps need 11 states");
+    var t2, v2 = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 0 - 1, buf, 11, &e);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_COMPUTATION_ERROR, "a negative step count");
+    var t3, v3 = sng_sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 1, 0, 2, &e);
+    assert(is_err_result(t3) == 1 && v3 == SNG_ERR_BUFFER_TOO_SMALL, "a null buffer");
+    # S = 0, I = 4e307, R = 1.5e308, gamma = 0.5: R + γI·dt is 1.7e308 after the first step and past the largest
+    # double after the second (S + I + R is conserved, so R is where an overflow can build).
+    var i0: f64 = tp_f(0x7FCC7B1F3CAC7433);
+    var r0: f64 = tp_f(0x7FEAB36D48E1ACF0);
+    var first: SngSirState;
+    assert_eq(sng_sir_step(0.0, i0, r0, 1.0, 0.5, 1.0, &first), SNG_ERR_NONE, "the first step is finite");
+    var t4, v4 = sng_sir_trajectory(0.0, i0, r0, 1.0, 0.5, 1.0, 3, buf, 11, &e);
+    assert(is_err_result(t4) == 1 && v4 == SNG_ERR_COMPUTATION_ERROR, "the second step's overflow is the error");
+    var w1: f64 = load64(buf + 24 + 8);
+    assert(w1 == first.i, "with the states before it written");
+    var msg[128];
+    var mt, mn = sng_error_message(&e, &msg, 128);
+    assert(is_ok(mt) == 1 && memeq(&msg, "computation error: ", 19) == 1, "with 1.1.0's message");
+    return 0;
+}
+
+# The port's own: the JSON forms serde accepts and refuses, and ADR-005 row 14.
+fn test_sir_state_json_forms() {
+    test_group("sir_state_json_forms");
+    var st: SngSirState;
+    assert_eq(sng_sir_state_from_json("[1,2,3]", 7, &st), SNG_ERR_NONE, "the sequence form");
+    assert(st.s == 1.0 && st.i == 2.0 && st.r == 3.0, "in field order");
+    var doc = "{\"r\":3,\"x\":[1,{\"y\":null}],\"i\":2,\"s\":1}";
+    assert_eq(sng_sir_state_from_json(doc, strlen(doc), &st), SNG_ERR_NONE, "any order, an unknown member skipped");
+    sng_sir_state_new(&st, 7.0, 7.0, 7.0);
+    var miss = "{\"s\":1,\"i\":2}";
+    assert_eq(sng_sir_state_from_json(miss, strlen(miss), &st), SNG_ERR_DESERIALIZE, "a missing field");
+    assert(st.s == 7.0, "leaves the state untouched");
+    var dup = "{\"s\":1,\"i\":2,\"r\":3,\"s\":4}";
+    assert_eq(sng_sir_state_from_json(dup, strlen(dup), &st), SNG_ERR_DESERIALIZE, "a field named twice");
+    var nul = "{\"s\":null,\"i\":2,\"r\":3}";
+    assert_eq(sng_sir_state_from_json(nul, strlen(nul), &st), SNG_ERR_DESERIALIZE, "null for an f64");
+    var deep = "{\"s\":1,\"i\":2,\"r\":3,\"x\":1,\"x\":2}";
+    var why = "a repeated unknown key: Rust reads it, sangha refuses (ADR-005 row 14)";
+    assert_eq(sng_sir_state_from_json(deep, strlen(deep), &st), SNG_ERR_DESERIALIZE, why);
+    var sb = str_builder_new();
+    var nan: f64 = tp_f(0x7FF8000000000000);
+    sng_sir_state_new(&st, nan, 0.5, -0.0);
+    assert_eq(sng_sir_state_to_json(&st, sb), SNG_ERR_NONE, "a NaN field");
+    var want = "{\"s\":null,\"i\":0.5,\"r\":-0.0}";
+    assert(load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1, "written as null");
+    assert_eq(sng_sir_state_to_json(0, sb), SNG_ERR_COMPUTATION_ERROR, "a null state");
+    assert_eq(sng_sir_state_from_json(0, 3, &st), SNG_ERR_COMPUTATION_ERROR, "a null text");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_logistic_growth_at_zero();
+    test_logistic_growth_at_capacity();
+    test_logistic_growth_max_at_half_k();
+    test_r_naught();
+    test_herd_immunity_r0_3();
+    test_herd_immunity_r0_2_5();
+    test_sir_step_conservation();
+    test_sir_declining_epidemic();
+    test_sir_state_serde_roundtrip();
+    test_logistic_growth_step();
+    test_logistic_growth_step_error();
+    test_sir_trajectory_length();
+    test_sir_trajectory_conservation();
+    test_herd_immunity_r0_below_1();
+    test_sir_state_new();
+    test_r_naught_error();
+    test_overflow_is_error_not_infinity();
+    test_sir_trajectory_validates_initial_state();
+    test_sir_trajectory_huge_steps_is_error_not_panic();
+    test_sir_step_reference_value();
+    test_sir_state_serde_exact();
+    test_integration_logistic_max_at_half_k();
+    test_trajectory_buffer();
+    test_sir_state_json_forms();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

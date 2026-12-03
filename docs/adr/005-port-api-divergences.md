@@ -35,6 +35,7 @@ The rows below are the 2.0.0 API differences. **Rows are appended, never renumbe
 | 11 | Tuple and fixed-array fields (`[[(f64, f64); 2]; 2]`, `(usize, f64)`, `(f64, f64)`) | Consecutive fields in row-major order; tuple returns as declared multi-returns. | per field |
 | 12 | `#[derive(PartialEq)]` | `sng_<type>_eq` for the handle types (row 4). Plain structs are compared field by field. | class A |
 | 13 | `#[derive(Debug)]` (`{:?}` text) | Not carried: JSON is the stable text form. | — |
+| 14 | serde_json skips an unknown member's value (`ignore_value`) without checking its depth, its keys' uniqueness or its strings' surrogate escapes | bayan's tree checks all three everywhere, so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape is refused (`SNG_ERR_DESERIALIZE`). No document sangha or 1.1.0 writes has one. | the refusal, accepted where bayan's reason is one of the three |
 
 **Amended 2026-12-02 (M0 part 3b, probe 8): where row 1's error record lives.** Every fallible public function
 takes a trailing `err: *SngError = 0` (a default argument, Cyrius 6.7.7). A caller that omits it pays nothing and
@@ -91,3 +92,11 @@ becomes append-only enum values), `Clone`/`Copy`, the `no_std` machinery and the
 `DESERIALIZE`) or a value that is no code is refused with `SNG_ERR_COMPUTATION_ERROR`, and nothing is written. So no
 document sangha writes is one 1.1.0 can't read. The record gains form 7, a counted text of `index` bytes at `name`,
 for a `String` payload that holds NUL or is longer than `SNG_ERROR_MESSAGE_MAX`.
+
+**Added 2026-12-02 (M2a part 1): row 14.** It was found when the struct reader arrived with `SirState`. Reading
+serde_json 1.0.154's source as text, `ignore_value` (de.rs) walks an unknown member iteratively with no recursion
+limit, and `ignore_escape` (read.rs) consumes `\uXXXX` without validating it. serde's derive maps every unknown key
+to its ignored field, so a repeated unknown key is not a "duplicate field". bayan refuses all three in any position.
+Rewriting the text to remove them would mean parsing it twice, so the refusal stands. The parity harness accepts such
+a row only when bayan's own error is "nesting too deep", "duplicate key" or one of its four surrogate messages, so any
+other refusal still fails. Struct-level duplicates of a known field are refused in both, as serde's "duplicate field".

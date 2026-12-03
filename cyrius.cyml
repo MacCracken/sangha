@@ -32,4 +32,5 @@ modules = [
     "src/crmath.cyr",
     "src/math.cyr",
     "src/json.cyr",
+    "src/population.cyr",
 ]

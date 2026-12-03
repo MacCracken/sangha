@@ -96,6 +96,20 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     bit for bit.
   - Benchmarks: 10⁶ doubles sort in 129 ms. Probe 4's stand-in took 614 ms on its own array, where the new sort takes
     152 ms, measured together.
+- M2a part 1: `population`. `src/population.cyr` has 1.1.0's `logistic_growth`, `logistic_growth_step`, `sir_step`,
+  `r_naught`, `herd_immunity_threshold` and `sir_trajectory` (into a caller buffer), and `SirState` with `new` and
+  its serde JSON. Each function keeps 1.1.0's validation order, operation order and messages.
+  - The JSON layer gains serde's struct reader: the map form, with unknown members skipped and duplicate or missing
+    fields refused, and the sequence form.
+  - [ADR-005](docs/adr/005-port-api-divergences.md) row 14 records the one divergence. serde_json skips an unknown
+    member without checking its depth, repeated keys or lone surrogates, and bayan refuses them.
+  - A golden `population` module of 2,597 rows, agreed by both models, replays on four targets. It is class B for the
+    scalar models, class T (every frame) for `sir_trajectory`, and class A for `SirState`. Four rows are accepted
+    under row 14.
+  - population.rs's 21 tests and the 3 integration tests that use only it are ported.
+  - The Rust twins run at 89 ns (`sir_step`, Rust 7.84 ns) and 33 ns (`logistic_growth`, Rust 3.46 ns).
+  - The accuracy report now covers the models' cancellation: up to 168 ulp in `sir_step` and 97 in
+    `logistic_growth`.
 
 ### Changed
 

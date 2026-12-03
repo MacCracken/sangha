@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 18 ported; 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 42 ported; 31 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -22,10 +22,10 @@
 | `src/math.rs` | 7 | 7 | 0 | — |
 | `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
 | `src/opinion.rs` | 23 | 0 | 0 | 23 (M2b) |
-| `src/population.rs` | 21 | 0 | 0 | 21 (M2a) |
+| `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 0 | 0 | 3 (M2a), 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **18** | **0** | |
+| `tests/integration.rs` | 14 | 3 | 0 | 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **42** | **0** | |
 
 ## Where each is ported
 
@@ -49,3 +49,27 @@
 | `src/math.rs` `mean_avoids_overflow` | `tests/math.tcyr` `test_mean_avoids_overflow` |
 | `src/math.rs` `special_values_propagate` | `tests/math.tcyr` `test_special_values_propagate` |
 | `src/math.rs` `std_and_libm_paths_agree` | `tests/math.tcyr` `test_std_and_libm_paths_agree` |
+| `src/population.rs` `test_herd_immunity_r0_2_5` | `tests/population.tcyr` `test_herd_immunity_r0_2_5` |
+| `src/population.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
+| `src/population.rs` `test_herd_immunity_r0_below_1` | `tests/population.tcyr` `test_herd_immunity_r0_below_1` |
+| `src/population.rs` `test_logistic_growth_at_capacity` | `tests/population.tcyr` `test_logistic_growth_at_capacity` |
+| `src/population.rs` `test_logistic_growth_at_zero` | `tests/population.tcyr` `test_logistic_growth_at_zero` |
+| `src/population.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_logistic_growth_max_at_half_k` |
+| `src/population.rs` `test_logistic_growth_step` | `tests/population.tcyr` `test_logistic_growth_step` |
+| `src/population.rs` `test_logistic_growth_step_error` | `tests/population.tcyr` `test_logistic_growth_step_error` |
+| `src/population.rs` `test_overflow_is_error_not_infinity` | `tests/population.tcyr` `test_overflow_is_error_not_infinity` |
+| `src/population.rs` `test_r_naught` | `tests/population.tcyr` `test_r_naught` |
+| `src/population.rs` `test_r_naught_error` | `tests/population.tcyr` `test_r_naught_error` |
+| `src/population.rs` `test_sir_declining_epidemic` | `tests/population.tcyr` `test_sir_declining_epidemic` |
+| `src/population.rs` `test_sir_state_new` | `tests/population.tcyr` `test_sir_state_new` |
+| `src/population.rs` `test_sir_state_serde_exact` | `tests/population.tcyr` `test_sir_state_serde_exact` |
+| `src/population.rs` `test_sir_state_serde_roundtrip` | `tests/population.tcyr` `test_sir_state_serde_roundtrip` |
+| `src/population.rs` `test_sir_step_conservation` | `tests/population.tcyr` `test_sir_step_conservation` |
+| `src/population.rs` `test_sir_step_reference_value` | `tests/population.tcyr` `test_sir_step_reference_value` |
+| `src/population.rs` `test_sir_trajectory_conservation` | `tests/population.tcyr` `test_sir_trajectory_conservation` |
+| `src/population.rs` `test_sir_trajectory_huge_steps_is_error_not_panic` | `tests/population.tcyr` `test_sir_trajectory_huge_steps_is_error_not_panic` |
+| `src/population.rs` `test_sir_trajectory_length` | `tests/population.tcyr` `test_sir_trajectory_length` |
+| `src/population.rs` `test_sir_trajectory_validates_initial_state` | `tests/population.tcyr` `test_sir_trajectory_validates_initial_state` |
+| `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
+| `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
+| `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |

@@ -31,7 +31,12 @@ Modules (in tests/golden/modules.txt order):
 - sort: Rust's slice sorts by total order (M1 part 4), class A: `sort_unstable_by(f64::total_cmp)`,
   `select_nth_unstable_by(k, f64::total_cmp)` (the k-th element) and `sort_unstable` on usize, over arrays of special
   values (NaNs of both signs and several payloads, ±0, ±inf, subnormals), duplicates, the orders that stress an
-  introsort, and seeded bits. Under total order equal elements have equal bits, so each result is unique.
+  introsort, and seeded bits. Under total order equal elements have equal bits, so each result is unique;
+- population: src/population.rs (M2a part 1), each function transcribed in its operation order with error.rs's
+  validators and messages: `logistic_growth`, `logistic_growth_step`, `sir_step`, `r_naught`,
+  `herd_immunity_threshold` (class B: + − × ÷ only), `sir_trajectory` (class T: every state of every frame),
+  `SirState::new` (A), and SirState's serde JSON, written (A, bytes) and read (A, the value or `E:Deserialize`),
+  over special values, the overflow edges and seeded grids.
 """
 import decimal
 import math
@@ -169,6 +174,9 @@ class Rng:
 
     def int(self, lo, hi):
         return lo + self.next() % (hi - lo + 1)
+
+    def choice(self, items):
+        return items[self.int(0, len(items) - 1)]
 
     def binade(self, lo2, hi2):
         """A uniform mantissa in [1, 2) times 2^k, k uniform in [lo2, hi2]."""
@@ -678,38 +686,58 @@ class Refuse(Exception):
 
 def serde_parse(raw):
     """The document's value as serde_json's parser sees it: numbers stay tokens (`("num", text)`), objects are lists
-    of (key, value) pairs. Raises Refuse for what serde_json refuses: invalid UTF-8 (every string of these documents
-    is read, so all of the text must be UTF-8), a lone surrogate escape, NaN or Infinity, and anything Python's strict
-    reader refuses (raw control characters in strings, leading zeros, trailing commas or text, ...)."""
+    of (key, value) pairs, duplicates kept. Raises Refuse for what serde_json's grammar refuses: NaN or Infinity, and
+    anything Python's strict reader refuses (raw control characters in strings, leading zeros, trailing commas or text,
+    ...). serde_json checks a string's UTF-8 and its surrogate escapes only when it reads the string, not when it skips
+    one (an unknown member's), and skips nesting of any depth; so the text is decoded with `surrogateescape` (an
+    invalid byte becomes a lone surrogate, as a lone `\\uD800` escape does) and `read_str` judges each string read."""
     import json as pyjson
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise Refuse()
+    text = raw.decode("utf-8", "surrogateescape")
 
     def constant(_):
         raise Refuse()
     try:
-        v = pyjson.loads(text, parse_constant=constant, parse_int=lambda t: ("num", t),
-                         parse_float=lambda t: ("num", t), object_pairs_hook=lambda pairs: ["obj", pairs])
+        return pyjson.loads(text, parse_constant=constant, parse_int=lambda t: ("num", t),
+                            parse_float=lambda t: ("num", t), object_pairs_hook=lambda pairs: ["obj", pairs])
     except (ValueError, RecursionError):
         raise Refuse()
-    check_value(v)
+
+
+def read_str(v):
+    """A string serde reads (a String field, a key it matches against field or variant names): UTF-8 with no lone
+    surrogate, or Refuse."""
+    if not isinstance(v, str) or any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):
+        raise Refuse()
     return v
 
 
-def check_value(v):
-    """Refuse a lone surrogate anywhere in the value (Python decodes one; serde_json refuses it)."""
-    if isinstance(v, str):
-        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):
-            raise Refuse()
-    elif isinstance(v, list) and v[:1] == ["obj"]:
+def read_struct(v, names):
+    """serde derive's struct: {name: node} from the map form (every key read; unknown members skipped, unread; a field
+    named twice or never refuses) or the sequence form (exactly len(names) values, in order)."""
+    if isinstance(v, list) and v[:1] == ["obj"]:
+        got = {}
         for k, x in v[1]:
-            check_value(k)
-            check_value(x)
-    elif isinstance(v, list):
-        for x in v:
-            check_value(x)
+            read_str(k)
+            if k in names:
+                if k in got:
+                    raise Refuse()                 # "duplicate field"
+                got[k] = x
+        if set(got) != set(names):
+            raise Refuse()                         # "missing field"
+        return got
+    if isinstance(v, list) and len(v) == len(names) and v[:1] != ["obj"]:
+        return dict(zip(names, v))
+    raise Refuse()
+
+
+def read_f64_node(v):
+    """An f64 field: any JSON number in range, correctly rounded."""
+    if not is_num(v):
+        raise Refuse()
+    x = float(serde_number(v)[1])
+    if math.isinf(x):
+        raise Refuse()
+    return x
 
 
 def int_to_f64(n):
@@ -769,9 +797,9 @@ def read_error(raw):
     if not (isinstance(v, list) and v[:1] == ["obj"] and len(v[1]) == 1):
         raise Refuse()
     variant, payload = v[1][0]
-    if variant not in ERROR_PREFIX or not isinstance(payload, str):
+    if read_str(variant) not in ERROR_PREFIX:
         raise Refuse()
-    return variant, payload
+    return variant, read_str(payload)
 
 
 def gen_json():
@@ -907,8 +935,220 @@ def gen_sort():
     return m
 
 
+# ── population (M2a part 1) ──
+
+class Fail(Exception):
+    """A function's error: its golden tokens (the code and 1.1.0's message)."""
+
+    def __init__(self, toks):
+        super().__init__()
+        self.toks = toks
+
+
+def fail(msg, variant="ComputationError"):
+    raise Fail([g.err(variant), g.s(msg)])
+
+
+def v_range(x, name, ok, req, t):
+    """error.rs's range validators: Ok when ok(x), else "{name} must be {req}, got {x}" (req "finite" for a
+    non-finite x, as range_error picks)."""
+    if not ok(x):
+        fail(error_message(t, "must_be", name=name, req=req if math.isfinite(x) else "finite", value=x))
+
+
+def v_finite(x, name, t):
+    v_range(x, name, math.isfinite, "finite", t)
+
+
+def v_positive(x, name, t):
+    v_range(x, name, lambda v: 0.0 < v < INF, "positive", t)
+
+
+def v_non_negative(x, name, t):
+    v_range(x, name, lambda v: 0.0 <= v < INF, "non-negative", t)
+
+
+def finite_result(x, name, t):
+    if not math.isfinite(x):
+        fail(error_message(t, "not_finite", name=name, value=x))
+    return x
+
+
+def pop_logistic(t, n, r, k):
+    v_non_negative(n, "n", t)
+    v_finite(r, "r", t)
+    v_positive(k, "k", t)
+    return finite_result(r * n * (1.0 - n / k), "logistic growth rate", t)
+
+
+def pop_logistic_step(t, n, r, k, dt):
+    dn = pop_logistic(t, n, r, k)
+    v_positive(dt, "dt", t)
+    return finite_result(n + dn * dt, "population", t)
+
+
+def pop_sir_step(t, s, i, r, beta, gamma, dt):
+    v_non_negative(s, "s", t)
+    v_non_negative(i, "i", t)
+    v_non_negative(r, "r", t)
+    v_positive(beta, "beta", t)
+    v_positive(gamma, "gamma", t)
+    v_positive(dt, "dt", t)
+    ds = -beta * s * i
+    di = beta * s * i - gamma * i
+    dr = gamma * i
+    s1 = rmax(finite_result(s + ds * dt, "s", t), 0.0)
+    i1 = rmax(finite_result(i + di * dt, "i", t), 0.0)
+    r1 = rmax(finite_result(r + dr * dt, "r", t), 0.0)
+    return s1, i1, r1
+
+
+def pop_r_naught(t, beta, gamma):
+    v_positive(beta, "beta", t)
+    v_positive(gamma, "gamma", t)
+    return finite_result(beta / gamma, "R0", t)
+
+
+def pop_herd(t, r0):
+    v_positive(r0, "r0", t)
+    return finite_result(1.0 - 1.0 / r0, "herd immunity threshold", t)
+
+
+def pop_trajectory(t, s0, i0, r0, beta, gamma, dt, steps):
+    pop_sir_step(t, s0, i0, r0, beta, gamma, dt)
+    states = [(s0, i0, r0)]
+    state = (s0, i0, r0)
+    for _ in range(steps):
+        state = pop_sir_step(t, state[0], state[1], state[2], beta, gamma, dt)
+        states.append(state)
+    return states
+
+
+def pop_rows(m, fn, cls, ins, compute):
+    try:
+        outs = compute()
+    except Fail as f:
+        outs = f.toks
+    m.row(fn, cls, [g.f(x) for x in ins] if all(isinstance(x, float) for x in ins) else ins, outs)
+
+
+def sir_doc(s, i, r):
+    return '{"s":' + json_f64(s) + ',"i":' + json_f64(i) + ',"r":' + json_f64(r) + "}"
+
+
+def read_sir(raw):
+    got = read_struct(serde_parse(raw), ["s", "i", "r"])
+    return tuple(read_f64_node(got[k]) for k in ("s", "i", "r"))
+
+
+def gen_population():
+    m = g.Module("population")
+    t = error_templates()
+    for snippet in ("pub fn logistic_growth(n: f64, r: f64, k: f64) -> Result<f64> { validate_non_negative(n, \"n\")?;"
+                    " validate_finite(r, \"r\")?; validate_positive(k, \"k\")?; finite_result(r * n * (1.0 - n / k),"
+                    " \"logistic growth rate\") }",
+                    "let ds = -beta * s * i; let di = beta * s * i - gamma * i; let dr = gamma * i;",
+                    "s: finite_result(s + ds * dt, \"s\")?.max(0.0), i: finite_result(i + di * dt, \"i\")?.max(0.0),"
+                    " r: finite_result(r + dr * dt, \"r\")?.max(0.0),",
+                    "finite_result(beta / gamma, \"R0\")",
+                    "finite_result(1.0 - 1.0 / r0, \"herd immunity threshold\")",
+                    "finite_result(n + dn * dt, \"population\")",
+                    "#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct "
+                    "SirState { pub s: f64, pub i: f64, pub r: f64, }"):
+        rustsrc.require("population", snippet)
+    rng = Rng(0x706F7075)                    # "popu"
+    sp = list(SPECIAL) + [1e300, 1e-300, 1e10, 2.0, 100.0]
+    # logistic_growth and its step: each argument over the special values, the others typical; then seeded grids.
+    base = (50.0, 0.5, 100.0, 0.1)
+    for arg in range(4):
+        for x in sp:
+            a = list(base)
+            a[arg] = x
+            if arg < 3:
+                pop_rows(m, "logistic_growth", "B", a[:3], lambda a=a: [g.f(pop_logistic(t, *a[:3]))])
+            pop_rows(m, "logistic_growth_step", "B", a, lambda a=a: [g.f(pop_logistic_step(t, *a))])
+    for _ in range(400):
+        a = [rng.unit() * 1000.0, rng.unit() * 4.0 - 1.0, rng.unit() * 1000.0 + 1e-3, rng.unit() * 2.0 + 1e-6]
+        pop_rows(m, "logistic_growth", "B", a[:3], lambda a=a: [g.f(pop_logistic(t, *a[:3]))])
+        pop_rows(m, "logistic_growth_step", "B", a, lambda a=a: [g.f(pop_logistic_step(t, *a))])
+    for a in ([1e300, 1e10, 1.0], [1e300, -1e10, 1.0], [1e308, 2.0, 1e-308], [0.0, 1e308, 1.0]):
+        pop_rows(m, "logistic_growth", "B", a, lambda a=a: [g.f(pop_logistic(t, *a))])
+    # sir_step: each of the six arguments over the special values, then seeded compartments and rates.
+    base = (0.99, 0.01, 0.0, 0.5, 0.1, 0.01)
+    for arg in range(6):
+        for x in sp:
+            a = list(base)
+            a[arg] = x
+            pop_rows(m, "sir_step", "B", a, lambda a=a: [g.f(v) for v in pop_sir_step(t, *a)])
+    for _ in range(600):
+        a = [rng.unit(), rng.unit() * 0.5, rng.unit() * 0.5, rng.unit() * 3.0 + 1e-3, rng.unit() + 1e-3,
+             rng.choice([0.001, 0.01, 0.1, 0.5, 1.0, 5.0])]
+        pop_rows(m, "sir_step", "B", a, lambda a=a: [g.f(v) for v in pop_sir_step(t, *a)])
+    for a in ([1e200, 1e200, 0.0, 1e10, 0.1, 1.0], [0.9, 0.1, 0.0, 0.5, 0.2, 0.1], [0.0, 0.0, 0.0, 0.5, 0.1, 0.1],
+              [0.5, 0.5, 0.0, 100.0, 0.1, 1.0], [1e-300, 1e-300, 1e300, 1.0, 1.0, 1.0], [0.0, 1.0, 0.0, 1.0, 1.0, 2.0]):
+        pop_rows(m, "sir_step", "B", a, lambda a=a: [g.f(v) for v in pop_sir_step(t, *a)])
+    # r_naught and herd_immunity_threshold.
+    for x in sp:
+        for y in (0.2, x):
+            pop_rows(m, "r_naught", "B", [x, y], lambda x=x, y=y: [g.f(pop_r_naught(t, x, y))])
+            pop_rows(m, "r_naught", "B", [y, x], lambda x=x, y=y: [g.f(pop_r_naught(t, y, x))])
+        pop_rows(m, "herd_immunity_threshold", "B", [x], lambda x=x: [g.f(pop_herd(t, x))])
+    for _ in range(300):
+        b, c = rng.unit() * 5.0 + 1e-6, rng.unit() * 2.0 + 1e-6
+        pop_rows(m, "r_naught", "B", [b, c], lambda b=b, c=c: [g.f(pop_r_naught(t, b, c))])
+        pop_rows(m, "herd_immunity_threshold", "B", [b / c], lambda b=b, c=c: [g.f(pop_herd(t, b / c))])
+    for a in ([1e300, 1e-300], [5e-324, 1e300]):
+        pop_rows(m, "r_naught", "B", a, lambda a=a: [g.f(pop_r_naught(t, *a))])
+    for x in (1e-320, 1e-308, 0.5, 1.0, 3.0, 2.5):
+        pop_rows(m, "herd_immunity_threshold", "B", [x], lambda x=x: [g.f(pop_herd(t, x))])
+    # sir_trajectory (class T): whole trajectories at several dt and lengths, and the validation of the first state.
+    def traj_row(a, steps):
+        ins = [g.f(x) for x in a] + [g.i(steps)]
+        try:
+            states = pop_trajectory(t, *a, steps)
+            outs = [g.v(len(states))] + [g.f(v) for st in states for v in st]
+        except Fail as f:
+            outs = f.toks
+        m.row("sir_trajectory", "T", ins, outs)
+    for dt in (0.001, 0.01, 0.1, 0.5, 1.0):
+        for steps in (0, 1, 10, 100, 500):
+            traj_row([0.99, 0.01, 0.0, 0.5, 0.1, dt], steps)
+    for _ in range(20):
+        traj_row([rng.unit(), rng.unit() * 0.2, 0.0, rng.unit() * 2.0 + 0.01, rng.unit() * 0.5 + 0.01,
+                  rng.choice([0.01, 0.1, 1.0])], rng.int(0, 200))
+    for a in ([NAN, 0.01, 0.0, 0.5, 0.1, 0.01], [0.99, -0.01, 0.0, 0.5, 0.1, 0.01], [0.99, 0.01, 0.0, 0.0, 0.1, 0.01],
+              [1e200, 1e200, 0.0, 1e10, 0.1, 1.0], [0.5, 0.5, 0.0, 1e150, 0.1, 1e150]):
+        traj_row(a, 3)
+    # SirState: new, written, read.
+    vals = [(0.9, 0.05, 0.05), (0.99, 0.01, 0.0), (-0.0, 0.0, 1.0), (NAN, INF, -INF), (5e-324, MAX, 1e-7)]
+    vals += [(rng.unit(), rng.unit(), rng.unit()) for _ in range(30)]
+    for st in vals:
+        m.row("SirState::new", "A", [g.f(v) for v in st], [g.f(v) for v in st])
+        m.row("SirState::to_json", "A", [g.f(v) for v in st], [g.s(sir_doc(*st))])
+    docs = [sir_doc(*st).encode() for st in vals if all(math.isfinite(v) for v in st)]
+    docs += [d.encode() for d in (
+        "[0.9,0.05,0.05]", '{"r":3,"i":2,"s":1}', ' { "s" : 1e-7 , "i" : -0 , "r" : 18446744073709551616 } ',
+        '{"s":1,"i":2,"r":3,"extra":{"a":[1,{"b":null}],"c":"d"}}', '{"s":1,"i":2}', '{"s":1,"i":2,"r":3,"s":4}',
+        '{"s":null,"i":2,"r":3}', '{"s":"1","i":2,"r":3}', '{"s":1e400,"i":2,"r":3}', "[1,2]", "[1,2,3,4]",
+        '{"S":1,"i":2,"r":3}', "{}", "[]", "null", "1", '"s"', '{"s":1,"i":2,"r":3,}', '{"s":1,"i":2,"r":true}',
+        '{"s":1,"i":2,"r":3,"x":"\\u00e9"}', '{"s":1,"i":2,"r":3,"x":"\x01"}', '{"\\u0073":1,"i":2,"r":3}',
+        '{"s":1,"i":2,"r":3} trailing')]
+    # serde_json skips an unknown member without these checks; bayan refuses them (ADR-005 row 14).
+    docs += [('{"s":1,"i":2,"r":3,"x":' + "[" * 200 + "]" * 200 + "}").encode(),
+             b'{"s":1,"i":2,"r":3,"x":1,"x":2}', b'{"s":1,"i":2,"r":3,"x":{"a":1,"a":2}}',
+             b'{"s":1,"i":2,"r":3,"x":"\\ud800"}', b'{"s":1,"i":2,"r":3,"x":"\xff"}',
+             b'{"s":1,"i":2,"r":3,"\xff":0}']
+    for d in docs:
+        try:
+            outs = [g.f(v) for v in read_sir(d)]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("SirState::from_json", "A", [g.sb(d)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
-              "sort": gen_sort}
+              "sort": gen_sort, "population": gen_population}
 
 
 def render_all():

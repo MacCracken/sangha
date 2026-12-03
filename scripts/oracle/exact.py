@@ -308,6 +308,49 @@ def total_order(xs):
     return sorted(xs, key=key)
 
 
+# ── population (M2a part 1): the models' definitions, exactly ──
+
+def fr(x):
+    return Fraction(x)
+
+
+def q_max0(q):
+    """max(q, 0): the compartments' clamp."""
+    return q if q > 0 else Fraction(0)
+
+
+def d_sir_step(s, i, r, beta, gamma, dt):
+    """One explicit Euler step of dS = −βSI, dI = βSI − γI, dR = γI, each clamped at zero, in exact rationals."""
+    s, i, r, beta, gamma, dt = (fr(x) for x in (s, i, r, beta, gamma, dt))
+    return [q_max0(s - beta * s * i * dt), q_max0(i + (beta * s * i - gamma * i) * dt), q_max0(r + gamma * i * dt)]
+
+
+def d_sir_trajectory(s, i, r, beta, gamma, dt, steps):
+    """The Euler trajectory, every frame. Exact rationals double in size each step, so this iterates in 400-digit
+    decimals (each + − × correctly rounded at about 10^-400 relative, far below an ulp) and converts each frame."""
+    with decimal.localcontext() as ctx:
+        ctx.prec = 400
+        D = decimal.Decimal
+        st = [D(s), D(i), D(r)]
+        b, g, h = D(beta), D(gamma), D(dt)
+        out = [Fraction(v) for v in st]
+        for _ in range(steps):
+            si = b * st[0] * st[1]
+            nxt = [st[0] - si * h, st[1] + (si - g * st[1]) * h, st[2] + g * st[1] * h]
+            st = [v if v > 0 else D(0) for v in nxt]
+            out += [Fraction(v) for v in st]
+        return out
+
+
+def d_sir_from_json(text):
+    """SirState's fields as the document spells them (map or sequence form), exactly."""
+    import json as pyjson
+    v = pyjson.loads(text, parse_float=decimal.Decimal, parse_int=decimal.Decimal,
+                     object_pairs_hook=lambda pairs: dict(pairs))
+    vals = [v[k] for k in ("s", "i", "r")] if isinstance(v, dict) else v
+    return [Fraction(x) for x in vals]
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -329,6 +372,15 @@ def models(root):
         "Lcg::next_f64": ("(s >> 11) / 2^53 per state", lambda a: d_next_f64(a[0], a[1], mult, inc)),
         "finite_result": ("x when finite", lambda a: [ext(a[0])]),
         "json::read_f64": ("the decimal the text spells", lambda a: [d_json_number(a[0])]),
+        "logistic_growth": ("r·N·(1 − N/K), exact", lambda a: [fr(a[1]) * fr(a[0]) * (1 - fr(a[0]) / fr(a[2]))]),
+        "logistic_growth_step": ("N + r·N·(1 − N/K)·dt, exact",
+                                 lambda a: [fr(a[0]) + fr(a[1]) * fr(a[0]) * (1 - fr(a[0]) / fr(a[2])) * fr(a[3])]),
+        "sir_step": ("one Euler step, clamped at 0, exact", lambda a: d_sir_step(*a)),
+        "r_naught": ("β/γ, exact", lambda a: [fr(a[0]) / fr(a[1])]),
+        "herd_immunity_threshold": ("1 − 1/R₀, exact", lambda a: [1 - 1 / fr(a[0])]),
+        "sir_trajectory": ("every Euler frame, 400 digits", lambda a: d_sir_trajectory(*a)),
+        "SirState::new": ("the fields given", lambda a: [ext(x) for x in a]),
+        "SirState::from_json": ("the decimals the document spells", lambda a: d_sir_from_json(a[0])),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",

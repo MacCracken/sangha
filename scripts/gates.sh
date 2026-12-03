@@ -162,7 +162,7 @@ PAT='.' TAILN=2 run cyrius deps --locked
 PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit
 
 # ── 5. The probes (M0 steps 4 and 9): every one builds warning-free on three targets and passes ──────────────────
-PAT='probe|differ|own checks|FAIL' TAILN=30 run bash scripts/probes/run.sh
+PAT='probe|differ|own checks|FAIL|retrying' TAILN=30 run bash scripts/probes/run.sh
 
 # ── 6. Parity and upstream bookkeeping (from M1: every Rust public item has its Cyrius name; every Rust test is
 # carried; every stand-in is marked and its request drafted) ───

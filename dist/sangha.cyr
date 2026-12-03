@@ -4555,8 +4555,13 @@ fn _sng_lcg_next_index(r: *SngLcg, n): i64 {
 #    - a usize: a JSON integer from 0 to 2⁶³ − 1. Rust reads up to 2⁶⁴ − 1; sangha's counts are i64 and refuse the
 #      rest (ADR-005 row 5). A float refuses, even `1.0` or `-0`;
 #    - a String: a JSON string whose bytes are UTF-8 (serde_json checks a string it reads);
-#    - an enum's externally tagged newtype variant: the one-member object `{"Name": value}`.
-#    (A struct's reader and a unit variant's join with the first type that needs them, in M2.)
+#    - an enum's externally tagged newtype variant: the one-member object `{"Name": value}`;
+#    - a struct (M2a part 1, with `SirState`): serde derive's map form, every field once, unknown members skipped, or
+#      its sequence form, the fields in order (`_sng_json_struct`).
+#    (A unit variant's reader joins with the first enum that needs it.)
+#    One divergence is accepted (ADR-005 row 14): serde_json skips an unknown member's value without bayan's checks,
+#    so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape reads in
+#    Rust and is refused here. No document sangha or 1.1.0 writes has one.
 # Every serde_json refusal is SNG_ERR_DESERIALIZE; memory that can't be had is SNG_ERR_OUT_OF_MEMORY.
 #
 # **The error codec**: `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes:
@@ -5113,6 +5118,52 @@ fn _sng_json_name_index(key, names, n): i64 {
     return 0 - 1;
 }
 
+# A struct, by serde derive's rules: slots[0, nf) get the nodes of the fields named names[0, nf) (C strings, in
+# declaration order).
+# - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
+#   member is skipped, unread; a field named twice refuses, and so does one never named. Every key must be UTF-8:
+#   serde_json parses a struct's keys as strings, the unknown ones too.
+# - **The sequence form,** a JSON array of exactly nf values, in field order.
+# Anything else refuses (SNG_ERR_DESERIALIZE). The fields' values are the caller's to read.
+#must_use
+fn _sng_json_struct(v, names, nf, slots): i64 {
+    var i = 0;
+    while (i < nf) {
+        store64(slots + i * 8, 0);
+        i = i + 1;
+    }
+    if (v == 0) { return SNG_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_ARR) {
+        if (bayan_json_v_arr_len(v) != nf) { return SNG_ERR_DESERIALIZE; }
+        i = 0;
+        while (i < nf) {
+            store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+            i = i + 1;
+        }
+        return SNG_ERR_NONE;
+    }
+    if (t != JTAG_OBJ) { return SNG_ERR_DESERIALIZE; }
+    var m = bayan_json_v_obj_len(v);
+    var k = 0;
+    while (k < m) {
+        var key = bayan_json_v_obj_key(v, k);
+        if (key == 0 || _sng_json_utf8(str_data(key), str_len(key)) == 0) { return SNG_ERR_DESERIALIZE; }
+        var j = _sng_json_name_index(key, names, nf);
+        if (j >= 0) {
+            if (load64(slots + j * 8) != 0) { return SNG_ERR_DESERIALIZE; }   # serde's "duplicate field"
+            store64(slots + j * 8, bayan_json_v_obj_val(v, k));
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while (i < nf) {
+        if (load64(slots + i * 8) == 0) { return SNG_ERR_DESERIALIZE; }       # serde's "missing field"
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
 # An enum's newtype variant, externally tagged: the one-member object {"Name": value}. out gets the variant's index
 # among names[0, n), then the value's node, for the caller to read (16 bytes). The bare string "Name" refuses: serde
 # reads it as a unit variant.
@@ -5205,5 +5256,231 @@ fn sng_error_from_json(text, n, out: *SngError, buf, cap, err: *SngError = 0): i
     }
     _sng_json_close(&doc);
     if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# --- population.cyr ---
+
+# population.cyr — sangha 1.1.0's src/population.rs (M2a part 1): logistic growth, the SIR model, the basic
+# reproduction number and the herd immunity threshold.
+#
+# Each function checks its arguments in 1.1.0's order with 1.1.0's messages (src/error.cyr's validators) and computes
+# in its operation order (P11): `r * n * (1.0 - n / k)` is (r · n) · (1 − n / k), `-beta * s * i` is ((−β) · S) · I.
+# A fallible scalar returns the value-form Result with the f64's bits (`var t, v = sng_r_naught(b, g); var x: f64 =
+# v;`); `sng_sir_step` fills the caller's SngSirState; `sng_sir_trajectory` fills the caller's buffer of states
+# (ADR-005 rows 3 and 4). Every fallible function takes a trailing `err: *SngError = 0`, filled on failure.
+#
+# Known model limitations 1.1.0 has, ported as it has them (port plan P2; roadmap): `sir_step` refuses β = 0 and
+# γ = 0, and `herd_immunity_threshold` is negative for R₀ < 1.
+
+# 1.1.0's `SirState`: the susceptible, infected and recovered fractions. Plain data (no validation, as in 1.1.0);
+# equality is field by field.
+struct SngSirState {
+    s: f64;
+    i: f64;
+    r: f64;
+}
+
+# `logistic_growth(n, r, k)`: the rate dN/dt = r · N · (1 − N/K). Errs when n is negative, r non-finite, k
+# non-positive, or the rate overflows.
+#must_use
+fn sng_logistic_growth(n: f64, r: f64, k: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_non_negative(n, "n", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    c = _sng_validate_finite(r, "r", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    c = _sng_validate_positive(k, "k", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var rn: f64 = r * n;
+    var q: f64 = n / k;
+    var one: f64 = 1.0 - q;
+    var v: f64 = rn * one;
+    c = _sng_finite_result(v, "logistic growth rate", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    return Ok(load64(&v));
+}
+
+# `logistic_growth_step(n, r, k, dt)`: N + dN·dt (explicit Euler). Errs as `logistic_growth` does, then when dt is
+# non-positive, or the result overflows.
+#must_use
+fn sng_logistic_growth_step(n: f64, r: f64, k: f64, dt: f64, err: *SngError = 0): Result {
+    var t, w = sng_logistic_growth(n, r, k, err);
+    if (is_err_result(t) == 1) { return Err(w); }
+    var dn: f64 = w;
+    var c = _sng_validate_positive(dt, "dt", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var step: f64 = dn * dt;
+    var v: f64 = n + step;
+    c = _sng_finite_result(v, "population", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    return Ok(load64(&v));
+}
+
+# `SirState::new(s, i, r)`: fills out; never fails.
+fn sng_sir_state_new(out: *SngSirState, s: f64, i: f64, r: f64): i64 {
+    out.s = s;
+    out.i = i;
+    out.r = r;
+    return SNG_ERR_NONE;
+}
+
+# `sir_step(s, i, r, beta, gamma, dt)`: one explicit Euler step of dS = −βSI, dI = βSI − γI, dR = γI, each
+# compartment clamped at zero after it (`.max(0.0)`, so −0 becomes +0). Fills out and returns SNG_ERR_NONE, or the
+# first failure in 1.1.0's order: s, i, r non-negative; beta, gamma, dt positive; then S, I, R finite. out is written
+# only on success.
+#must_use
+fn sng_sir_step(s: f64, i: f64, r: f64, beta: f64, gamma: f64, dt: f64, out: *SngSirState,
+  err: *SngError = 0): i64 {
+    var c = _sng_validate_non_negative(s, "s", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(i, "i", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(r, "r", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(beta, "beta", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(dt, "dt", err); }
+    if (c != SNG_ERR_NONE) { return c; }
+    var nb: f64 = -beta;
+    var nbs: f64 = nb * s;
+    var ds: f64 = nbs * i;
+    var bs: f64 = beta * s;
+    var bsi: f64 = bs * i;
+    var gi: f64 = gamma * i;
+    var di: f64 = bsi - gi;
+    var dr: f64 = gamma * i;
+    var dsdt: f64 = ds * dt;
+    var s1: f64 = s + dsdt;
+    c = _sng_finite_result(s1, "s", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var didt: f64 = di * dt;
+    var i1: f64 = i + didt;
+    c = _sng_finite_result(i1, "i", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var drdt: f64 = dr * dt;
+    var r1: f64 = r + drdt;
+    c = _sng_finite_result(r1, "r", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var cs: f64 = _sng_max(s1, 0.0);
+    var ci: f64 = _sng_max(i1, 0.0);
+    var cr: f64 = _sng_max(r1, 0.0);
+    out.s = cs;
+    out.i = ci;
+    out.r = cr;
+    return SNG_ERR_NONE;
+}
+
+# `r_naught(beta, gamma)`: R₀ = β/γ. Errs when beta or gamma is non-positive or non-finite, or the ratio overflows.
+#must_use
+fn sng_r_naught(beta: f64, gamma: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_positive(beta, "beta", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    c = _sng_validate_positive(gamma, "gamma", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var v: f64 = beta / gamma;
+    c = _sng_finite_result(v, "R0", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    return Ok(load64(&v));
+}
+
+# `herd_immunity_threshold(r0)`: H = 1 − 1/R₀, ≤ 0 for R₀ ≤ 1. Errs when r0 is non-positive or non-finite, or so
+# small that 1/R₀ overflows.
+#must_use
+fn sng_herd_immunity_threshold(r0: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_positive(r0, "r0", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var inv: f64 = 1.0 / r0;
+    var v: f64 = 1.0 - inv;
+    c = _sng_finite_result(v, "herd immunity threshold", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    return Ok(load64(&v));
+}
+
+# `sir_trajectory(s0, i0, r0, beta, gamma, dt, steps)`: the initial state and `steps` SIR steps, `steps + 1` states,
+# into the caller's buffer `out` of `cap` SngSirStates (24 bytes each; ADR-005 row 3). Ok(steps + 1), or Err:
+# - the initial step's failure, checked first, so `steps = 0` validates too (as 1.1.0 does);
+# - SNG_ERR_COMPUTATION_ERROR for a negative steps (a usize can't be one; ADR-005 row 5);
+# - SNG_ERR_BUFFER_TOO_SMALL when cap < steps + 1, before anything is written (where 1.1.0 reports "cannot allocate
+#   {steps} steps", the caller's buffer is the allocation);
+# - a later step's failure (an overflow), with the states before it written.
+#must_use
+fn sng_sir_trajectory(s0: f64, i0: f64, r0: f64, beta: f64, gamma: f64, dt: f64, steps, out, cap,
+  err: *SngError = 0): Result {
+    var state: SngSirState;
+    var c = sng_sir_step(s0, i0, r0, beta, gamma, dt, &state, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (steps < 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "steps must be non-negative")); }
+    if (out == 0 || cap <= steps) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    # `out` is untyped, so `out + k * 24` is a byte offset; each state is written by its fields' bits.
+    var cs: f64 = s0;
+    var ci: f64 = i0;
+    var cr: f64 = r0;
+    store64(out, load64(&cs));
+    store64(out + 8, load64(&ci));
+    store64(out + 16, load64(&cr));
+    var nxt: SngSirState;
+    var k = 0;
+    while (k < steps) {
+        c = sng_sir_step(cs, ci, cr, beta, gamma, dt, &nxt, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        cs = nxt.s;
+        ci = nxt.i;
+        cr = nxt.r;
+        var at = out + (k + 1) * 24;
+        store64(at, load64(&cs));
+        store64(at + 8, load64(&ci));
+        store64(at + 16, load64(&cr));
+        k = k + 1;
+    }
+    return Ok(steps + 1);
+}
+
+# ── JSON (ADR-007) ──────────────────────────────────────────────────────────────────────
+
+# Appends `{"s":…,"i":…,"r":…}`, serde's derive of SirState (a non-finite field as `null`, as serde_json writes it).
+# The room is reserved first, so sb gets the whole document or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_sir_state_to_json(st: *SngSirState, sb, err: *SngError = 0): i64 {
+    if (st == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sir_state_to_json needs a state and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, 3 * _SNG_JSON_F64_ROOM + 16);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "s", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, st.s); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "i", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, st.i); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "r", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, st.r); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a SirState document, text[0, n), into out as serde's derive reads it: the map form `{"s":…,"i":…,"r":…}`
+# (any order, unknown members skipped) or the sequence form `[s, i, r]`, each field any JSON number in f64's range.
+# SNG_ERR_NONE, or SNG_ERR_DESERIALIZE for what serde_json refuses (out untouched), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_sir_state_from_json(text, n, out: *SngSirState, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sir_state_from_json needs a state and a text");
+    }
+    var names[24];
+    store64(&names, "s");
+    store64(&names + 8, "i");
+    store64(&names + 16, "r");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[24];
+    var ws: f64 = 0.0;
+    var wi: f64 = 0.0;
+    var wr: f64 = 0.0;
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots), &ws); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &wi); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &wr); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    out.s = ws;
+    out.i = wi;
+    out.r = wr;
     return SNG_ERR_NONE;
 }

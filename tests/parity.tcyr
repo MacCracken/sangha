@@ -25,6 +25,9 @@
 #   refusal (`E:Deserialize`). A usize of 2^63 or more, which Rust reads, is refused (ADR-005 row 5: accepted), and
 #   every read must leave no pool slot claimed;
 # - `sort` rows (M1 part 4): src/sort.cyr's total-order sort and select of f64s and its integer sort, class A;
+# - `population` rows (M2a part 1): src/population.cyr, class B (the scalar models), T (`sir_trajectory`, every
+#   frame) and A (SirState's new and JSON); a failure is its code and 1.1.0's message. A JSON read that Rust accepts
+#   and bayan refuses for an ignored member's depth, repeated key or lone surrogate is ADR-005 row 14 (accepted);
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -41,6 +44,7 @@ include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/sort.cyr"
+include "src/population.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -433,7 +437,7 @@ fn _par_variant_token(code): i64 {
 # One `json` row: the writer's text, or -1 when the writer refuses.
 fn _par_json(fp, fl): i64 {
     if (_par_eq(fp, fl, "json::read_f64") == 1 || _par_eq(fp, fl, "json::read_usize") == 1 ||
-        _par_eq(fp, fl, "SanghaError::from_json") == 1) {
+      _par_eq(fp, fl, "SanghaError::from_json") == 1) {
         return _par_json_read(fp, fl);
     }
     if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
@@ -509,6 +513,130 @@ fn _par_sort(fp, fl): i64 {
     return 0;
 }
 
+# ── population rows (M2a part 1) ────────────────────────────────────────────────────
+
+# The f64 input k.
+fn _par_f(k): f64 {
+    var x: f64 = _par_fb(_par_in(k));
+    return x;
+}
+
+# Appends a value-form Result: its f64, or its failure with the record's message.
+fn _par_got_result(t, v, e: *SngError) {
+    if (is_err_result(t) == 1) {
+        _par_got_failure(v, e);
+    } else {
+        _par_got_f(v);
+    }
+    return 0;
+}
+
+# Appends a SirState's three fields.
+fn _par_got_sir(st: *SngSirState) {
+    var s: f64 = st.s;
+    var i: f64 = st.i;
+    var r: f64 = st.r;
+    _par_got_f(load64(&s));
+    _par_got_f(load64(&i));
+    _par_got_f(load64(&r));
+    return 0;
+}
+
+# One `population` row.
+fn _par_population(fp, fl): i64 {
+    var e: SngError;
+    var st: SngSirState;
+    if (_par_eq(fp, fl, "logistic_growth") == 1) {
+        var t1, v1 = sng_logistic_growth(_par_f(0), _par_f(1), _par_f(2), &e);
+        _par_got_result(t1, v1, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "logistic_growth_step") == 1) {
+        var t2, v2 = sng_logistic_growth_step(_par_f(0), _par_f(1), _par_f(2), _par_f(3), &e);
+        _par_got_result(t2, v2, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "r_naught") == 1) {
+        var t3, v3 = sng_r_naught(_par_f(0), _par_f(1), &e);
+        _par_got_result(t3, v3, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "herd_immunity_threshold") == 1) {
+        var t4, v4 = sng_herd_immunity_threshold(_par_f(0), &e);
+        _par_got_result(t4, v4, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "sir_step") == 1) {
+        var c = sng_sir_step(_par_f(0), _par_f(1), _par_f(2), _par_f(3), _par_f(4), _par_f(5), &st, &e);
+        if (c != SNG_ERR_NONE) { _par_got_failure(c, &e); } else { _par_got_sir(&st); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "sir_trajectory") == 1) {
+        var steps = _par_in(6);
+        if (steps < 0 || steps > 2000) { return 0 - 1; }
+        var buf = alloc((steps + 1) * 24);
+        var t5, v5 = sng_sir_trajectory(_par_f(0), _par_f(1), _par_f(2), _par_f(3), _par_f(4), _par_f(5), steps,
+          buf, steps + 1, &e);
+        if (is_err_result(t5) == 1) {
+            _par_got_failure(v5, &e);
+            return 1;
+        }
+        _par_got_seq(v5);
+        var k = 0;
+        while (k < v5 * 3) {
+            _par_got_f(load64(buf + k * 8));
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SirState::new") == 1) {
+        sng_sir_state_new(&st, _par_f(0), _par_f(1), _par_f(2));
+        _par_got_sir(&st);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SirState::to_json") == 1) {
+        sng_sir_state_new(&st, _par_f(0), _par_f(1), _par_f(2));
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_sir_state_to_json(&st, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SirState::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        var c2 = sng_sir_state_from_json(p, n, &st);
+        if (c2 != SNG_ERR_NONE) { _par_got_err(c2); } else { _par_got_sir(&st); }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    return 0;
+}
+
+# 1 when bayan refuses the document at the current row's input 0 (after the pre-pass) for one of the checks serde_json
+# skips in an unknown member (ADR-005 row 14): nesting past 128, a repeated key, or a lone surrogate escape.
+fn _par_bayan_strict(): i64 {
+    var n = 0;
+    var p = _par_in_bytes(0, &n);
+    if (p == 0) { return 0; }
+    var buf = alloc(2 * n + 32);
+    var m = _sng_json_lift(p, n, buf, 2 * n + 32);
+    if (m < 0) { return 0; }
+    if (bayan_json_v_parse_buf(buf, m) != 0) { return 0; }
+    var why = _json_err_msg;
+    if (why == 0) { return 0; }
+    var w = strlen(why);
+    if (_par_eq(why, w, "nesting too deep") == 1 || _par_eq(why, w, "duplicate key") == 1) { return 1; }
+    if (_par_eq(why, w, "expected low surrogate after high") == 1 || _par_eq(why, w, "invalid low surrogate") == 1) {
+        return 1;
+    }
+    if (_par_eq(why, w, "unexpected low surrogate") == 1 || _par_eq(why, w, "incomplete surrogate pair") == 1) {
+        return 1;
+    }
+    return 0;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -520,6 +648,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "sort") == 1) { return _par_sort(fp, fl); }
+    if (_par_eq(mp, ml, "population") == 1) { return _par_population(fp, fl); }
     return 0;
 }
 
@@ -539,11 +668,18 @@ fn _par_accepted(fp, fl, ip, il): i64 {
     if (_par_eq(fp, fl, "json::read_usize") == 1 && load64(_par_want_k) == 105 && load64(_par_want_v) < 0) {
         return 5;
     }
+    # ADR-005 row 14: Rust reads the document (the golden row is a value), sangha refuses it, and bayan's reason is one
+    # of the checks serde_json skips in an unknown member.
+    if (fl > 11 && _par_eq(fp + fl - 11, 11, "::from_json") == 1 && load64(_par_want_k) != 69 &&
+      load64(_par_got_k) == 69 && _par_bayan_strict() == 1) {
+        return 14;
+    }
     return 0;
 }
 
-# Accepted rows are printed one by one.
+# Accepted rows are printed one by one, but ADR-005 row 14's.
 fn _par_accepted_quiet(adr): i64 {
+    if (adr == 14) { return 1; }     # documents of up to 400 bytes of nesting: counted on their function's line
     return 0;
 }
 

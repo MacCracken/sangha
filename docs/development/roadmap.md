@@ -34,6 +34,10 @@ decision rather than a bug fix:
   port's accuracy report (`docs/development/accuracy-report.md`, M1 part 2c) measures 65 of 131 such outputs off
   by more than 0.5 ulp, up to 6·10¹⁵ ulp for `mean(1e16, 1, −1e16) = 0` (exactly 1/3). Candidate: correctly rounded
   sums and means (exact accumulation), as the port plan's P12 anticipates. The port reproduces 1.1.0's sums.
+- The accuracy report (M2a part 1) also measures cancellation in 1.1.0's models: `logistic_growth`'s `r·N·(1 − N/K)`
+  loses up to 97 ulp near N = K, `sir_step`'s `βSI − γI` up to 168 ulp, and `herd_immunity_threshold` up to 16 ulp
+  near R₀ = 1. Candidate: forms that avoid the cancellation (r·N·(K − N)/K, for one), each its own decision, since
+  the port reproduces 1.1.0's forms.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

@@ -152,9 +152,23 @@ L7; an addendum is drafted for bayan.
   integer are floats, and `NaN` and lone surrogates refuse. validate.py reads them with a strict parser written by
   hand from serde_json's grammar. Both agree on every row. `exact.py` measures every number read against the decimal
   it spells: all 5,425 are correctly rounded.
-- **Checks beyond the corpus:**
+- **Checks beyond the corpus** (part 3b):
   - fault injection at every allocation of a decode: each decode either succeeds or returns
     `SNG_ERR_OUT_OF_MEMORY`, with nothing leaked;
   - a 10⁵-decode soak that leaves the bump heap, the freelist's arena, the live blocks and the pool unmoved;
   - the fuzz harness, `tests/sangha.fcyr`: 20,000 mutated documents twice under `--poison --bounds`, with every
     acceptance round-tripping and the second pass identical.
+
+## Amendment, 2026-12-02 (M2a part 1): the struct reader
+
+`SirState`, the first struct, brings `_sng_json_struct`, serde derive's rules for a struct:
+- **The map form:** every key is read, so it must be UTF-8. A key naming a field fills it; a field named twice
+  refuses ("duplicate field"), and so does one never named ("missing field"). An unknown member is skipped.
+- **The sequence form:** an array of exactly as many values as fields, in declaration order.
+
+Reading serde_json 1.0.154's source as text showed how it skips an unknown member: iteratively, with no depth limit,
+and without checking `\uXXXX` escapes. serde's derive sends every unknown key to one ignored field, so a repeated
+unknown key is accepted. bayan's tree checks all three anywhere, so sangha refuses such documents. That is ADR-005
+row 14; the harness accepts a row under it only when bayan's own error names one of those checks. Each type's codec
+lives in its module, `sng_<type>_to_json` and `sng_<type>_from_json`, on this layer.
+

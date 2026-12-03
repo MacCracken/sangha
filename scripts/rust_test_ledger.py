@@ -25,7 +25,7 @@ check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
-PORTED = ["error", "math"]
+PORTED = ["error", "math", "population"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",

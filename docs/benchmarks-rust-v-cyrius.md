@@ -15,15 +15,20 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   about ±10 % (the wisdom rows within 20 %). A pinned rerun
   of the contagion and trust groups was attempted during the same busy window (load 9.3) and is not used. No Rust
   runs after M0 step 0: `rust-old/` is never built again (ADR-004), so this column is final.
-- **Cyrius:** `cyrius bench` on cyrius 6.7.18, x86_64 ELF, from M1.
+- **Cyrius:** `cyrius bench` on cyrius 6.7.18, x86_64 ELF, from M1; each twin takes the same inputs, read from a global
+  array each call as criterion's `black_box` keeps them opaque, and the column is the lowest of three pinned runs
+  (`taskset -c 2`). M2a part 1 (2026-12-02, load 5–6): the population twins run 10–11× Rust. Each call makes six
+  validator calls (a name and the error record each) where rustc inlines the comparisons; an inline in-range test
+  ahead of the validators measured 25 % faster (`logistic_growth` 32 → 24 ns, interleaved) and is left for the
+  milestone-end review, since it would duplicate every function's checks.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
 |---|---|---|---|---|
 | `inequality/gini_coefficient_100` | 321 ns | B | — | — |
 | `inequality/lorenz_curve_1000` | 14.9 µs | B | — | — |
-| `population/sir_step` | 7.84 ns | B | — | — |
-| `population/logistic_growth` | 3.46 ns | A | — | — |
+| `population/sir_step` | 7.84 ns | B | 89 ns | 11.4× |
+| `population/logistic_growth` | 3.46 ns | A | 33 ns | 9.5× |
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | — | — |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |

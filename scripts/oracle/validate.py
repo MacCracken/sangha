@@ -596,9 +596,12 @@ class VRefuse(Exception):
 
 class VDoc:
     """A strict reader of serde_json 1.0.154's grammar over bytes, written from its rules: whitespace is space, tab,
-    LF and CR; numbers are -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?; strings refuse a raw byte below 0x20,
-    take the escapes \\" \\\\ \\/ \\b \\f \\n \\r \\t and \\uXXXX (a surrogate only as a high-low pair), and must be
-    UTF-8 once decoded; nothing may follow the value but whitespace. Objects are lists of (key, value) pairs."""
+    LF and CR; numbers are -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?; strings refuse a raw byte below 0x20 and
+    take the escapes \\" \\\\ \\/ \\b \\f \\n \\r \\t and \\uXXXX (four hex digits); nothing may follow the value but
+    whitespace. Objects are lists of (key, value) pairs, a repeated key kept. A string is ("str", text) when it is
+    UTF-8 with every surrogate escape paired, else ("str", None): serde_json judges that only for a string it reads,
+    and it skips an unknown member's value without it, at any depth (its `ignore_value`), so no depth is enforced
+    here either; the type rules decide."""
 
     ESC = {34: 34, 92: 92, 47: 47, 98: 8, 102: 12, 110: 10, 114: 13, 116: 9}
 
@@ -624,8 +627,6 @@ class VDoc:
         self.skip_ws()
         c = self.at()
         if c == 123 or c == 91:
-            if depth + 1 >= 128:
-                raise VRefuse()
             return self.obj(depth + 1) if c == 123 else self.arr(depth + 1)
         if c == 34:
             return ("str", self.string())
@@ -674,6 +675,7 @@ class VDoc:
     def string(self):
         self.i += 1
         out = bytearray()
+        ok = True
         while True:
             c = self.at()
             if c < 0:
@@ -695,20 +697,25 @@ class VDoc:
                 raise VRefuse()
             cp = self.hex4()
             if 0xDC00 <= cp <= 0xDFFF:
-                raise VRefuse()
+                ok = False                       # a lone low surrogate
+                continue
             if 0xD800 <= cp <= 0xDBFF:
                 if self.b[self.i:self.i + 2] != b"\\u":
-                    raise VRefuse()
+                    ok = False                   # a lone high surrogate
+                    continue
+                save = self.i
                 self.i += 2
                 lo = self.hex4()
                 if not 0xDC00 <= lo <= 0xDFFF:
-                    raise VRefuse()
+                    ok = False
+                    self.i = save                # the next escape is read on its own
+                    continue
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
             out += chr(cp).encode("utf-8")
         try:
-            return out.decode("utf-8")
+            return out.decode("utf-8") if ok else None
         except UnicodeDecodeError:
-            raise VRefuse()
+            return None
 
     def obj(self, depth):
         self.i += 1
@@ -721,7 +728,7 @@ class VDoc:
             self.skip_ws()
             if self.at() != 34:
                 raise VRefuse()
-            key = self.string()
+            key = ("str", self.string())
             self.skip_ws()
             if self.at() != 58:
                 raise VRefuse()
@@ -753,6 +760,41 @@ class VDoc:
                 self.i += 1
                 return ("arr", items)
             raise VRefuse()
+
+
+def v_read_str(node):
+    """A string serde reads: valid, or VRefuse."""
+    if node[0] != "str" or node[1] is None:
+        raise VRefuse()
+    return node[1]
+
+
+def v_struct(node, fields):
+    """serde derive's struct: {field: node} from an object (keys read, unknown members skipped, a field twice or
+    missing refuses) or from an array of exactly len(fields) values."""
+    if node[0] == "obj":
+        seen = {}
+        for key, val in node[1]:
+            k = v_read_str(key)
+            if k in fields:
+                if k in seen:
+                    raise VRefuse()
+                seen[k] = val
+        if len(seen) != len(fields):
+            raise VRefuse()
+        return seen
+    if node[0] == "arr" and len(node[1]) == len(fields):
+        return dict(zip(fields, node[1]))
+    raise VRefuse()
+
+
+def v_f64_field(node):
+    if node[0] != "num":
+        raise VRefuse()
+    x = float(v_num(node[1])[1])
+    if math.isinf(x):
+        raise VRefuse()
+    return x
 
 
 def v_num(text):
@@ -804,10 +846,11 @@ def json_read_model(fn, raw):
             return [f"i:{as_i64(x)}"]
         if v[0] != "obj" or len(v[1]) != 1:
             raise VRefuse()
-        variant, payload = v[1][0]
-        if variant not in ERR_PREFIXES or payload[0] != "str":
+        key, payload = v[1][0]
+        variant = v_read_str(key)
+        if variant not in ERR_PREFIXES:
             raise VRefuse()
-        return [f"e:SanghaError.{variant}", s_tok(payload[1])]
+        return [f"e:SanghaError.{variant}", s_tok(v_read_str(payload))]
     except VRefuse:
         return ["E:Deserialize"]
 
@@ -827,6 +870,97 @@ def sort_model(fn, ins):
     if fn == "slice::select_nth_unstable_by(f64::total_cmp)":
         return [f_tok(order[tok_i(ins[1 + n])])]
     return [f"v:{n}"] + [f_tok(x) for x in order]
+
+
+# ── population (M2a part 1), modelled separately ──
+
+class VFail(Exception):
+    def __init__(self, toks):
+        super().__init__()
+        self.toks = toks
+
+
+def vp_check(x, name, rule):
+    """error.rs's validators by name: Ok, or VFail with 1.1.0's code and message."""
+    ok, req = RANGES[rule]
+    if ok(x) and not math.isnan(x):
+        return
+    req = req if math.isfinite(x) else "finite"
+    raise VFail(["E:ComputationError", s_tok(fill(ERR_FORMS["must"], name=name, requirement=req,
+                                                   value=display_f64(x)))])
+
+
+def vp_finite_result(x, name):
+    if not math.isfinite(x):
+        raise VFail(["E:ComputationError", s_tok(fill(ERR_FORMS["overflow"], name=name, value=display_f64(x)))])
+    return x
+
+
+def vp_logistic(n, r, k):
+    vp_check(n, "n", "validate_non_negative")
+    vp_check(r, "r", "validate_finite")
+    vp_check(k, "k", "validate_positive")
+    rate = (r * n) * (1.0 - (n / k))
+    return vp_finite_result(rate, "logistic growth rate")
+
+
+def vp_sir(s, i, r, beta, gamma, dt):
+    for x, name, rule in ((s, "s", "validate_non_negative"), (i, "i", "validate_non_negative"),
+                          (r, "r", "validate_non_negative"), (beta, "beta", "validate_positive"),
+                          (gamma, "gamma", "validate_positive"), (dt, "dt", "validate_positive")):
+        vp_check(x, name, rule)
+    flow = (beta * s) * i                        # β·S·I, the same product in dS and dI
+    d_s = ((-beta) * s) * i
+    d_i = flow - gamma * i
+    d_r = gamma * i
+    out = []
+    for x, d, name in ((s, d_s, "s"), (i, d_i, "i"), (r, d_r, "r")):
+        out.append(r_max(vp_finite_result(x + d * dt, name), 0.0))
+    return out
+
+
+def population_model(fn, ins):
+    try:
+        if fn == "logistic_growth":
+            return [f_tok(vp_logistic(*[tok_f(t) for t in ins]))]
+        if fn == "logistic_growth_step":
+            n, r, k, dt = [tok_f(t) for t in ins]
+            dn = vp_logistic(n, r, k)
+            vp_check(dt, "dt", "validate_positive")
+            return [f_tok(vp_finite_result(n + dn * dt, "population"))]
+        if fn == "sir_step":
+            return [f_tok(x) for x in vp_sir(*[tok_f(t) for t in ins])]
+        if fn == "r_naught":
+            beta, gamma = [tok_f(t) for t in ins]
+            vp_check(beta, "beta", "validate_positive")
+            vp_check(gamma, "gamma", "validate_positive")
+            return [f_tok(vp_finite_result(beta / gamma, "R0"))]
+        if fn == "herd_immunity_threshold":
+            r0 = tok_f(ins[0])
+            vp_check(r0, "r0", "validate_positive")
+            return [f_tok(vp_finite_result(1.0 - 1.0 / r0, "herd immunity threshold"))]
+        if fn == "sir_trajectory":
+            args = [tok_f(t) for t in ins[:6]]
+            steps = tok_i(ins[6])
+            vp_sir(*args)
+            frames = [args[:3]]
+            for _ in range(steps):
+                frames.append(vp_sir(*frames[-1], *args[3:]))
+            return [f"v:{len(frames)}"] + [f_tok(x) for st in frames for x in st]
+        if fn == "SirState::new":
+            return list(ins)
+        if fn == "SirState::to_json":
+            s, i, r = [tok_f(t) for t in ins]
+            return [s_tok("{" + ",".join(f'"{k}":{v_json_f64(x)}' for k, x in (("s", s), ("i", i), ("r", r))) + "}")]
+        if fn == "SirState::from_json":
+            try:
+                fields = v_struct(VDoc(tok_raw(ins[0])).document(), ("s", "i", "r"))
+                return [f_tok(v_f64_field(fields[k])) for k in ("s", "i", "r")]
+            except VRefuse:
+                return ["E:Deserialize"]
+    except VFail as f:
+        return f.toks
+    return None
 
 
 def json_model(fn, ins):
@@ -883,6 +1017,9 @@ def model(fn, ins, consts):
     sort_rows = sort_model(fn, ins)
     if sort_rows is not None:
         return sort_rows
+    population_rows = population_model(fn, ins)
+    if population_rows is not None:
+        return population_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]
