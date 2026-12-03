@@ -39,6 +39,33 @@ check byte for byte. `_sng_max` and `_sng_min` test a NaN with the IEEE comparis
 comparison gives on every target; `_sng_is_nan` and `_sng_is_finite` remain bit tests. `_sng_midpoint` and the
 −0.0-seeded `_sng_sum` (Rust's `Iterator::sum`) join them, and L2's `UPSTREAM` note is on the file.
 
+**Amended 2026-12-02 (M1 part 2b): how the set is vendored and checked.**
+- **One source, at a tag.** `scripts/vendor_crmath.py` reads pramana's git tag 2.0.1, never its working tree. It reads
+  `src/crmath.cyr`, `src/crmath_ext.cyr` and `src/crmath_data.cyr` there. It copies the dependency closure of 15 entry
+  points into `src/crmath.cyr` (44 functions and 1 constant) and `src/crmath_data.cyr` (32 tables). The entry points
+  are `exp`, `expm1`, `ln`, `pow` and `log1p`, each with its `_fast` and `_acc` forms. The copy keeps pramana's source
+  order and doc comments. `--check` proves both files are what the tag gives, and reports SKIP without `../pramana`.
+- **Names.** The five functions are `_sng_cr_exp`, `_sng_cr_expm1`, `_sng_cr_ln`, `_sng_cr_pow` and `_sng_cr_log1p`.
+  kimiya's internal helpers are `_sng_km_*`, and pramana's log1p helpers are `_sng_log1p_*`. The script refuses a
+  rename that would merge two names or collide with a name elsewhere in `src/`.
+- **The tables are checked, not regenerated.** The copy keeps kimiya's MPFR-generated values.
+  `scripts/oracle/crmath_tables.py` recomputes every one of the 32 items from MPFR and exact rationals and compares
+  them bit for bit. It uses rasayan's generator, with the assertions the error analysis relies on. It also checks that
+  the items are exactly the ones `src/crmath.cyr` reads. A regenerated file would lose the provenance the vendoring
+  check proves; a recomputation keeps the copy and still makes MPFR the authority.
+- **The sweep.** `scripts/oracle/cr_verify.py` is rasayan's, with these changes:
+  - log1p added, using pramana's argument families;
+  - sangha's call sites added (the jury theorem, social loafing, trust decay, conformity and
+    `repeated_game_discount`);
+  - every class-C golden argument added.
+
+  It found 0 mismatches against MPFR on 6,746,689 arguments per target, with the accurate path forced on 517,537.
+  The bits and fast-path flags are identical on x86_64, aarch64 and PE. The gates run its `--quick` sample on all
+  three targets.
+- **The shims.** `src/math.cyr` carries 1.1.0's `exp`, `exp_m1`, `ln`, `ln_1p`, `powi` and `sqrt` as `_sng_exp` …
+  `_sng_sqrt`, each over its primitive (`powi(x, n)` is `_sng_cr_pow(x, n)`). The parity harness gates their 16,835
+  class-C rows at 0 ulp.
+
 ## Consequences
 
 **Positive**:

@@ -1,7 +1,12 @@
-# math.cyr — sangha 1.1.0's src/math.rs (M1 part 2a): Rust's f64 semantics where the stdlib's differ, `clamp01`,
-# `mean` and the seeded `Lcg`. All crate-private, as in 1.1.0 (`pub(crate)`). The correctly rounded `exp`, `ln`,
-# `exp_m1`, `ln_1p` and `powi` shims are src/crmath.cyr's `_sng_cr_*` (M1 part 2b; ADR-006); `sqrt` is the builtin
-# `f64_sqrt`, which IEEE 754 rounds correctly.
+# math.cyr — sangha 1.1.0's src/math.rs (M1 parts 2a, 2b): the float shims `exp`, `exp_m1`, `ln`, `ln_1p`, `powi`
+# and `sqrt`, Rust's f64 semantics where the stdlib's differ, `clamp01`, `mean` and the seeded `Lcg`. All
+# crate-private, as in 1.1.0 (`pub(crate)`). Needs src/crmath_data.cyr and src/crmath.cyr included first.
+#
+# The shims (ADR-006): 1.1.0 sent each to the platform's `std` intrinsic or to libm, which differ from each other and
+# neither of which rounds correctly. Here each is the correctly rounded function, src/crmath.cyr's `_sng_cr_*`, so its
+# value is defined independently of any implementation and is the same on every target. `powi(x, n)` is the correctly
+# rounded `pow(x, n)` (ADR-005 row 8), as 1.1.0's libm path computed it. `sqrt` is the builtin `f64_sqrt`, which
+# IEEE 754 already rounds correctly.
 #
 # The helpers carry Rust 1.100's semantics (core/src/num/f64.rs and iter/traits/accum.rs, read as text; probe 1):
 # - `_sng_max` / `_sng_min` are `f64::max` / `f64::min`: maximumNumber / minimumNumber, so a NaN operand gives the
@@ -15,6 +20,53 @@
 #   docs/development/issues/). The stdlib's f64_max / f64_min drop a NaN only as the first operand and return the
 #   second of ±0; convert to a stdlib maximumNumber / minimumNumber with IEEE 754-2019 zeros once there is one, and
 #   re-run the `math` max, min and clamp rows.
+
+# ── the float shims ──────────────────────────────────────────────────────────────────────
+
+# `exp(x)`: e^x, correctly rounded.
+#must_use
+fn _sng_exp(x: f64): f64 {
+    var r: f64 = _sng_cr_exp(x);
+    return r;
+}
+
+# `exp_m1(x)`: e^x − 1, correctly rounded (accurate for small x; ±0 keeps its sign).
+#must_use
+fn _sng_exp_m1(x: f64): f64 {
+    var r: f64 = _sng_cr_expm1(x);
+    return r;
+}
+
+# `ln(x)`: the natural logarithm, correctly rounded (−inf at ±0, NaN below 0).
+#must_use
+fn _sng_ln(x: f64): f64 {
+    var r: f64 = _sng_cr_ln(x);
+    return r;
+}
+
+# `ln_1p(x)`: ln(1 + x) without rounding 1 + x, correctly rounded (−inf at −1, NaN below −1; ±0 keeps its sign).
+#must_use
+fn _sng_ln_1p(x: f64): f64 {
+    var r: f64 = _sng_cr_log1p(x);
+    return r;
+}
+
+# `powi(x, n)`: x^n for an i32 n, as the correctly rounded pow(x, n) (ADR-005 row 8; every i32 is exact as an f64).
+#must_use
+fn _sng_powi(x: f64, n): f64 {
+    var y: f64 = f64_from(n);
+    var r: f64 = _sng_cr_pow(x, y);
+    return r;
+}
+
+# `sqrt(x)`: the IEEE square root, correctly rounded on every target (NaN below −0; sqrt(−0) = −0).
+#must_use
+fn _sng_sqrt(x: f64): f64 {
+    var r: f64 = f64_sqrt(x);
+    return r;
+}
+
+# ── Rust's f64 semantics ─────────────────────────────────────────────────────────────────
 
 # 1 when x is a NaN (exponent all ones, fraction non-zero), by its bits.
 #must_use

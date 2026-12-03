@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 13 ported; 3 at M1 part 2b (the correctly rounded primitives), 1 at M1 part 3 (the JSON codecs), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 16 ported; 1 at M1 part 3 (the JSON codecs), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -19,13 +19,13 @@
 | `src/group.rs` | 16 | 0 | 0 | 16 (M2a) |
 | `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |
 | `src/influence.rs` | 15 | 0 | 0 | 15 (M2a) |
-| `src/math.rs` | 7 | 4 | 0 | 3 (M1 part 2b (the correctly rounded primitives)) |
+| `src/math.rs` | 7 | 7 | 0 | — |
 | `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
 | `src/opinion.rs` | 23 | 0 | 0 | 23 (M2b) |
 | `src/population.rs` | 21 | 0 | 0 | 21 (M2a) |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
 | `tests/integration.rs` | 14 | 0 | 0 | 3 (M2a), 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **13** | **0** | |
+| **Total** | **425** | **16** | **0** | |
 
 ## Where each is ported
 
@@ -43,4 +43,7 @@
 | `src/math.rs` `clamp01_sanitizes` | `tests/math.tcyr` `test_clamp01_sanitizes` |
 | `src/math.rs` `lcg_is_deterministic_and_in_range` | `tests/math.tcyr` `test_lcg_is_deterministic_and_in_range` |
 | `src/math.rs` `lcg_uniform_spans_unit_interval` | `tests/math.tcyr` `test_lcg_uniform_spans_unit_interval` |
+| `src/math.rs` `matches_reference_values` | `tests/math.tcyr` `test_matches_reference_values` |
 | `src/math.rs` `mean_avoids_overflow` | `tests/math.tcyr` `test_mean_avoids_overflow` |
+| `src/math.rs` `special_values_propagate` | `tests/math.tcyr` `test_special_values_propagate` |
+| `src/math.rs` `std_and_libm_paths_agree` | `tests/math.tcyr` `test_std_and_libm_paths_agree` |

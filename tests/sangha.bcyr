@@ -7,10 +7,14 @@
 # the full overhead-vs-batching guidance.
 #
 # Each Rust benchmark (39, rust-old/benches/benchmarks.rs) gets its twin here in the milestone that ports its
-# function. Until then, the Cyrius-only rows time the foundation the twins build on (M1 part 2a): the Lcg draws that
-# seed the network generators (M3), `mean`, and `clamp01`. 1.1.0 has no benchmark of these.
+# function. Until then, the Cyrius-only rows time the foundation the twins build on: the Lcg draws that seed the
+# network generators (M3), `mean` and `clamp01` (M1 part 2a), and the correctly rounded shims `exp`, `exp_m1`, `ln`,
+# `ln_1p` and `powi` (M1 part 2b), with the stdlib's f64_exp and f64_ln builtins beside them for scale (within 1 ulp,
+# not correctly rounded, and target-dependent: ADR-006). 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
 include "src/math.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
@@ -115,6 +119,86 @@ fn bench_clamp01(): i64 {
     return 0;
 }
 
+var _bn_ys: f64[1000];
+var _bn_ns: i64[1000];
+
+# Fills _bn_ys with 1,000 values lo + (hi - lo)·u, u from the Lcg (seed 11), and _bn_ns with 1,000 integers in
+# [1, 1000].
+fn bench_fill(lo: f64, hi: f64): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, 11);
+    var w: f64 = hi - lo;
+    var k = 0;
+    while (k < 1000) {
+        var u: f64 = _sng_lcg_next_f64(&r);
+        var t: f64 = w * u;
+        _bn_ys[k] = lo + t;
+        _bn_ns[k] = _sng_lcg_next_index(&r, 1000) + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# One unary shim over _bn_ys, 10^3 times: which 0 exp, 1 f64_exp, 2 exp_m1, 3 ln, 4 f64_ln, 5 ln_1p.
+fn bench_unary(name, which): i64 {
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        var k = 0;
+        while (k < 1000) {
+            var x: f64 = _bn_ys[k];
+            var y: f64 = 0.0;
+            if (which == 0) { y = _sng_exp(x); }
+            elif (which == 1) { y = f64_exp(x); }
+            elif (which == 2) { y = _sng_exp_m1(x); }
+            elif (which == 3) { y = _sng_ln(x); }
+            elif (which == 4) { y = f64_ln(x); }
+            else { y = _sng_ln_1p(x); }
+            _bn_sink = _bn_sink ^ load64(&y);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# The correctly rounded shims over their call sites' ranges, 10^6 calls each.
+fn bench_shims(): i64 {
+    var m20: f64 = -20.0;
+    bench_fill(m20, 20.0);
+    bench_unary("math/exp", 0);
+    bench_unary("math/exp_stdlib_f64_exp", 1);
+    var m1: f64 = -1.0;
+    bench_fill(m1, 1.0);
+    bench_unary("math/exp_m1", 2);
+    bench_fill(0.001, 1000.0);
+    bench_unary("math/ln", 3);
+    bench_unary("math/ln_stdlib_f64_ln", 4);
+    var mh: f64 = -0.5;
+    bench_fill(mh, 1.0);
+    bench_unary("math/ln_1p", 5);
+    # powi(δ, n): repeated_game_discount's δ in [0, 1), n in [1, 1000].
+    bench_fill(0.0, 1.0);
+    var b = bench_new("math/powi");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        var k = 0;
+        while (k < 1000) {
+            var p: f64 = _sng_powi(_bn_ys[k], _bn_ns[k]);
+            _bn_sink = _bn_sink ^ load64(&p);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -123,6 +207,7 @@ fn main(): i64 {
     bench_lcg_next_index();
     bench_mean_1000();
     bench_clamp01();
+    bench_shims();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

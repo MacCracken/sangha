@@ -4,7 +4,11 @@
 
 sangha's port takes accuracy as its reference (its ADR-004), so it needs correctly rounded `exp`, `ln`, `expm1`,
 `log1p` and `pow`. That is 1.1.0's `exp` (3 sites), `ln` (4), `exp_m1` (1), `ln_1p` (1), and `powi`, which sangha
-evaluates as the correctly rounded `pow` (its ADR-006). Without a shared module it will vendor pramana's
-`src/crmath.cyr` + `crmath_ext.cyr` at M1, the only sibling copy with `log1p`. That makes it the seventh private copy
-(after impetus, kimiya, pravash, ushma, pramana and rasayan). A public correctly rounded tier in ganita, with `expm1`
+evaluates as the correctly rounded `pow` (its ADR-006). With no shared module, it vendored pramana 2.0.1's
+`src/crmath.cyr` + `crmath_ext.cyr` at M1 part 2b (2026-12-02), the only sibling copy with `log1p`. The copy is 44
+functions and 32 tables, with an `UPSTREAM(L1)` note. That makes it the seventh private copy (after impetus, kimiya,
+pravash, ushma, pramana and rasayan).
+
+sangha checks its copy against MPFR on 6,746,689 arguments per target (`scripts/oracle/cr_verify.py`). It finds 0
+mismatches, with identical bits on x86_64, aarch64 and PE. A public correctly rounded tier in ganita, with `expm1`
 and `log1p` among its functions, would let sangha depend on it instead.

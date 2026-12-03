@@ -47,6 +47,16 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   failures, plus 122 new golden rows for `clamp01` and `mean`. `tests/math.tcyr` ports 4 of `math.rs`'s 7 tests.
   `scripts/upstream_ledger.py` joins the gates and CI. The first Cyrius benchmarks: the `Lcg` draws, `mean` and
   `clamp01`.
+- M1 part 2b: the correctly rounded `exp`, `expm1`, `ln`, `log1p` and `pow`
+  ([ADR-006](docs/adr/006-correctly-rounded-primitives.md)), vendored from pramana 2.0.1's tag as `src/crmath.cyr`
+  and `src/crmath_data.cyr` by `scripts/vendor_crmath.py` (44 functions and 32 tables, renamed `_sng_cr_*`; ledger
+  L1's note). `src/math.cyr` gains 1.1.0's float shims over them (`_sng_exp`, `_sng_exp_m1`, `_sng_ln`,
+  `_sng_ln_1p`, `_sng_powi`, `_sng_sqrt`). The 16,835 class-C `math` rows now replay at 0 ulp, so all 26,523 golden
+  rows pass on four targets with none pending.
+  `scripts/oracle/crmath_tables.py` recomputes every vendored table from MPFR, and `scripts/oracle/cr_verify.py`
+  checks each primitive against MPFR: 6,746,689 arguments per target, 0 mismatches, identical on x86_64, aarch64
+  and PE. `tests/math.tcyr` now ports all 7 of `math.rs`'s tests. Benchmarks for the five shims, with the stdlib's
+  `f64_exp` and `f64_ln` beside them.
 
 ### Changed
 

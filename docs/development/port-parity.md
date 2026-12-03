@@ -448,3 +448,84 @@ part 2b.
 
 **Gates:** all steps exit 0 in 105 s.
 
+
+## 9. M1 part 2b: the correctly rounded primitives (2026-12-02)
+
+**`src/crmath.cyr` and `src/crmath_data.cyr`** are pramana 2.0.1's correctly rounded `exp`, `expm1`, `ln`, `pow`
+(kimiya 2.0.1's) and `log1p` (pramana's own), vendored from pramana's git tag by `scripts/vendor_crmath.py` (ADR-006,
+amended). The copy is the dependency closure of 15 entry points, each function with its `_fast` and `_acc` forms: 44
+functions, 1 constant and 32 tables, renamed `_sng_cr_*` / `_sng_km_*` / `_SNG_KM_*`, with ledger L1's note on both
+files. `--check` proves the files are what the tag gives. `src/math.cyr` adds 1.1.0's shims over them: `_sng_exp`,
+`_sng_exp_m1`, `_sng_ln`, `_sng_ln_1p`, `_sng_powi` (the correctly rounded `pow(x, n)`, ADR-005 row 8) and `_sng_sqrt`.
+
+**The tables against MPFR.** `scripts/oracle/crmath_tables.py` recomputes all 32 items from MPFR (400 bits) and exact
+rationals. It uses rasayan's generator, asserting the bounds the error analysis needs. All 4,217 words equal the
+vendored ones, and the items are exactly the ones `src/crmath.cyr` reads. A copy with one table word and one scalar
+flipped fails on both, and a copy missing an item fails on it.
+
+**The functions against MPFR.** `scripts/oracle/cr_verify.py` runs a Cyrius driver on every target. It compares each
+result with MPFR's correctly rounded value bit for bit, the fast path with the full result wherever its rounding test
+passes, and every target with the first. Its argument families:
+- rasayan's, unchanged with their seeds;
+- pramana's for log1p: the small-|x| core, the −1 end, every binade, the ±2⁻¹⁰ and ±2⁻⁶⁰ switches, any bits;
+- sangha's call sites: the jury theorem's ln(i), ln p, ln(1 − p) and its log-binomial exp, social loafing's
+  ln(size), trust decay, conformity, and `repeated_game_discount`'s powi, ln_1p and exp_m1, including δ within ulps
+  of 1 and δʳ either side of its 0.5 switch;
+- every class-C golden argument.
+
+The full run (MPFR 4.2.2; x86_64 ELF, aarch64 under qemu, x86_64 PE under wine; 123 s):
+
+| Function | Arguments | Accurate path forced | Mismatches | Fast path falls back |
+|---|---:|---:|---:|---|
+| `exp` | 1,305,483 | 105,073 | 0 | 318 (2.44·10⁻⁴) |
+| `expm1` | 1,231,073 | 102,066 | 0 | 6,352 (5.16·10⁻³: 6,128 of them at the overflow end, by design) |
+| `ln` | 1,385,120 | 105,956 | 0 | 108 (7.80·10⁻⁵) |
+| `log1p` | 1,317,560 | 102,558 | 0 | 33 (2.50·10⁻⁵) |
+| `pow` | 1,507,453 | 101,884 | 0 | 254 (1.68·10⁻⁴) |
+| **Total** | **6,746,689** | **517,537** | **0** | |
+
+The bits and fast-path flags are identical on all three targets, and the fast path never disagrees with the full
+result. On the special values and published hard cases, ours matches MPFR everywhere. glibc misrounds 7 of them:
+- `exp(2⁻⁵³)`;
+- `expm1(1)`;
+- `log1p(2)` and `log1p(307)`;
+- two of Hubrecht, Jeannerod and Zimmermann's `pow` cases.
+
+`--tamper log1p` flips one result's last bit, and the run fails as it should, with exit 1. It reports one mismatch,
+one accurate-path mismatch, one fast/full difference and one special value. The gates run `--quick`: 690,449
+arguments per target, on all three targets.
+
+**Golden rows.** The 16,835 class-C `math` rows (`exp` 5,028, `ln` 5,917, `exp_m1` 2,021, `ln_1p` 2,522, `powi`
+1,347; `powi`'s exponent is an `i:` input) now replay, gated at 0 ulp. Every row of the corpus passes, on x86_64 ELF,
+`--bounds`, aarch64 and PE, one identical line:
+
+| Module | Rows | Result |
+|---|---:|---|
+| `constants` | 18 | 18 ok |
+| `error` | 1,603 | 1,603 ok |
+| `lcg` | 262 | 262 ok |
+| `math` | 24,640 | 24,640 ok, class C at 0 ulp |
+| **Total** | **26,523** | **26,523 ok, 0 failed, 0 pending** |
+
+**The gate catches a primitive that is only within 1 ulp.** A scratch copy of `src/math.cyr` with the stdlib's
+`f64_exp` and `f64_ln` in place of the correctly rounded `exp` and `ln` failed 118 `exp` rows, each 1 ulp off. On this
+corpus the x86_64 `ln` builtin happens to round correctly every time. The builtins are close, but neither correctly
+rounded nor the same on every target (ADR-006's context).
+
+**Tests:** `tests/math.tcyr` now carries all 7 of `math.rs`'s tests, 61 assertions, warning-free. The 3 new ones:
+- `matches_reference_values`: 1.1.0's tolerances, plus `exp(1)` equal to `E`'s bits;
+- `std_and_libm_paths_agree`: 1.1.0 compared its two paths, the std intrinsic and libm. The port has one path, so its
+  other path is the stdlib's: `f64_exp`, `f64_ln`, and `exp − 1`, `ln(1 + x)` and `x·x·x` where the stdlib has no
+  function. The comparison uses 1.1.0's `close`, 8 ε relative;
+- `special_values_propagate`: plus the signs of zero `exp_m1` and `ln_1p` keep, and `powi(NaN, 0) = 1`.
+
+**Benchmarks** (Cyrius only; `taskset -c 2`, two runs): `exp` 46 ns (the stdlib builtin 16 ns), `exp_m1` 52 ns, `ln`
+57 ns (the builtin 38 ns), `ln_1p` 94 ns, `powi` 133 ns. Correct rounding costs 1.5–3× the builtins here, which ADR-006
+accepted. Speed is measured, not gated.
+
+**Split off as part 2c:** `scripts/oracle/exact.py`, the accuracy report (port plan §5.1). No sibling has one, so
+it is new work; its gate stays a SKIP naming part 2c.
+
+**Gates:** all steps exit 0 in 165 s. The new steps are `vendor_crmath.py --check` (0.1 s), `crmath_tables.py`
+(0.2 s) and `cr_verify.py --quick` on three targets (60 s). Two SKIPs remain: `exact.py` (part 2c) and the example
+(M7).

@@ -34,19 +34,20 @@ all"); ADR-004 records them.
 | **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end |
 | M1 part 1 — the error layer | ✅ `src/error.cyr`; golden `error` 1,603 rows (both Python models agree; 1,603 ok on four targets); `tests/error.tcyr` (9 of error.rs's 11 tests); `[lib]`, `dist/sangha.cyr`; `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` and coverage in the gates |
 | M1 part 2a — math: helpers, `Lcg`, `mean` | ✅ `src/math.cyr` (Rust's `max`, `min`, `clamp`, `total_cmp`, `midpoint`, the −0.0-seeded sum; `clamp01`, `mean`, `SngLcg`); the `lcg` module and the `math` A/B rows replay with 0 failures (9,688 ok); `math::clamp01` and `math::mean` rows added (both models agree); `tests/math.tcyr` (4 of math.rs's 7 tests); `scripts/upstream_ledger.py` in the gates; the first Cyrius benchmarks |
-| M1 parts 2b–4 | ⏳ next: part 2b (the vendored correctly rounded `exp`, `ln`, `expm1`, `log1p`, `pow`; their MPFR tables; `cr_verify.py`; `exact.py`; the class-C `math` rows; math.rs's other 3 tests); part 3 (JSON); part 4 (adjacency, pool, sort) |
+| M1 part 2b — the correctly rounded primitives | ✅ `src/crmath.cyr` and `src/crmath_data.cyr` vendored from pramana 2.0.1's tag (`scripts/vendor_crmath.py`: 44 functions, 1 constant, 32 tables, the closure of 15 entry points, renamed `_sng_cr_*`; L1's note); `src/math.cyr`'s shims `_sng_exp`, `_sng_exp_m1`, `_sng_ln`, `_sng_ln_1p`, `_sng_powi`, `_sng_sqrt`; the 16,835 class-C `math` rows gated at 0 ulp (26,523 ok, 0 pending, on four targets); `scripts/oracle/crmath_tables.py` (all 32 items equal their MPFR recomputation); `scripts/oracle/cr_verify.py` (6,746,689 arguments per target, 0 mismatches, identical on three targets; `--quick` in the gates); math.rs's 7 tests all ported; 7 more benchmarks |
+| M1 parts 2c–4 | ⏳ next: part 2c (`scripts/oracle/exact.py`, the accuracy report); part 3 (JSON); part 4 (adjacency, pool, sort) |
 | M1–M7 | ⏳ |
 
 ## Source
 
-`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 part 2a) are ported; `src/constants.cyr` is generated (M0 part
-2b); `src/fmtf.cyr` is vendored (M0 part 3b). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/constants.cyr` is generated (M0
+part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.{tcyr,fcyr}` stubs are the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
 |---|---|---|---|---|---|
 | `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 part 1 (9 tests; 2 waiting) |
-| `math.rs` | 93 | — | 7 | `src/math.cyr` | 🟡 M1 part 2a (4 tests; 3 wait for part 2b's primitives) |
+| `math.rs` | 93 | — | 7 | `src/math.cyr` | ✅ M1 parts 2a, 2b (7 tests) |
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | M2a |
 | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | M2a |
 | `group.rs` | 47 | 3 | 16 | `src/group.cyr` | M2a |
@@ -65,13 +66,16 @@ all"); ADR-004 records them.
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: `tests/error.tcyr` (49 asserts) and `tests/math.tcyr` (36), carrying 13 of the 425 Rust tests
-  (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; 5 Cyrius-only benchmarks (`tests/sangha.bcyr`:
-  the `Lcg` draws, `mean`, `clamp01`); probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh`
-  runs everything.
+- Cyrius: `tests/error.tcyr` (49 asserts) and `tests/math.tcyr` (61), carrying 16 of the 425 Rust tests
+  (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; 12 Cyrius-only benchmarks (`tests/sangha.bcyr`:
+  the `Lcg` draws, `mean`, `clamp01`, the five correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`);
+  probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
 - Golden corpus: 26,523 rows in 4 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640). The parity
-  harness (`tests/parity.tcyr`) replays them: 9,688 ok, 0 failed, 16,835 pending (the class-C `math` rows, for M1
-  part 2b), the same on x86_64 ELF, `--bounds`, aarch64 and PE.
+  harness (`tests/parity.tcyr`) replays them: 26,523 ok, 0 failed, 0 pending (class C at 0 ulp), the same on x86_64
+  ELF, `--bounds`, aarch64 and PE.
+- The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
+  against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
+  `scripts/oracle/crmath_tables.py` their 32 tables.
 
 ## Consumers
 
@@ -85,5 +89,5 @@ all"); ADR-004 records them.
 ## Upstream
 
 Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8, checked against the
-`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a: 9 rows open, 1 note, L2's in
-`src/math.cyr`).
+`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 9 rows open; 3 notes: L2's in
+`src/math.cyr`, L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b).

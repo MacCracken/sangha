@@ -1,11 +1,13 @@
-# math.tcyr — rust-old/src/math.rs's unit tests, ported (M1 part 2a). Each test function names the Rust tests it
-# carries (`# rust <file>: <test>`, read by scripts/rust_test_ledger.py). Three wait for the correctly rounded
-# primitives (M1 part 2b): matches_reference_values, std_and_libm_paths_agree and special_values_propagate.
+# math.tcyr — rust-old/src/math.rs's unit tests, ported (M1 parts 2a, 2b): all seven. Each test function names the
+# Rust test it carries (`# rust <file>: <test>`, read by scripts/rust_test_ledger.py).
 #
-# The golden corpus (tests/golden/math.tsv, lcg.tsv) checks every helper and stream bit for bit on its grid; these are
-# 1.1.0's own assertions, plus the port's checks of the Rust semantics the helpers carry.
+# The golden corpus (tests/golden/math.tsv, lcg.tsv) checks every shim, helper and stream bit for bit on its grid, and
+# scripts/oracle/cr_verify.py the correctly rounded primitives on about 10^6 arguments each; these are 1.1.0's own
+# assertions, plus the port's checks of the Rust semantics the helpers carry.
 
 include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
 include "src/math.cyr"
 
 # The f64 with these bits.
@@ -18,6 +20,33 @@ fn tm_f(w): f64 {
 # The bits of an f64.
 fn tm_bits(x: f64): i64 {
     return load64(&x);
+}
+
+# 1 when x is +inf or -inf (`f64::is_infinite`).
+fn tm_is_inf(x: f64): i64 {
+    if ((load64(&x) & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# |a - b| < tol.
+fn tm_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1.1.0's `close`: |a - b| <= 8 * EPSILON * max(|a|, 1).
+fn tm_close(a: f64, b: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    var aa: f64 = f64_abs(a);
+    var scale: f64 = _sng_max(aa, 1.0);
+    var eps: f64 = 0x3CB0000000000000;              # f64::EPSILON, 2^-52
+    var e8: f64 = eps * 8.0;
+    var tol: f64 = e8 * scale;
+    if (ad <= tol) { return 1; }
+    return 0;
 }
 
 # rust src/math.rs: clamp01_sanitizes
@@ -37,6 +66,110 @@ fn test_clamp01_sanitizes() {
     assert(r == 0.0, "-inf -> 0.0");
     r = _sng_clamp01(0.25);
     assert(r == 0.25, "0.25 stays");
+    return 0;
+}
+
+# rust src/math.rs: matches_reference_values
+fn test_matches_reference_values() {
+    test_group("matches_reference_values");
+    var e: f64 = 2.718281828459045;                 # core::f64::consts::E
+    var r: f64 = _sng_exp(1.0);
+    assert(tm_near(r, e, 0.000000000000001) == 1, "exp(1) = E");
+    r = _sng_ln(e);
+    assert(tm_near(r, 1.0, 0.000000000000001) == 1, "ln(E) = 1");
+    r = _sng_exp_m1(0.0000000001);
+    assert(tm_near(r, 0.000000000100000000005, 0.000000000000000000000001) == 1, "exp_m1(1e-10)");
+    r = _sng_ln_1p(0.0000000001);
+    assert(tm_near(r, 0.000000000099999999995, 0.000000000000000000000001) == 1, "ln_1p(1e-10)");
+    r = _sng_powi(3.0, 4);
+    assert(tm_near(r, 81.0, 0.000000000001) == 1, "powi(3, 4) = 81");
+    r = _sng_powi(2.0, 0 - 2);
+    assert(tm_near(r, 0.25, 0.000000000000001) == 1, "powi(2, -2) = 0.25");
+    r = _sng_sqrt(16.0);
+    assert(tm_near(r, 4.0, 0.000000000000001) == 1, "sqrt(16) = 4");
+    # The port's own: the correctly rounded values, bit for bit (MPFR's).
+    r = _sng_exp(1.0);
+    assert(tm_bits(r) == tm_bits(e), "exp(1) is E's nearest double");
+    r = _sng_powi(2.0, 0 - 2);
+    assert(r == 0.25, "powi(2, -2) is exact");
+    return 0;
+}
+
+# rust src/math.rs: std_and_libm_paths_agree
+fn test_std_and_libm_paths_agree() {
+    test_group("std_and_libm_paths_agree");
+    # 1.1.0 had two paths (the std intrinsic, libm) and required them to agree within a few ulp. The port has one,
+    # the correctly rounded function; the other path here is the stdlib's: its f64_exp and f64_ln builtins, and
+    # exp - 1, ln(1 + x) and x·x·x where it has no expm1, log1p or pow.
+    var bad_exp = 0;
+    var bad_expm1 = 0;
+    var bad_powi = 0;
+    var bad_ln = 0;
+    var bad_ln1p = 0;
+    var i = 0 - 40;
+    while (i <= 40) {
+        var fi: f64 = f64_from(i);
+        var x: f64 = fi * 0.37;
+        var q: f64 = x * 0.25;
+        var a: f64 = _sng_exp(q);
+        var b: f64 = f64_exp(q);
+        if (tm_close(a, b) != 1) { bad_exp = bad_exp + 1; }
+        a = _sng_exp_m1(q);
+        var bm: f64 = b - 1.0;
+        if (tm_close(a, bm) != 1) { bad_expm1 = bad_expm1 + 1; }
+        a = _sng_powi(x, 3);
+        var x2: f64 = x * x;
+        var x3: f64 = x2 * x;
+        if (tm_close(a, x3) != 1) { bad_powi = bad_powi + 1; }
+        if (x > 0.0) {
+            a = _sng_ln(x);
+            b = f64_ln(x);
+            if (tm_close(a, b) != 1) { bad_ln = bad_ln + 1; }
+            a = _sng_ln_1p(x);
+            var x1: f64 = 1.0 + x;
+            b = f64_ln(x1);
+            if (tm_close(a, b) != 1) { bad_ln1p = bad_ln1p + 1; }
+        }
+        i = i + 1;
+    }
+    assert_eq(bad_exp, 0, "exp agrees with the stdlib's f64_exp");
+    assert_eq(bad_expm1, 0, "exp_m1 agrees with f64_exp(x) - 1");
+    assert_eq(bad_powi, 0, "powi(x, 3) agrees with x*x*x");
+    assert_eq(bad_ln, 0, "ln agrees with the stdlib's f64_ln");
+    assert_eq(bad_ln1p, 0, "ln_1p agrees with f64_ln(1 + x)");
+    return 0;
+}
+
+# rust src/math.rs: special_values_propagate
+fn test_special_values_propagate() {
+    test_group("special_values_propagate");
+    var r: f64 = _sng_ln(0.0);
+    assert(tm_is_inf(r) == 1 && r < 0.0, "ln(0) = -inf");
+    var m1: f64 = -1.0;
+    r = _sng_ln(m1);
+    assert(_sng_is_nan(r) == 1, "ln(-1) is NaN");
+    r = _sng_sqrt(m1);
+    assert(_sng_is_nan(r) == 1, "sqrt(-1) is NaN");
+    var ninf: f64 = tm_f(0xFFF0000000000000);
+    r = _sng_exp(ninf);
+    assert(r == 0.0, "exp(-inf) = 0");
+    r = _sng_exp_m1(ninf);
+    assert(r == m1, "exp_m1(-inf) = -1");
+    r = _sng_ln_1p(m1);
+    assert(tm_is_inf(r) == 1, "ln_1p(-1) is infinite");
+    r = _sng_exp(1000.0);
+    assert(tm_is_inf(r) == 1, "exp(1000) = inf");
+    # The port's own: the signs of zero the correctly rounded functions keep, and NaN in, NaN out.
+    var nz: f64 = tm_f(0x8000000000000000);
+    r = _sng_exp_m1(nz);
+    assert(tm_bits(r) == tm_bits(nz), "exp_m1(-0) = -0");
+    r = _sng_ln_1p(nz);
+    assert(tm_bits(r) == tm_bits(nz), "ln_1p(-0) = -0");
+    var nan: f64 = tm_f(0x7FF8000000000000);
+    r = _sng_exp(nan);
+    assert(_sng_is_nan(r) == 1, "exp(NaN) is NaN");
+    r = _sng_powi(nan, 0);
+    assert(r == 1.0, "powi(NaN, 0) = 1");
     return 0;
 }
 
@@ -175,6 +308,9 @@ fn test_lcg_next_index_guard() {
 fn main() {
     alloc_init();
     test_clamp01_sanitizes();
+    test_matches_reference_values();
+    test_std_and_libm_paths_agree();
+    test_special_values_propagate();
     test_mean_avoids_overflow();
     test_lcg_is_deterministic_and_in_range();
     test_lcg_uniform_spans_unit_interval();

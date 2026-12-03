@@ -72,3 +72,18 @@ of each (M1 part 2a, 2026-12-02, load 4.7):
 | `math/lcg_next_index_1000` | 8 ns | Barabási-Albert's stub draw |
 | `math/mean_1000` | 2.64 µs | the plain-sum branch, 2.6 ns an element |
 | `math/clamp01` | 13 ns | was 24 ns with `_sng_is_nan` calls in `max` / `min` (CHANGELOG, Performance) |
+
+The correctly rounded shims (M1 part 2b, 2026-12-02; `taskset -c 2 cyrius bench`, two runs, identical but for one
+row's last nanosecond), each over its call sites' range, with the stdlib's builtins beside them for scale. The stdlib's
+builtins are within 1 ulp but not correctly rounded, and give different bits on different targets (ADR-006), so the
+port does not use them. Each loop also pays a five-way dispatch on which function to call.
+
+| Benchmark | Cyrius 2.0.0 | Notes |
+|---|---|---|
+| `math/exp` | 46 ns | x in [−20, 20]; two-phase (the sweep falls back to the accurate path on 2.4·10⁻⁴ of arguments) |
+| `math/exp_stdlib_f64_exp` | 16 ns | the stdlib builtin, same arguments (not used: ADR-006) |
+| `math/exp_m1` | 52 ns | x in [−1, 1] |
+| `math/ln` | 57 ns | x in [0.001, 1000] |
+| `math/ln_stdlib_f64_ln` | 38 ns | the stdlib builtin, same arguments (not used: ADR-006) |
+| `math/ln_1p` | 94 ns | x in [−0.5, 1]; ln's core on the exact split 1 + x = s + t |
+| `math/powi` | 133 ns | δ in [0, 1), n in [1, 1000]: `repeated_game_discount`'s `powi(δ, n)` as the correctly rounded `pow` |

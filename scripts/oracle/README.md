@@ -11,6 +11,8 @@ python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/*.tsv and
 python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory; every file byte-identical
 python3 -I -B scripts/oracle/validate.py .        # every golden row against an independent model
 python3 -I -B scripts/oracle/mpfr.py              # the MPFR binding's self-checks
+python3 -I -B scripts/oracle/crmath_tables.py     # src/crmath_data.cyr's 32 tables against MPFR
+python3 -I -B scripts/oracle/cr_verify.py --quick # src/crmath.cyr's primitives against MPFR (needs cyrius)
 ```
 
 Needs Python 3 (standard library only) and MPFR (`libmpfr.so.6`; `apt install libmpfr6`), called through ctypes.
@@ -30,6 +32,16 @@ Always run with `-I -B`: `-I` keeps the working directory off the import path, a
   statement of Rust's f64 semantics and of the `Lcg`. It shares no code with gen.py. Two readings agreeing at 0 ulp
   is the proof (ADR-004). It also reads `src/constants.cyr` back under its own name table, and fails if a `.cr.tsv`
   correction file exists.
+
+- **`crmath_tables.py`** — recomputes every table of the vendored correctly rounded primitives
+  (`src/crmath_data.cyr`, ADR-006) from MPFR at 400 bits and exact rationals, with rasayan's generator and its
+  assertions, and compares each word with the vendored copy. The items must be exactly those `src/crmath.cyr` reads.
+  `--data FILE` checks another copy (the self-test).
+- **`cr_verify.py`** — the dense sweep: builds a Cyrius driver on x86_64, aarch64 (qemu) and PE (wine), calls
+  `exp`, `expm1`, `ln`, `log1p` and `pow` (each whole, fast path and accurate path) on about 1.3 million seeded
+  arguments each, and compares every result with MPFR bit for bit and every target with the first. rasayan's
+  families, pramana's for log1p, sangha's call sites and every class-C golden argument. `--quick` takes a fixed tenth;
+  `--tamper <f>` must fail.
 
 gen.py also writes **`src/constants.cyr`** (port plan §4 step 6): every constant row's value under its Cyrius name,
 f64s as positional decimals.

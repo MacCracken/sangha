@@ -59,11 +59,13 @@ jobs:
         run: cyrius distlib --check
 
       - name: Parity and upstream bookkeeping (no Rust is run; rust-old/ is read as text)
-        # The upstream ledger reports the sibling repositories' issues as unverified here (CI checks out sangha alone).
+        # The upstream ledger reports the sibling repositories' issues as unverified here, and vendor_crmath.py SKIP
+        # (CI checks out sangha alone; scripts/gates.sh runs both against the siblings).
         run: |
           python3 -I -B scripts/surface_parity.py .
           python3 -I -B scripts/rust_test_ledger.py . --check
           python3 -I -B scripts/upstream_ledger.py --check
+          python3 -I -B scripts/vendor_crmath.py --check
 
   reference:
     # The golden corpus against its accurate models (ADR-004): Python and MPFR, no Rust toolchain. rust-old/ is read
@@ -84,3 +86,6 @@ jobs:
 
       - name: Every golden row against an independent model
         run: python3 -I -B scripts/oracle/validate.py .
+
+      - name: The vendored tables of the correctly rounded primitives, recomputed from MPFR
+        run: python3 -I -B scripts/oracle/crmath_tables.py

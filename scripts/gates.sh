@@ -61,8 +61,13 @@ if [ -f ../rasayan/src/fmtf.cyr ]; then
 else
     PAT='current|stale|SKIP|pinned' run python3 -I -B scripts/vendor_fmtf.py --check
 fi
-skip "scripts/oracle/cr_verify.py (M1, with the vendored correctly rounded primitives, ADR-006)"
-skip "scripts/oracle/exact.py (M1, with the first module rows)"
+# src/crmath*.cyr are pramana 2.0.1's correctly rounded primitives at its tag, renamed (SKIP without ../pramana); every
+# vendored table recomputed from MPFR; every primitive against MPFR on ~690,000 arguments, on three targets (ADR-006).
+PAT='current|stale|SKIP|refus|no ' run python3 -I -B scripts/vendor_crmath.py --check
+PAT='DIFFERS|crmath_tables|Error|Traceback' run python3 -I -B scripts/oracle/crmath_tables.py
+PAT='MISMATCH|DIFFER|cr_verify:|special values|args:' TAILN=8 \
+    run python3 -I -B scripts/oracle/cr_verify.py --quick --targets elf,aarch64,pe
+skip "scripts/oracle/exact.py (M1 part 2c, the accuracy report)"
 
 # ── 2. Build ─────────────────────────────────────────────────────────────────────────────────────────────────────
 PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/sangha
