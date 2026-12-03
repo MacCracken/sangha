@@ -164,6 +164,24 @@ fn test_record_and_buffer() {
     return 0;
 }
 
+# M2's review: a null record, or a null buffer with room, is refused, not dereferenced.
+fn test_null_arguments() {
+    test_group("null_arguments");
+    var e: SngError;
+    var buf[64];
+    var t1, v1 = sng_error_message(0, &buf, 64);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_COMPUTATION_ERROR, "a null record");
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    var c0 = _sng_validate_finite(nan, "x", &e);
+    assert_eq(c0, SNG_ERR_COMPUTATION_ERROR, "a record to render");
+    var t2, v2 = sng_error_message(&e, 0, 64);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_COMPUTATION_ERROR, "a null buffer with room");
+    var t3, v3 = sng_error_message(&e, 0, 0);
+    assert(is_err_result(t3) == 1 && v3 == SNG_ERR_BUFFER_TOO_SMALL, "no buffer and no room: too small");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -177,6 +195,7 @@ fn main() {
     test_finite_result();
     test_node_out_of_bounds_variant();
     test_record_and_buffer();
+    test_null_arguments();
     return assert_summary();
 }
 

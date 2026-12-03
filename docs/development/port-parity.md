@@ -1104,3 +1104,78 @@ benchmark plays 1,000 rounds of tit-for-tat against always-defect in 47 µs.
 - coverage is 45 of 45 public functions;
 - surface parity covers eight modules ported (`game_theory` 19 of 19 items);
 - the ledgers (132 of 425 Rust tests; 12 upstream rows, 12 notes), the fuzz harness and the probes pass.
+
+## 18. M2's milestone-end review (2026-12-02)
+
+Two items were left for the review:
+- the inline in-range test M2a measured but deferred, since it would duplicate every function's checks;
+- the M2b twins, measured at load 18–20.
+
+The review also re-read M2's six modules for memory, null pointers and correctness against 1.1.0's surface.
+
+**The validation fast path.** At the day's quietest load (1.4), an interleaved A/B on `logistic_growth` compared
+three versions:
+- today's chain: 29 ns;
+- the chain with each validator's nested bit test inlined: 26 ns;
+- one inline test of every argument ahead of the chain, which then runs only to name a failure: 18 ns.
+
+On the echo chamber's per-element check the third took 1.00 µs to 0.74 µs. It was adopted in every fallible function
+ported so far, in this form:
+
+```
+if (!(n >= 0.0 && n < _SNG_F64_INF && r - r == 0.0 && …)) {
+    var c = _sng_validate_non_negative(n, "n", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(r, "r", err); }
+    …
+    if (c != SNG_ERR_NONE) { return Err(c); }
+}
+```
+
+The validators remain the one source of 1.1.0's order and messages. If the inline test were stricter than they are,
+they would pass and the function would carry on, so it would cost only speed. If it were looser, a golden error row
+would fail, and every validator has rows at its boundaries. A computed result's finite check is inline too
+(`v - v != 0.0`), calling `_sng_finite_result` only to fill the record. All 50,298 rows replay unchanged on four
+targets. CLAUDE.md gains the rule.
+
+**The ten twins**, pinned, three runs each within 1 %, at load 1.4–2.7:
+
+| Twin | Before the fast path | After | Rust | Ratio |
+|---|---|---|---|---|
+| `sir_step` | 76 ns | 51 ns | 7.84 ns | 6.5× |
+| `logistic_growth` | 29 ns | 22 ns | 3.46 ns | 6.4× |
+| `conformity_threshold` | 76 ns | 65 ns | 9.98 ns | 6.5× |
+| `bass_diffusion` | 38 ns | 27 ns | 4.95 ns | 5.5× |
+| `social_loafing` | 98 ns | 73 ns | 8.06 ns | 9.1× |
+| `deffuant_interaction` | 43 ns | 20 ns | 7.28 ns | 2.7× |
+| `echo_chamber_index_100` | 1.00 µs | 739 ns | 156 ns | 4.7× |
+| `gini_coefficient_100` | 2.03 µs | 1.77 µs | 321 ns | 5.5× |
+| `lorenz_curve_1000` | 51.4 µs | 48.6 µs | 14.9 µs | 3.3× |
+| `find_nash_equilibria` | 28 ns | 28 ns | 21.2 ns | 1.3× |
+
+The M2b readings taken at load 18–20 (`deffuant_interaction` 88 ns, Gini 4.73 µs, `find_nash_equilibria` 72 ns) ran
+about 2× slow, as their notes said. `social_loafing` stays the furthest from Rust: its correctly rounded ln (ADR-006)
+against glibc's. A last confirming run, after `sir_step` gained its null check (one comparison), was spoiled by the
+load rising to 14, so the table keeps the runs before it.
+
+**Null pointers.** Every public function's pointers were checked. Three were unguarded:
+- `sng_sir_step` and `sng_sir_state_new` wrote through a null state;
+- `sng_error_message` read a null record, and wrote to a null buffer that claimed room.
+
+Each now refuses with `SNG_ERR_COMPUTATION_ERROR` (ADR-005 amended), and `sng_sir_state_new` gains the trailing `err`.
+
+**Memory.** A soak test in `tests/inequality.tcyr`, after one warm-up call of each size, runs:
+- 10⁴ Gini coefficients of 100 incomes, through a pool slot;
+- 20 of 2·10⁵, through a block of their own past the slot cap.
+
+Together they move neither the bump heap, the freelist's arena, the live blocks nor the pool. The JSON readers'
+equivalent is the fuzz harness's second pass. Lorenz, the equilibria and the IPD allocate nothing.
+
+**Surface.** `scripts/surface_parity.py` maps all 52 public items of M2's six modules (61 with error.rs's), and the Rust-test ledger counts
+all 109 of their unit tests and 5 integration tests ported.
+
+**Tests:** `tests/error.tcyr` 53 assertions, `tests/population.tcyr` 60, `tests/inequality.tcyr` 43.
+
+**Gates:** all steps exit 0 in 386 s, at load 7–17, with no probe retry needed:
+- the fourteen test files pass on four targets with identical output;
+- coverage is 45 of 45 public functions;
+- surface parity, the ledgers (132 of 425 Rust tests; 12 upstream rows), the fuzz harness and the probes pass.

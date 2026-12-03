@@ -141,3 +141,11 @@ length 0 is the empty slice. Neither can happen in Rust, so no golden row has on
   they aren't `#must_use`. `sng_nash_equilibrium_new` also refuses a player that is no strategy, which Rust's type
   rules out.
 
+**Amended 2026-12-02 (M2's milestone-end review): null pointers.** A public function refuses a null pointer it would
+write through or read, with `SNG_ERR_COMPUTATION_ERROR`, never a crash. The review found three that didn't:
+- `sng_sir_step`'s and `sng_sir_state_new`'s state (`sng_sir_state_new` gains the trailing `err`);
+- `sng_error_message`'s record, and its buffer when it has room.
+
+Since a null record has nowhere to say why, `sng_error_message` returns the code alone. Rust can pass none of these,
+so no golden row has one; `tests/population.tcyr` and `tests/error.tcyr` check them.
+

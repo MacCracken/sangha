@@ -17,31 +17,34 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   runs after M0 step 0: `rust-old/` is never built again (ADR-004), so this column is final.
 - **Cyrius:** `cyrius bench` on cyrius 6.7.18, x86_64 ELF, from M1; each twin takes the same inputs, read from a global
   array each call as criterion's `black_box` keeps them opaque, and the column is the lowest of three pinned runs
-  (`taskset -c 2`). M2a (2026-12-02, load 5–6; parts 1 and 2 measured together at part 2): the five twins run
-  8–14× Rust, `social_loafing` the most, its correctly rounded ln (57 ns, ADR-006) against glibc's. Each call makes six
-  validator calls (a name and the error record each) where rustc inlines the comparisons; an inline in-range test
-  ahead of the validators measured 25 % faster (`logistic_growth` 32 → 24 ns, interleaved) and is left for the
-  milestone-end review, since it would duplicate every function's checks.
-  M2b part 1 (2026-12-02), marked ‡: measured at load 20 on the 16 cores, from other work on the machine. In the same
-  three pinned runs the M2a twins ran 1.6–2.2× their load-5 figures (`sir_step` 168 ns, `bass_diffusion` 82 ns), so
-  the ‡ ratios overstate the gap, likely by about that much. They are re-measured at M2's milestone-end review. Gini
-  sorts its 100 incomes, already ascending, in one pass since the sort checks for an existing run (as Rust's does):
-  6.1 µs before that change and 4.7 µs after, at the same load. Lorenz writes into one caller buffer where 1.1.0
-  allocates its `Vec` on each call.
-  M2b part 2 (2026-12-02, load 18, also ‡): `find_nash_equilibria` reads the eight payoffs once and tests the four
-  cells inline; through a word-reader helper, four reads a cell, it took 254 ns (70 ns inline, interleaved). The
-  equilibria go into one caller array, where 1.1.0 allocates a `Vec` each call. The Cyrius-only
-  `game_theory/ipd_tft_vs_defect_1000` takes 47 µs for 1,000 rounds, 47 ns a round for two indirect calls and their
-  checks; 1.1.0 has no IPD benchmark.
+  (`taskset -c 2`). **The M2 column is M2's milestone-end review (2026-12-02, load 1.4–2.7, the quietest window
+  of the day; three runs within 1 %).** Each twin reads its arguments' ranges inline first and runs 1.1.0's
+  validators only to name a failure (CLAUDE.md, "Validation fast path"). Before that, at the same load, they took:
+  `sir_step` 76 ns, `logistic_growth` 29, `conformity_threshold` 76, `bass_diffusion` 38, `social_loafing` 98,
+  `deffuant_interaction` 43, `echo_chamber_index_100` 1.00 µs, `gini_coefficient_100` 2.03 µs, `lorenz_curve_1000`
+  51.4 µs. So the fast path took them 5–53 % faster: the per-call twins the most, Lorenz, dominated by its sort, the
+  least. `sir_step` gained a null check on its out-pointer after these runs, one comparison; a re-run then was spoiled
+  by load rising to 14, so the figure is the one before it.
+  Earlier readings, now superseded: M2a at load 5–6 (`sir_step` 85 ns, …, 8–14× Rust); M2b part 1 at load 20 and part
+  2 at load 18, which ran about 2× slow.
+  - `social_loafing` stays the slowest relative to Rust (9.1×): its correctly rounded ln (57 ns, ADR-006) against
+    glibc's.
+  - `find_nash_equilibria` reads the eight payoffs once and tests the cells inline (254 → 70 ns at load 18, before
+    the review). It is 1.3× Rust.
+  - Gini sorts its already-ascending 100 incomes in one pass, since the sort checks for an existing run, as Rust's
+    does.
+  - Lorenz and the equilibria write into one caller buffer, where 1.1.0 allocates a `Vec` on each call.
+  - The Cyrius-only `game_theory/ipd_tft_vs_defect_1000` plays 1,000 rounds in 18.7 µs, 19 ns a round for two
+    indirect calls and their checks. 1.1.0 has no IPD benchmark.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
 |---|---|---|---|---|
-| `inequality/gini_coefficient_100` | 321 ns | B | 4.73 µs ‡ | 14.7× ‡ |
-| `inequality/lorenz_curve_1000` | 14.9 µs | B | 116 µs ‡ | 7.8× ‡ |
-| `population/sir_step` | 7.84 ns | B | 85 ns | 10.8× |
-| `population/logistic_growth` | 3.46 ns | A | 31 ns | 9.0× |
-| `game_theory/find_nash_equilibria` | 21.2 ns | A | 72 ns ‡ | 3.4× ‡ |
+| `inequality/gini_coefficient_100` | 321 ns | B | 1.77 µs | 5.5× |
+| `inequality/lorenz_curve_1000` | 14.9 µs | B | 48.6 µs | 3.3× |
+| `population/sir_step` | 7.84 ns | B | 51 ns | 6.5× |
+| `population/logistic_growth` | 3.46 ns | A | 22 ns | 6.4× |
+| `game_theory/find_nash_equilibria` | 21.2 ns | A | 28 ns | 1.3× |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
 | `network/density_100` | 225 ns | A | — | — |
@@ -50,11 +53,11 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
 | `network/barabasi_albert_100_3` | 6.66 µs | A | — | — |
 | `network/watts_strogatz_1000_10` | 112 µs | A | — | — |
-| `opinion/deffuant_interaction` | 7.28 ns | A | 88 ns ‡ | 12.1× ‡ |
-| `opinion/echo_chamber_index_100` | 156 ns | A | 2.23 µs ‡ | 14.3× ‡ |
-| `influence/conformity_threshold` | 9.98 ns | A | 83 ns | 8.3× |
-| `influence/bass_diffusion` | 4.95 ns | B | 42 ns | 8.5× |
-| `group/social_loafing` | 8.06 ns | B | 109 ns | 13.5× |
+| `opinion/deffuant_interaction` | 7.28 ns | A | 20 ns | 2.7× |
+| `opinion/echo_chamber_index_100` | 156 ns | A | 739 ns | 4.7× |
+| `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |
+| `influence/bass_diffusion` | 4.95 ns | B | 27 ns | 5.5× |
+| `group/social_loafing` | 8.06 ns | B | 73 ns | 9.1× |
 | `collective/borda_count_50v_5c` | 818 ns | B | — | — |
 | `collective/jury_theorem_101` | 889 ns | B | — | — |
 | `collective/condorcet_50v_10c` | 2.17 µs | B | — | — |

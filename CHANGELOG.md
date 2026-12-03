@@ -161,6 +161,15 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - Every output is correctly rounded against its exact answer (the accuracy report now covers 45 functions).
   - The Rust twin: `find_nash_equilibria` 72 ns (Rust 21.2) at load 18; a Cyrius-only IPD benchmark, 47 µs for 1,000
     rounds of tit-for-tat against always-defect.
+- M2's milestone-end review.
+  - Every fallible function ported so far tests its arguments' ranges inline, and runs 1.1.0's validators, in order,
+    only to name a failure (see Performance; CLAUDE.md gains the rule).
+  - `sng_sir_step` and `sng_sir_state_new` refuse a null state, and `sng_error_message` a null record or buffer, with
+    `SNG_ERR_COMPUTATION_ERROR`. Before, they wrote through or read the null pointer. `sng_sir_state_new` gains the
+    trailing `err` every fallible function takes.
+  - A soak test: 10⁴ small and 20 large Gini coefficients move neither the bump heap, the freelist's arena, the live
+    blocks nor the pool.
+  - The ten Rust twins re-measured at load 1.4–2.7: 1.3–9.1× Rust (the M2b readings at load 18–20 ran about 2× slow).
 
 ### Changed
 
@@ -168,6 +177,13 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M2's review: the validation fast path. A function tests all its arguments inline first and calls the validators
+  only on a failure, which they then name in 1.1.0's order, with 1.1.0's message. Pinned, three runs each, load 1.4–2.7,
+  before → after: `sir_step` 76 → 51 ns, `logistic_growth` 29 → 22, `conformity_threshold` 76 → 65, `bass_diffusion`
+  38 → 27, `social_loafing` 98 → 73, `deffuant_interaction` 43 → 20, `echo_chamber_index_100` 1.00 → 0.74 µs,
+  `gini_coefficient_100` 2.03 → 1.77 µs, `lorenz_curve_1000` 51.4 → 48.6 µs. Every golden row is unchanged. An
+  interleaved A/B first compared it with only inlining the validators' bit test: `logistic_growth` 29 ns now, 26 with
+  that, 18 with the fast path.
 - M2b part 2: `find_nash_equilibria` reads the eight payoffs once and tests the four cells inline, in 1.1.0's order,
   rather than reading four payoffs per cell through a helper: 254 ns to 70 ns (interleaved, pinned, three runs each
   at load 18; every equilibrium row still bit-identical).

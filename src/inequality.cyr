@@ -18,8 +18,10 @@ fn _sng_validate_incomes(incomes, n, err: *SngError = 0): i64 {
     var k = 0;
     while (k < n) {
         var v: f64 = load64(incomes + k * 8);
-        var c = _sng_validate_non_negative_at(v, "incomes", k, err);
-        if (c != SNG_ERR_NONE) { return c; }
+        if (!(v >= 0.0 && v < _SNG_F64_INF)) {
+            var c = _sng_validate_non_negative_at(v, "incomes", k, err);
+            if (c != SNG_ERR_NONE) { return c; }
+        }
         k = k + 1;
     }
     return SNG_ERR_NONE;

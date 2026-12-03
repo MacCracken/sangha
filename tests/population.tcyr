@@ -338,6 +338,17 @@ fn test_sir_state_json_forms() {
     return 0;
 }
 
+# M2's review: a null state is refused, not written through, and SirState's constructor reports it.
+fn test_null_arguments() {
+    test_group("null_arguments");
+    var e: SngError;
+    var c = sng_sir_step(0.99, 0.01, 0.0, 0.5, 0.1, 0.01, 0, &e);
+    assert_eq(c, SNG_ERR_COMPUTATION_ERROR, "sir_step, a null state");
+    assert_eq(e.form, _SNG_FORM_TEXT, "its record");
+    assert_eq(sng_sir_state_new(0, 0.5, 0.5, 0.0), SNG_ERR_COMPUTATION_ERROR, "SirState::new, a null state");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -365,6 +376,7 @@ fn main() {
     test_integration_logistic_max_at_half_k();
     test_trajectory_buffer();
     test_sir_state_json_forms();
+    test_null_arguments();
     return assert_summary();
 }
 

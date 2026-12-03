@@ -46,7 +46,8 @@ all"); ADR-004 records them.
 | M2b part 1 — opinion and inequality | ✅ `src/opinion.cyr` (`Opinion` as an f64 with `new` and its serde JSON, the first validating reader, in serde_json's order: ADR-005 row 15, ADR-007 amended; `deffuant_interaction`'s `(code, f64, f64)`; `echo_chamber_index`, `has_consensus`) and `src/inequality.cyr` (`gini_coefficient` on a scratch copy, `lorenz_curve` sorted inside the caller's buffer: ADR-008 amended); slices as (pointer, length), checked first (ADR-005 row 5 amended); the sort's run check (Rust's: sorted or strictly descending input in one pass); ledger L12 (`memcpy`). Golden `opinion` 2,269 and `inequality` 844 rows (A, B; both models), ok on four targets; 41 tests and 1 integration (`tests/opinion.tcyr` 55, `tests/inequality.tcyr` 39 assertions); 4 more Rust twins, 8–15× Rust at load 20. M2b split in two: game_theory is part 2 |
 | M2b part 2 — game_theory | ✅ `src/game_theory.cyr`: `SngStrategy` (with `SNG_STRATEGY_NONE`), `SngPayoffMatrix` with `new` and `prisoners_dilemma`, `SngNashEquilibrium` with `new`, `find_nash_equilibria` (a caller array of up to `SNG_NASH_MAX`), the iterated prisoner's dilemma with strategies as function pointers and contexts (`fn(opponent_last, ctx)`, the context defaulting to 0 so 1.1.0's three are also plain functions), the three types' serde JSON; serde's tuples and fixed arrays in the JSON layer (ADR-005 rows 2, 3, 7, 11 and ADR-007 amended). Golden `game_theory` 2,477 rows (A; T for the IPD, every round's moves; both models), ok on four targets; 16 tests and 1 integration (`tests/game_theory.tcyr`, 70 assertions); the `find_nash_equilibria` twin at 3.4× Rust after reading the payoffs once (254 → 70 ns) |
 | **M2 — Scalar models** | ✅ **done 2026-12-02**: population, influence, group, opinion, inequality, game_theory; all 109 unit and 5 integration tests of its modules |
-| M3–M7 | ⏳ next: M2's milestone-end review (the deferred inline validator path; the M2b twins re-measured at a quieter load), then M3 (network) |
+| M2's milestone-end review | ✅ the validation fast path in every fallible function (the twins 5–53 % faster; CLAUDE.md gains the rule); null-pointer refusals in `sng_sir_step`, `sng_sir_state_new` (which gains `err`) and `sng_error_message`; a no-heap-growth soak for Gini; the ten twins re-measured at load 1.4–2.7: 1.3–9.1× Rust |
+| M3–M7 | ⏳ next: M3 (network) |
 
 ## Source
 
@@ -77,13 +78,13 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: `tests/error.tcyr` (49 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
-  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (57), `tests/influence.tcyr` (23),
-  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (39) and `tests/game_theory.tcyr` (70),
+- Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
+  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
+  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43) and `tests/game_theory.tcyr` (70),
   carrying 132 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; the JSON
   readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1, game_theory's three from part 2);
-  10 Rust twins of the 39 (population, influence and group: 8–14× Rust at load 5–6; opinion and inequality: 8–15× at
-  load 20, to re-measure; `find_nash_equilibria` 3.4× at load 18) and 23 Cyrius-only benchmarks (the IPD from M2b
+  10 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
+  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln) and 23 Cyrius-only benchmarks (the IPD from M2b
   part 2) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);

@@ -21,10 +21,13 @@ fn _sng_validate_adopters(adopters, population, err: *SngError = 0): i64 {
 # non-finite (or group_size is negative).
 #must_use
 fn sng_conformity_threshold(individual_conviction: f64, group_pressure: f64, group_size, err: *SngError = 0): Result {
-    var c = _sng_validate_count(group_size, "group_size", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_conviction, "individual_conviction", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(group_pressure, "group_pressure", err); }
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(group_size >= 0 && individual_conviction - individual_conviction == 0.0 &&
+        group_pressure - group_pressure == 0.0)) {
+        var c = _sng_validate_count(group_size, "group_size", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_conviction, "individual_conviction", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(group_pressure, "group_pressure", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var n: f64 = f64_from(group_size);
     var x: f64 = -0.5;
     var xn: f64 = x * n;
@@ -39,10 +42,12 @@ fn sng_conformity_threshold(individual_conviction: f64, group_pressure: f64, gro
 # `validate_adopters` does (or for a negative count).
 #must_use
 fn sng_social_proof_weight(adopters, population, err: *SngError = 0): Result {
-    var c = _sng_validate_count(adopters, "adopters", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(adopters >= 0 && population > 0 && adopters <= population)) {
+        var c = _sng_validate_count(adopters, "adopters", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var a: f64 = f64_from(adopters);
     var p: f64 = f64_from(population);
     var w: f64 = a / p;
@@ -53,12 +58,15 @@ fn sng_social_proof_weight(adopters, population, err: *SngError = 0): Result {
 # Errs when p or q is negative or non-finite, then as `validate_adopters` does, or when the rate overflows.
 #must_use
 fn sng_bass_diffusion(adopters, population, p: f64, q: f64, err: *SngError = 0): Result {
-    var c = _sng_validate_count(adopters, "adopters", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(p, "p", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(q, "q", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(adopters >= 0 && population > 0 && adopters <= population && p >= 0.0 && p < _SNG_F64_INF && q >= 0.0 &&
+        q < _SNG_F64_INF)) {
+        var c = _sng_validate_count(adopters, "adopters", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(p, "p", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(q, "q", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var a: f64 = f64_from(adopters);
     var n: f64 = f64_from(population);
     var f: f64 = a / n;
@@ -66,7 +74,6 @@ fn sng_bass_diffusion(adopters, population, p: f64, q: f64, err: *SngError = 0):
     var pull: f64 = p + qf;
     var rest: f64 = 1.0 - f;
     var rate: f64 = pull * rest;
-    c = _sng_finite_result(rate, "adoption rate", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (rate - rate != 0.0) { return Err(_sng_finite_result(rate, "adoption rate", err)); }
     return Ok(load64(&rate));
 }

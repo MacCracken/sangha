@@ -162,6 +162,12 @@ on three targets (x86_64 ELF, PE, aarch64), with logs in `build/gates/`.
     parentheses on the bind are refused.
   - Every fallible public function takes a trailing `err: *SngError = 0`, filled only on failure. Never a global or
     thread-local last error.
+- **Validation fast path** (M2's review). A fallible function first tests all its arguments' ranges inline
+  (finite: `x - x == 0.0`; positive: `x > 0.0 && x < _SNG_F64_INF`; non-negative: `x >= 0.0 && x < _SNG_F64_INF`;
+  unit: `x >= 0.0 && x <= 1.0`; a count: `n >= 0`). Only when that fails does it run the `_sng_validate_*` chain,
+  in 1.1.0's order, which alone writes the messages; a computed result's finite check is inline too, calling
+  `_sng_finite_result` only to fill the record. Write it as `if (!(…)) { chain; if (c != SNG_ERR_NONE) return …; }`
+  so a too-strict test only costs speed. A too-loose one fails a golden error row.
 - **Guard every integer division.** `x / 0` and `INT64_MIN / -1` kill the process (SIGFPE); every `/` and `%` on
   integers has a divisor already validated non-zero.
 - **Every caller-sized allocation is checked** (ADR-008): sizes through the checked-multiply helper, memory from

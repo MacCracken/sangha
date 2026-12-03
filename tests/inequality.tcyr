@@ -459,6 +459,46 @@ fn test_gini_out_of_memory() {
     return 0;
 }
 
+# The port's own (M2's review): no heap growth. After one warm-up call of each size, 10^4 Ginis of 100 incomes (a pool
+# slot) and 20 of 2·10^5 (a block of its own, past the slot cap) move neither the bump heap, the freelist's arena, the
+# live blocks nor the pool.
+fn test_soak() {
+    test_group("soak");
+    var small = alloc(100 * 8);
+    var big = alloc(200000 * 8);
+    var k = 0;
+    while (k < 200000) {
+        var f: f64 = f64_from((k * 7919) % 1000);
+        if (k < 100) { tq_put(small, k, f); }
+        tq_put(big, k, f);
+        k = k + 1;
+    }
+    var t0, v0 = sng_gini_coefficient(small, 100);
+    var t1, v1 = sng_gini_coefficient(big, 200000);
+    var bump = alloc_used();
+    var arena = _fl_arena;
+    var live = _sng_alloc_live_blocks();
+    var held = _sng_scratch_bytes();
+    var same = 1;
+    var i = 0;
+    while (i < 10000) {
+        var t, v = sng_gini_coefficient(small, 100);
+        if (v != v0) { same = 0; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 20) {
+        var tb, vb = sng_gini_coefficient(big, 200000);
+        if (vb != v1) { same = 0; }
+        i = i + 1;
+    }
+    assert(same == 1 && is_ok(t0) == 1 && is_ok(t1) == 1, "the same Gini every time");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -484,6 +524,7 @@ fn main() {
     test_messages_and_slices();
     test_lorenz_buffer();
     test_gini_out_of_memory();
+    test_soak();
     return assert_summary();
 }
 

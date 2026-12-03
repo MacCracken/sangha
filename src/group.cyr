@@ -76,10 +76,13 @@ fn sng_tuckman_stage_from_json(text, n, out, err: *SngError = 0): i64 {
 # or loss_factor negative or non-finite (or group_size is negative).
 #must_use
 fn sng_social_loafing(group_size, individual_effort: f64, loss_factor: f64, err: *SngError = 0): Result {
-    var c = _sng_validate_count(group_size, "group_size", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_effort, "individual_effort", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(loss_factor, "loss_factor", err); }
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(group_size >= 0 && individual_effort - individual_effort == 0.0 && loss_factor >= 0.0 &&
+        loss_factor < _SNG_F64_INF)) {
+        var c = _sng_validate_count(group_size, "group_size", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_effort, "individual_effort", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(loss_factor, "loss_factor", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     if (group_size == 0) {
         var z: f64 = 0.0;
         return Ok(load64(&z));
@@ -97,10 +100,12 @@ fn sng_social_loafing(group_size, individual_effort: f64, loss_factor: f64, err:
 # [0, 1], each input clamped to [0, 1] first. Errs when any input is non-finite.
 #must_use
 fn sng_groupthink_risk(cohesion: f64, insulation: f64, leader_bias: f64, err: *SngError = 0): Result {
-    var e = _sng_validate_finite(cohesion, "cohesion", err);
-    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(insulation, "insulation", err); }
-    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(leader_bias, "leader_bias", err); }
-    if (e != SNG_ERR_NONE) { return Err(e); }
+    if (!(cohesion - cohesion == 0.0 && insulation - insulation == 0.0 && leader_bias - leader_bias == 0.0)) {
+        var e = _sng_validate_finite(cohesion, "cohesion", err);
+        if (e == SNG_ERR_NONE) { e = _sng_validate_finite(insulation, "insulation", err); }
+        if (e == SNG_ERR_NONE) { e = _sng_validate_finite(leader_bias, "leader_bias", err); }
+        if (e != SNG_ERR_NONE) { return Err(e); }
+    }
     var c: f64 = _sng_clamp(cohesion, 0.0, 1.0);
     var ins: f64 = _sng_clamp(insulation, 0.0, 1.0);
     var lb: f64 = _sng_clamp(leader_bias, 0.0, 1.0);
@@ -117,10 +122,13 @@ fn sng_groupthink_risk(cohesion: f64, insulation: f64, leader_bias: f64, err: *S
 # each clamped to [0, 1], clamped again. Errs when any input is non-finite.
 #must_use
 fn sng_collective_intelligence(diversity: f64, independence: f64, decentralization: f64, err: *SngError = 0): Result {
-    var e = _sng_validate_finite(diversity, "diversity", err);
-    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(independence, "independence", err); }
-    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(decentralization, "decentralization", err); }
-    if (e != SNG_ERR_NONE) { return Err(e); }
+    if (!(diversity - diversity == 0.0 && independence - independence == 0.0 &&
+        decentralization - decentralization == 0.0)) {
+        var e = _sng_validate_finite(diversity, "diversity", err);
+        if (e == SNG_ERR_NONE) { e = _sng_validate_finite(independence, "independence", err); }
+        if (e == SNG_ERR_NONE) { e = _sng_validate_finite(decentralization, "decentralization", err); }
+        if (e != SNG_ERR_NONE) { return Err(e); }
+    }
     var d: f64 = _sng_clamp(diversity, 0.0, 1.0);
     var i: f64 = _sng_clamp(independence, 0.0, 1.0);
     var dec: f64 = _sng_clamp(decentralization, 0.0, 1.0);

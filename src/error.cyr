@@ -15,6 +15,11 @@
 # the kind, the message form, the parameter's name, an index or count, the requirement and the value's bits. Nothing
 # is allocated or formatted when a call fails; `sng_error_message` writes the text on request, with Rust's Display of
 # an f64 (src/fmtf.cyr). The record is the caller's, so threads never share one.
+#
+# The validators below are the one source of 1.1.0's checks and messages, but they are calls. Since M2's review, a
+# function tests all its arguments' ranges inline first and runs its validators, in 1.1.0's order, only when that test
+# fails, to name the failure (CLAUDE.md, "Validation fast path"): a too-strict test costs only speed, and a too-loose
+# one fails a golden error row. That took the M2 twins 5–53 % faster.
 
 enum SngErr {
     SNG_ERR_NONE = 0;
@@ -355,9 +360,11 @@ fn _sng_error_detail(err: *SngError, buf, cap): Result {
 
 # Writes the record's message into buf (cap bytes, SNG_ERROR_MESSAGE_MAX always enough) as 1.1.0's `SanghaError`
 # Display gives it: `computation error: x must be finite, got NaN`. Ok(length), with a NUL after it when there is
-# room, or Err(SNG_ERR_BUFFER_TOO_SMALL) when the text doesn't fit (nothing beyond cap is written).
+# room, or Err(SNG_ERR_BUFFER_TOO_SMALL) when the text doesn't fit (nothing beyond cap is written), or
+# Err(SNG_ERR_COMPUTATION_ERROR) for a null record, or a null buffer with room.
 #must_use
 fn sng_error_message(err: *SngError, buf, cap): Result {
+    if (err == 0 || (buf == 0 && cap > 0)) { return Err(SNG_ERR_COMPUTATION_ERROR); }
     var n = _sng_err_cstr(buf, cap, 0, _sng_error_prefix(err.kind));
     n = _sng_err_detail(err, buf, cap, n);
     if (n > cap) { return Err(SNG_ERR_BUFFER_TOO_SMALL); }

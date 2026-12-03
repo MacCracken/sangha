@@ -69,19 +69,19 @@ fn sng_opinion_from_json(text, n, out, err: *SngError = 0): i64 {
 #must_use
 fn sng_deffuant_interaction(opinion1: f64, opinion2: f64, threshold: f64, mu: f64,
   err: *SngError = 0): (i64, f64, f64) {
-    var c = _sng_validate_finite(opinion1, "opinion1", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(opinion2, "opinion2", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(threshold, "threshold", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(mu, "mu", err); }
-    if (c == SNG_ERR_NONE && (mu < 0.0 || mu > 0.5)) {
-        c = _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, "mu", 0, "in [0, 0.5]", load64(&mu));
+    if (!(opinion1 - opinion1 == 0.0 && opinion2 - opinion2 == 0.0 && threshold >= 0.0 && threshold < _SNG_F64_INF &&
+        mu >= 0.0 && mu <= 0.5)) {
+        var c = _sng_validate_finite(opinion1, "opinion1", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(opinion2, "opinion2", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(threshold, "threshold", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(mu, "mu", err); }
+        if (c == SNG_ERR_NONE && (mu < 0.0 || mu > 0.5)) {
+            c = _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, "mu", 0, "in [0, 0.5]", load64(&mu));
+        }
+        if (c != SNG_ERR_NONE) { return (c, 0.0, 0.0); }
     }
-    var delta: f64 = 0.0;
-    if (c == SNG_ERR_NONE) {
-        delta = opinion2 - opinion1;
-        c = _sng_finite_result(delta, "opinion difference", err);
-    }
-    if (c != SNG_ERR_NONE) { return (c, 0.0, 0.0); }
+    var delta: f64 = opinion2 - opinion1;
+    if (delta - delta != 0.0) { return (_sng_finite_result(delta, "opinion difference", err), 0.0, 0.0); }
     var a: f64 = opinion1;
     var b: f64 = opinion2;
     var ad: f64 = f64_abs(delta);
@@ -105,8 +105,10 @@ fn sng_echo_chamber_index(opinions, n, err: *SngError = 0): Result {
     var k = 0;
     while (k < n) {
         var o: f64 = load64(opinions + k * 8);
-        c = _sng_validate_unit_at(o, "opinions", k, err);
-        if (c != SNG_ERR_NONE) { return Err(c); }
+        if (!(o >= 0.0 && o <= 1.0)) {
+            c = _sng_validate_unit_at(o, "opinions", k, err);
+            if (c != SNG_ERR_NONE) { return Err(c); }
+        }
         sum = sum + o;
         k = k + 1;
     }
@@ -133,14 +135,18 @@ fn sng_echo_chamber_index(opinions, n, err: *SngError = 0): Result {
 #must_use
 fn sng_has_consensus(opinions, n, epsilon: f64, err: *SngError = 0): Result {
     var c = _sng_validate_slice(opinions, n, "opinions.len()", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(epsilon, "epsilon", err); }
+    if (c == SNG_ERR_NONE && !(epsilon > 0.0 && epsilon < _SNG_F64_INF)) {
+        c = _sng_validate_positive(epsilon, "epsilon", err);
+    }
     if (c != SNG_ERR_NONE) { return Err(c); }
     if (n == 0) { return Ok(1); }
     var k = 0;
     while (k < n) {
         var o: f64 = load64(opinions + k * 8);
-        c = _sng_validate_finite_at(o, "opinions", k, err);
-        if (c != SNG_ERR_NONE) { return Err(c); }
+        if (o - o != 0.0) {
+            c = _sng_validate_finite_at(o, "opinions", k, err);
+            if (c != SNG_ERR_NONE) { return Err(c); }
+        }
         k = k + 1;
     }
     var mean: f64 = _sng_mean(opinions, n);

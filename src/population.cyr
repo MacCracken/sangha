@@ -22,18 +22,17 @@ struct SngSirState {
 # non-positive, or the rate overflows.
 #must_use
 fn sng_logistic_growth(n: f64, r: f64, k: f64, err: *SngError = 0): Result {
-    var c = _sng_validate_non_negative(n, "n", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
-    c = _sng_validate_finite(r, "r", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
-    c = _sng_validate_positive(k, "k", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(n >= 0.0 && n < _SNG_F64_INF && r - r == 0.0 && k > 0.0 && k < _SNG_F64_INF)) {
+        var c = _sng_validate_non_negative(n, "n", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(r, "r", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(k, "k", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var rn: f64 = r * n;
     var q: f64 = n / k;
     var one: f64 = 1.0 - q;
     var v: f64 = rn * one;
-    c = _sng_finite_result(v, "logistic growth rate", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (v - v != 0.0) { return Err(_sng_finite_result(v, "logistic growth rate", err)); }
     return Ok(load64(&v));
 }
 
@@ -44,17 +43,20 @@ fn sng_logistic_growth_step(n: f64, r: f64, k: f64, dt: f64, err: *SngError = 0)
     var t, w = sng_logistic_growth(n, r, k, err);
     if (is_err_result(t) == 1) { return Err(w); }
     var dn: f64 = w;
-    var c = _sng_validate_positive(dt, "dt", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(dt > 0.0 && dt < _SNG_F64_INF)) {
+        var c = _sng_validate_positive(dt, "dt", err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var step: f64 = dn * dt;
     var v: f64 = n + step;
-    c = _sng_finite_result(v, "population", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (v - v != 0.0) { return Err(_sng_finite_result(v, "population", err)); }
     return Ok(load64(&v));
 }
 
-# `SirState::new(s, i, r)`: fills out; never fails.
-fn sng_sir_state_new(out: *SngSirState, s: f64, i: f64, r: f64): i64 {
+# `SirState::new(s, i, r)`: fills out. SNG_ERR_NONE; it fails only for a null out (SNG_ERR_COMPUTATION_ERROR), which
+# Rust can't pass, so its code needn't be read.
+fn sng_sir_state_new(out: *SngSirState, s: f64, i: f64, r: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sir_state_new needs a state"); }
     out.s = s;
     out.i = i;
     out.r = r;
@@ -64,17 +66,21 @@ fn sng_sir_state_new(out: *SngSirState, s: f64, i: f64, r: f64): i64 {
 # `sir_step(s, i, r, beta, gamma, dt)`: one explicit Euler step of dS = −βSI, dI = βSI − γI, dR = γI, each
 # compartment clamped at zero after it (`.max(0.0)`, so −0 becomes +0). Fills out and returns SNG_ERR_NONE, or the
 # first failure in 1.1.0's order: s, i, r non-negative; beta, gamma, dt positive; then S, I, R finite. out is written
-# only on success.
+# only on success; a null out is SNG_ERR_COMPUTATION_ERROR, checked first.
 #must_use
 fn sng_sir_step(s: f64, i: f64, r: f64, beta: f64, gamma: f64, dt: f64, out: *SngSirState,
   err: *SngError = 0): i64 {
-    var c = _sng_validate_non_negative(s, "s", err);
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(i, "i", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(r, "r", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(beta, "beta", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
-    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(dt, "dt", err); }
-    if (c != SNG_ERR_NONE) { return c; }
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sir_step needs a state"); }
+    if (!(s >= 0.0 && s < _SNG_F64_INF && i >= 0.0 && i < _SNG_F64_INF && r >= 0.0 && r < _SNG_F64_INF &&
+        beta > 0.0 && beta < _SNG_F64_INF && gamma > 0.0 && gamma < _SNG_F64_INF && dt > 0.0 && dt < _SNG_F64_INF)) {
+        var c = _sng_validate_non_negative(s, "s", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(i, "i", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(r, "r", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(beta, "beta", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(dt, "dt", err); }
+        if (c != SNG_ERR_NONE) { return c; }
+    }
     var nb: f64 = -beta;
     var nbs: f64 = nb * s;
     var ds: f64 = nbs * i;
@@ -85,16 +91,13 @@ fn sng_sir_step(s: f64, i: f64, r: f64, beta: f64, gamma: f64, dt: f64, out: *Sn
     var dr: f64 = gamma * i;
     var dsdt: f64 = ds * dt;
     var s1: f64 = s + dsdt;
-    c = _sng_finite_result(s1, "s", err);
-    if (c != SNG_ERR_NONE) { return c; }
+    if (s1 - s1 != 0.0) { return _sng_finite_result(s1, "s", err); }
     var didt: f64 = di * dt;
     var i1: f64 = i + didt;
-    c = _sng_finite_result(i1, "i", err);
-    if (c != SNG_ERR_NONE) { return c; }
+    if (i1 - i1 != 0.0) { return _sng_finite_result(i1, "i", err); }
     var drdt: f64 = dr * dt;
     var r1: f64 = r + drdt;
-    c = _sng_finite_result(r1, "r", err);
-    if (c != SNG_ERR_NONE) { return c; }
+    if (r1 - r1 != 0.0) { return _sng_finite_result(r1, "r", err); }
     var cs: f64 = _sng_max(s1, 0.0);
     var ci: f64 = _sng_max(i1, 0.0);
     var cr: f64 = _sng_max(r1, 0.0);
@@ -107,13 +110,13 @@ fn sng_sir_step(s: f64, i: f64, r: f64, beta: f64, gamma: f64, dt: f64, out: *Sn
 # `r_naught(beta, gamma)`: R₀ = β/γ. Errs when beta or gamma is non-positive or non-finite, or the ratio overflows.
 #must_use
 fn sng_r_naught(beta: f64, gamma: f64, err: *SngError = 0): Result {
-    var c = _sng_validate_positive(beta, "beta", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
-    c = _sng_validate_positive(gamma, "gamma", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(beta > 0.0 && beta < _SNG_F64_INF && gamma > 0.0 && gamma < _SNG_F64_INF)) {
+        var c = _sng_validate_positive(beta, "beta", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var v: f64 = beta / gamma;
-    c = _sng_finite_result(v, "R0", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (v - v != 0.0) { return Err(_sng_finite_result(v, "R0", err)); }
     return Ok(load64(&v));
 }
 
@@ -121,12 +124,13 @@ fn sng_r_naught(beta: f64, gamma: f64, err: *SngError = 0): Result {
 # small that 1/R₀ overflows.
 #must_use
 fn sng_herd_immunity_threshold(r0: f64, err: *SngError = 0): Result {
-    var c = _sng_validate_positive(r0, "r0", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(r0 > 0.0 && r0 < _SNG_F64_INF)) {
+        var c = _sng_validate_positive(r0, "r0", err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
     var inv: f64 = 1.0 / r0;
     var v: f64 = 1.0 - inv;
-    c = _sng_finite_result(v, "herd immunity threshold", err);
-    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (v - v != 0.0) { return Err(_sng_finite_result(v, "herd immunity threshold", err)); }
     return Ok(load64(&v));
 }
 
