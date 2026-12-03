@@ -36,36 +36,16 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
-    # network (M3a ported the type, its methods, density and the distribution; M3b the generators): clustering's,
-    # the paths' and betweenness's tests in M3c, with the generator tests that call them.
-    ("src/network.rs", "test_watts_strogatz_clustering"): "M3c",
-    ("src/network.rs", "test_barabasi_albert_m1_is_a_tree"): "M3c",
-    ("src/network.rs", "test_clustering_coefficient_complete"): "M3c",
-    ("src/network.rs", "test_clustering_ignores_self_loops_and_parallel_edges"): "M3c",
-    ("src/network.rs", "test_clustering_large_neighborhood_with_parallel_edges"): "M3c",
-    ("src/network.rs", "test_clustering_star_hub_is_zero"): "M3c",
-    ("src/network.rs", "test_malformed_network_errors_instead_of_panicking"): "M3c",
-    ("src/network.rs", "test_clustering_coefficient_isolated"): "M3c",
-    ("src/network.rs", "test_clustering_coefficient_out_of_bounds"): "M3c",
-    ("src/network.rs", "test_average_clustering_empty"): "M3c",
-    ("src/network.rs", "test_average_clustering_matches_per_node"): "M3c",
-    ("src/network.rs", "test_shortest_path_direct"): "M3c", ("src/network.rs", "test_shortest_path_indirect"): "M3c",
-    ("src/network.rs", "test_shortest_path_takes_shortcut"): "M3c",
-    ("src/network.rs", "test_shortest_path_no_path"): "M3c", ("src/network.rs", "test_shortest_path_self"): "M3c",
-    ("src/network.rs", "test_shortest_path_out_of_bounds"): "M3c",
-    ("src/network.rs", "test_average_path_length_complete"): "M3c",
-    ("src/network.rs", "test_average_path_length_line"): "M3c",
-    ("src/network.rs", "test_average_path_length_disconnected"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_star_center"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_leaf"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_line_middle"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_path_of_five"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_split_paths"): "M3c",
-    ("src/network.rs", "test_betweenness_ignores_parallel_edges_and_self_loops"): "M3c",
-    ("src/network.rs", "test_clustering_small_and_large_paths_agree"): "M3c",
-    ("src/network.rs", "test_betweenness_centrality_out_of_bounds"): "M3c",
-    ("tests/integration.rs", "test_watts_strogatz_regular_lattice_clustering"): "M3c",
-    ("tests/integration.rs", "test_barabasi_albert_small_world_property"): "M3c",
+    # network (M3a, M3b and M3c part 1 ported): betweenness's tests, and the malformed-network test that calls it,
+    # in M3c part 2.
+    ("src/network.rs", "test_malformed_network_errors_instead_of_panicking"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_star_center"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_leaf"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_line_middle"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_path_of_five"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_split_paths"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_ignores_parallel_edges_and_self_loops"): "M3c part 2",
+    ("src/network.rs", "test_betweenness_centrality_out_of_bounds"): "M3c part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")

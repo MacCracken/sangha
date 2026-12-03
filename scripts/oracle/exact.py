@@ -522,6 +522,150 @@ def d_network_from_json(toks):
     return [Fraction(w) for lst in edges for _, w in lst]
 
 
+
+# ── network's clustering and paths (M3c part 1): the definitions, exactly ──
+
+def e_ws(n, k, beta, seed):
+    """Watts-Strogatz as 1.1.0 documents it: the ring lattice, then lap by lap each clockwise edge rewired with
+    probability beta to a uniform node that is neither the node nor a neighbour, drawn from the Lcg."""
+    lists = [[] for _ in range(n)]
+
+    def link(a, b):
+        lists[a].append(b)
+        if a != b:
+            lists[b].append(a)
+    for i in range(n):
+        for j in range(1, k // 2 + 1):
+            link(i, (i + j) % n)
+    if beta > 0:
+        s = seed % 2 ** 64
+        for j in range(1, k // 2 + 1):
+            for i in range(n):
+                s = (s * 6364136223846793005 + 1442695040888963407) % 2 ** 64
+                if (s >> 11) / 2 ** 53 >= beta or len(lists[i]) >= n - 1:
+                    continue
+                while True:
+                    s = (s * 6364136223846793005 + 1442695040888963407) % 2 ** 64
+                    c = (s >> 33) % n
+                    if c != i and c not in lists[i]:
+                        break
+                old = (i + j) % n
+                lists[i] = [x for x in lists[i] if x != old]
+                lists[old] = [x for x in lists[old] if x != i]
+                link(i, c)
+    return lists
+
+
+def e_ba(n, m, seed):
+    """Barabási-Albert as 1.1.0 documents it: an m-clique, then each newcomer to m distinct nodes drawn in proportion
+    to degree from the edge ends (node 0 while there are none)."""
+    lists = [[] for _ in range(n)]
+    s = seed % 2 ** 64
+    for a in range(m):
+        for b in range(a + 1, m):
+            lists[a].append(b)
+            lists[b].append(a)
+    ends = [a for a in range(m) for _ in lists[a]]
+    for new in range(m, n):
+        picks = [] if ends else [0]
+        while len(picks) < m:
+            s = (s * 6364136223846793005 + 1442695040888963407) % 2 ** 64
+            t = ends[(s >> 33) % len(ends)]
+            if t not in picks:
+                picks.append(t)
+        for t in picks:
+            lists[new].append(t)
+            lists[t].append(new)
+            ends += [new, t]
+    return lists
+
+
+def e_clustering(lists, node):
+    """The clustering coefficient's definition: the linked fraction of the k(k − 1)/2 pairs of node's distinct
+    neighbours (itself excluded). For a one-way adjacency, a pair is linked as 1.1.0 reads it: up to 16 entries the
+    endpoint with the shorter list (the first met on a tie) must list the other, past 16 the smaller index."""
+    entries = lists[node]
+    nb = []
+    for j in entries:
+        if j != node and j not in nb:
+            nb.append(j)
+    k = len(nb)
+    if k < 2:
+        return Fraction(0)
+    owns = {v: set(lists[v]) for v in nb}
+    links = 0
+    if len(entries) <= 16:
+        for p in range(k):
+            for q in range(p + 1, k):
+                a, b = nb[p], nb[q]
+                ask, other = (a, b) if len(lists[a]) <= len(lists[b]) else (b, a)
+                links += other in owns[ask]
+    else:
+        srt = sorted(nb)
+        links = sum(1 for p in range(k) for q in range(p + 1, k) if srt[q] in owns[srt[p]])
+    return Fraction(links, k * (k - 1) // 2)
+
+
+def e_hops(lists, s):
+    """Hop distances from s (breadth first)."""
+    hops, frontier = {s: 0}, [s]
+    while frontier:
+        nxt = []
+        for v in frontier:
+            for w in lists[v]:
+                if w not in hops:
+                    hops[w] = hops[v] + 1
+                    nxt.append(w)
+        frontier = nxt
+    return hops
+
+
+def e_paths_net(fn, toks):
+    """(kind, node_count, lists as neighbour lists, the index of the queries) for a clustering or path row."""
+    kind, _, gen_fn = fn.partition("(")
+    if gen_fn == "watts_strogatz_with_seed)":
+        n, k, seed = int(toks[0][2:]), int(toks[1][2:]), int(toks[3][2:])
+        lists = e_ws(n, k, from_bits(int(toks[2][2:], 16)), seed)
+        return kind, n, lists, 4
+    if gen_fn == "barabasi_albert_with_seed)":
+        n, m, seed = int(toks[0][2:]), int(toks[1][2:]), int(toks[2][2:])
+        return kind, n, e_ba(n, m, seed), 3
+    nc, raw, at = d_net(toks)
+    return kind, nc, [[j for j, _ in lst] for lst in raw], at
+
+
+def e_paths(fn, toks):
+    """Each refused query gives no float, so the refusals are found as 1.1.0 finds them: a node out of bounds, a shape
+    mismatch, a neighbour out of bounds where the computation reads it (the node's own list for one coefficient,
+    every list for the averages, since every node is a source or is clustered)."""
+    kind, nc, lists, at = e_paths_net(fn, toks)
+    bad_any = any(j >= nc for lst in lists for j in lst)
+    shaped = len(lists) == nc
+    if kind == "average_clustering_coefficient":
+        if nc == 0:
+            return [Fraction(0)]
+        if not shaped or bad_any:
+            return []
+        return [sum((e_clustering(lists, v) for v in range(nc)), Fraction(0)) / nc]
+    if kind == "average_path_length":
+        if nc < 2:
+            return [Fraction(0)]
+        if not shaped or bad_any:
+            return []
+        total = pairs = 0
+        for s in range(nc):
+            later = [h for v, h in e_hops(lists, s).items() if v > s]
+            total += sum(later)
+            pairs += len(later)
+        return [Fraction(total, pairs) if pairs else Fraction(0)]
+    out = []
+    for q in range(int(toks[at][2:])):
+        node = int(toks[at + 1 + q][2:]) % 2 ** 64
+        if node < nc and shaped and all(j < nc for j in lists[node]):
+            out.append(e_clustering(lists, node))
+    return out
+
+
 def d_nash(w):
     """The pure equilibria's payoffs: cell (i, j) where neither player gains by switching alone (a NaN never does)."""
     out = []
@@ -562,7 +706,7 @@ def d_ipd(spec1, spec2, rounds):
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
-    return {
+    table = {
         "f64::exp": ("e^x (MPFR, 256 bits)", lambda a: [d_exp(a[0])]),
         "f64::exp_m1": ("e^x − 1 (MPFR)", lambda a: [d_expm1(a[0])]),
         "f64::ln": ("ln x (MPFR)", lambda a: [d_ln(a[0])]),
@@ -623,6 +767,14 @@ def models(root):
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",
                                                           lambda a: [ext(total_order(a[0])[a[1]])]),
     }
+    # network's clustering and paths (M3c part 1), on a written network or on a generated one.
+    paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
+             "average_clustering_coefficient": "the mean of every node's coefficient, exact",
+             "average_path_length": "Σ hops / pairs over the joined pairs i < j, exact"}
+    for kind, definition in paths.items():
+        for suffix in ("", "(watts_strogatz_with_seed)", "(barabasi_albert_with_seed)"):
+            table[kind + suffix] = (definition, lambda a, f=kind + suffix: e_paths(f, a))
+    return table
 
 
 # Rows that are values, not computations (see the docstring).

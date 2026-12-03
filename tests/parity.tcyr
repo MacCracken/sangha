@@ -1146,6 +1146,89 @@ fn _par_generator(fp, fl): i64 {
     return 1;
 }
 
+# The clustering or path query `kind` (0 clustering, 1 average clustering, 2 shortest path, 3 average path length) on
+# net, its queries from input at; appends each answer. 1, or −1 when a path passes the harness's buffer.
+fn _par_path_queries(net: *SngSocialNetwork, kind, at): i64 {
+    var e: SngError;
+    if (kind == 1) {
+        var t1, v1 = sng_average_clustering_coefficient(net, &e);
+        _par_got_result(t1, v1, &e);
+        return 1;
+    }
+    if (kind == 3) {
+        var t3, v3 = sng_average_path_length(net, &e);
+        _par_got_result(t3, v3, &e);
+        return 1;
+    }
+    var m = _par_in(at);
+    var k = 0;
+    while (k < m) {
+        if (kind == 0) {
+            var t0, v0 = sng_clustering_coefficient(net, _par_in(at + 1 + k), &e);
+            _par_got_result(t0, v0, &e);
+        } else {
+            var t2, v2 = sng_shortest_path(net, _par_in(at + 1 + 2 * k), _par_in(at + 2 + 2 * k), &_par_words, 1024,
+              &e);
+            if (is_err_result(t2) == 1) {
+                if (v2 == SNG_ERR_BUFFER_TOO_SMALL) { return 0 - 1; }
+                _par_got_failure(v2, &e);
+            } elif (v2 == 0) {
+                _par_got_none();
+            } else {
+                _par_got_seq(v2);
+                var j = 0;
+                while (j < v2) {
+                    _par_got_i(_par_words[j]);
+                    j = j + 1;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The query kind of a clustering or path row's name ([np, np + nl)), or −1.
+fn _par_path_kind(np, nl): i64 {
+    if (_par_eq(np, nl, "clustering_coefficient") == 1) { return 0; }
+    if (_par_eq(np, nl, "average_clustering_coefficient") == 1) { return 1; }
+    if (_par_eq(np, nl, "shortest_path") == 1) { return 2; }
+    if (_par_eq(np, nl, "average_path_length") == 1) { return 3; }
+    return 0 - 1;
+}
+
+# A clustering or path row (M3c part 1): on the network written in its inputs, or `kind(generator)` on the network a
+# generator makes from its leading inputs. 0 when fp is no such row.
+fn _par_paths(fp, fl): i64 {
+    var cut = 0;
+    while (cut < fl && load8(fp + cut) != 40) { cut = cut + 1; }
+    var kind = _par_path_kind(fp, cut);
+    if (kind < 0) { return 0; }
+    var net: SngSocialNetwork;
+    var at = 0;
+    var c = SNG_ERR_NONE;
+    if (cut == fl) {
+        at = _par_in_net(0, &net);
+        if (at < 0) {
+            sng_network_drop(&net);
+            return 0 - 1;
+        }
+    } elif (_par_eq(fp + cut, fl - cut, "(watts_strogatz_with_seed)") == 1) {
+        c = sng_watts_strogatz_with_seed(&net, _par_in(0), _par_in(1), _par_f(2), _par_in(3));
+        at = 4;
+    } elif (_par_eq(fp + cut, fl - cut, "(barabasi_albert_with_seed)") == 1) {
+        c = sng_barabasi_albert_with_seed(&net, _par_in(0), _par_in(1), _par_in(2));
+        at = 3;
+    } else {
+        return 0;
+    }
+    var rc = 0 - 1;
+    if (c == SNG_ERR_NONE) { rc = _par_path_queries(&net, kind, at); }
+    sng_network_drop(&net);
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return rc;
+}
+
 # One `network` row.
 fn _par_network(fp, fl): i64 {
     var e: SngError;
@@ -1153,6 +1236,8 @@ fn _par_network(fp, fl): i64 {
     var c = SNG_ERR_NONE;
     var gr = _par_generator(fp, fl);
     if (gr != 0) { return gr; }
+    var pr = _par_paths(fp, fl);
+    if (pr != 0) { return pr; }
     if (_par_eq(fp, fl, "SocialNetwork::new") == 1) {
         if (sng_network_new(&net, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
         _par_got_net(&net);

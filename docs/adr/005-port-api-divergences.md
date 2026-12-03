@@ -204,3 +204,21 @@ usizes (row 5):
 
 Where Rust aborts (a list's growth, the targets' `Vec::with_capacity`), the code is `SNG_ERR_OUT_OF_MEMORY`. The stub
 list and the targets are scratch from the pool, given back on every path.
+
+**Amended 2026-12-03 (M3c part 1): `shortest_path`'s `Option<Vec<usize>>`.** A found path holds at least one node,
+the source, so the length carries 1.1.0's `None`:
+- `sng_shortest_path(net, source, target, out, cap)` returns Ok(the path's length) with the nodes in `out`, or Ok(0)
+  for `None` (rows 2 and 3);
+- a null `out` asks for the length alone, as `degree_distribution`'s does;
+- a shorter `cap` is `SNG_ERR_BUFFER_TOO_SMALL`, with nothing written.
+
+The path is the first shortest one in each list's insertion order (P8). `clustering_coefficient`,
+`average_clustering_coefficient` and `average_path_length` return their f64 in the value-form `Result`. All four
+refuse what 1.1.0 refuses, in its order:
+- a node out of bounds, as a usize;
+- a shape mismatch;
+- a neighbour out of bounds, where 1.1.0 reads it: the node's own list for one coefficient, every list for the
+  average, and a search only when it reaches the list.
+
+Where Rust's `vec!` aborts, the scratch refuses with `SNG_ERR_OUT_OF_MEMORY`. 1.1.0's `u128` path-length sums are two
+words with an unsigned carry, converted by `_sng_u128_f64` (ledger L6).

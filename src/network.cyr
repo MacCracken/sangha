@@ -616,3 +616,447 @@ fn sng_barabasi_albert_with_seed(out: *SngSocialNetwork, n, m, seed, err: *SngEr
 fn sng_barabasi_albert(out: *SngSocialNetwork, n, m, err: *SngError = 0): i64 {
     return sng_barabasi_albert_with_seed(out, n, m, _SNG_DEFAULT_SEED, err);
 }
+
+# ── clustering (M3c part 1) ──────────────────────────────────────────────────────────────
+# 1.1.0's `local_clustering`, both its paths: a node's distinct neighbours (self-loops and parallel edges dropped),
+# then the links among them. Up to _SNG_SMALL_NEIGHBORHOOD (16) entries, neighbours are deduplicated as they are
+# collected and each pair is tested directly against the shorter of the two lists; above that, they are sorted and
+# deduplicated, and each neighbour's list is matched against the later ones by binary search, into a 64-bit mask for
+# k ≤ 64 neighbours, else into a sorted, deduplicated list. The coefficient is links / (k (k − 1) / 2), as f64s.
+
+# The number of set bits of a word.
+#must_use
+#pure
+fn _sng_popcount(w): i64 {
+    var c = 0;
+    while (w != 0) {
+        w = w & (w - 1);
+        c = c + 1;
+    }
+    return c;
+}
+
+# The position of x in the sorted, distinct words p[0, n), or −1 (`binary_search`; for distinct words any correct
+# search gives the one position).
+#must_use
+fn _sng_search(p, n, x): i64 {
+    var lo = 0;
+    var hi = n;
+    while (lo < hi) {
+        var mid = lo + (hi - lo) / 2;
+        var v = load64(p + mid * 8);
+        if (v == x) { return mid; }
+        if (v < x) { lo = mid + 1; } else { hi = mid; }
+    }
+    return 0 - 1;
+}
+
+# Drops adjacent repeats from the n words at p (`dedup`), keeping the first of each run; the new length.
+#must_use
+fn _sng_dedup(p, n): i64 {
+    if (n < 2) { return n; }
+    var o = 1;
+    var i = 1;
+    while (i < n) {
+        var v = load64(p + i * 8);
+        if (v != load64(p + (o - 1) * 8)) {
+            store64(p + o * 8, v);
+            o = o + 1;
+        }
+        i = i + 1;
+    }
+    return o;
+}
+
+# `local_clustering(network, node, neighbors, linked)`: (SNG_ERR_NONE, the coefficient), or (InvalidNetwork, 0.0) for
+# the first neighbour of node's list out of bounds. nb holds at least node's list length in words, and linked the
+# longest list among its neighbours'. The caller has checked node and the shape.
+#must_use
+fn _sng_net_local_clustering(net: *SngSocialNetwork, node, nb, linked, err: *SngError = 0): (i64, f64) {
+    var n = net.node_count;
+    var table = net.edges.table;
+    var data = load64(table + node * 24);
+    var len = load64(table + node * 24 + 8);
+    var small = 0;
+    if (len <= _SNG_SMALL_NEIGHBORHOOD) { small = 1; }
+    var k = 0;
+    var e = 0;
+    while (e < len) {
+        var j = load64(data + e * 16);
+        if (j < 0 || j >= n) { return (_sng_node_out_of_bounds(j, n, err), 0.0); }
+        if (j != node) {
+            var dup = 0;
+            if (small == 1) {
+                var q = 0;
+                while (q < k && dup == 0) {
+                    if (load64(nb + q * 8) == j) { dup = 1; }
+                    q = q + 1;
+                }
+            }
+            if (dup == 0) {
+                store64(nb + k * 8, j);
+                k = k + 1;
+            }
+        }
+        e = e + 1;
+    }
+    if (small == 0) {
+        _sng_sort_i64(nb, k);
+        k = _sng_dedup(nb, k);
+    }
+    if (k < 2) { return (SNG_ERR_NONE, 0.0); }
+    var kf: f64 = f64_from(k);
+    var k1: f64 = kf - 1.0;
+    var pairs: f64 = kf * k1;
+    var possible: f64 = pairs / 2.0;
+    var links = 0;
+    var ia = 0;
+    if (small == 1) {
+        while (ia < k) {
+            var a = load64(nb + ia * 8);
+            var ib = ia + 1;
+            while (ib < k) {
+                var b = load64(nb + ib * 8);
+                var from = a;
+                var to = b;
+                if (load64(table + a * 24 + 8) > load64(table + b * 24 + 8)) {
+                    from = b;
+                    to = a;
+                }
+                var fq = load64(table + from * 24);
+                var fend = fq + load64(table + from * 24 + 8) * 16;
+                while (fq < fend) {
+                    if (load64(fq) == to) {
+                        links = links + 1;
+                        fq = fend;
+                    }
+                    fq = fq + 16;
+                }
+                ib = ib + 1;
+            }
+            ia = ia + 1;
+        }
+    } else {
+        while (ia < k) {
+            var na = load64(nb + ia * 8);
+            var later = nb + (ia + 1) * 8;
+            var count = k - ia - 1;
+            var q2 = load64(table + na * 24);
+            var end = q2 + load64(table + na * 24 + 8) * 16;
+            # The later neighbours are all larger than na, so an entry no larger than na is in none of them: its
+            # search is skipped (it would find nothing).
+            if (k <= 64) {
+                var seen = 0;
+                while (q2 < end) {
+                    var x = load64(q2);
+                    if (x > na) {
+                        var lo = 0;
+                        var hi = count;
+                        while (lo < hi) {
+                            var mid = (lo + hi) >> 1;
+                            var mv = load64(later + mid * 8);
+                            if (mv == x) {
+                                seen = seen | (1 << mid);
+                                lo = hi;
+                            } elif (mv < x) {
+                                lo = mid + 1;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                    }
+                    q2 = q2 + 16;
+                }
+                links = links + _sng_popcount(seen);
+            } else {
+                var lk = 0;
+                while (q2 < end) {
+                    var bb = load64(q2);
+                    if (bb > na && _sng_search(later, count, bb) >= 0) {
+                        store64(linked + lk * 8, bb);
+                        lk = lk + 1;
+                    }
+                    q2 = q2 + 16;
+                }
+                if (lk > 1) {
+                    _sng_sort_i64(linked, lk);
+                    lk = _sng_dedup(linked, lk);
+                }
+                links = links + lk;
+            }
+            ia = ia + 1;
+        }
+    }
+    var lf: f64 = f64_from(links);
+    var c: f64 = lf / possible;
+    return (SNG_ERR_NONE, c);
+}
+
+# `clustering_coefficient(network, node)`: the fraction of node's pairs of distinct neighbours that are themselves
+# linked (self-loops and parallel edges ignored; the adjacency assumed symmetric, as `add_edge` keeps it), 0.0 for
+# fewer than two neighbours. Ok(the coefficient), or Err(InvalidNetwork) for a node out of bounds, then a shape
+# mismatch, then the first neighbour of node's list out of bounds; Err(SNG_ERR_OUT_OF_MEMORY) when the scratch can't be
+# had (Rust aborts); Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+#must_use
+fn sng_clustering_coefficient(net: *SngSocialNetwork, node, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_clustering_coefficient needs a network"));
+    }
+    var n = net.node_count;
+    if (!(node >= 0 && node < n && net.edges.n == n)) {
+        if (_sng_uge(node, n) == 1) { return Err(_sng_node_out_of_bounds(node, n, err)); }
+        var c = _sng_net_check_shape(net, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var table = net.edges.table;
+    var data = load64(table + node * 24);
+    var len = load64(table + node * 24 + 8);
+    # The scratch: the node's list length for the neighbours, the longest neighbour's for the links. A neighbour out
+    # of bounds is refused here, where 1.1.0's first loop refuses it.
+    var most = 0;
+    var e = 0;
+    while (e < len) {
+        var j = load64(data + e * 16);
+        if (j < 0 || j >= n) { return Err(_sng_node_out_of_bounds(j, n, err)); }
+        var lj = load64(table + j * 24 + 8);
+        if (lj > most) { most = lj; }
+        e = e + 1;
+    }
+    if (len < 2) { return Ok(0); }
+    if (len <= _SNG_SMALL_NEIGHBORHOOD) {
+        # The small path needs at most 16 neighbours and no linked list: a stack buffer, no pool claim (M3c's
+        # review: 213 → 163 ns with the pair test written out).
+        var small[128];
+        var sc, sr = _sng_net_local_clustering(net, node, &small, 0, err);
+        if (sc != SNG_ERR_NONE) { return Err(sc); }
+        return Ok(load64(&sr));
+    }
+    var words = _sng_sz_add(len, most);
+    var p, slot = _sng_scratch_take(_sng_sz_mul(words, 8));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var rc, r = _sng_net_local_clustering(net, node, p, p + len * 8, err);
+    _sng_scratch_give(p, slot);
+    if (rc != SNG_ERR_NONE) { return Err(rc); }
+    return Ok(load64(&r));
+}
+
+# `average_clustering_coefficient(network)`: the mean of every node's coefficient, summed from +0.0 node by node then
+# divided by n; 0.0 for no nodes. Ok(the mean), or the first node's refusal (InvalidNetwork for a shape mismatch, then
+# a neighbour out of bounds), Err(SNG_ERR_OUT_OF_MEMORY), or Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+#must_use
+fn sng_average_clustering_coefficient(net: *SngSocialNetwork, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+            "sng_average_clustering_coefficient needs a network"));
+    }
+    var n = net.node_count;
+    if (n == 0) { return Ok(0); }
+    var c = _sng_net_check_shape(net, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var table = net.edges.table;
+    var most = 0;
+    var i = 0;
+    while (i < n) {
+        var len = load64(table + i * 24 + 8);
+        if (len > most) { most = len; }
+        i = i + 1;
+    }
+    var p = 0;
+    var slot = 0 - 1;
+    if (most > 0) {
+        p, slot = _sng_scratch_take(_sng_sz_mul(_sng_sz_mul(most, 2), 8));
+        if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    }
+    var sum: f64 = 0.0;
+    i = 0;
+    while (i < n) {
+        var rc, r = _sng_net_local_clustering(net, i, p, p + most * 8, err);
+        if (rc != SNG_ERR_NONE) {
+            _sng_scratch_give(p, slot);
+            return Err(rc);
+        }
+        sum = sum + r;
+        i = i + 1;
+    }
+    if (most > 0) { _sng_scratch_give(p, slot); }
+    var nf: f64 = _sng_usize_f64(n);
+    var mean: f64 = sum / nf;
+    return Ok(load64(&mean));
+}
+
+# ── BFS: shortest paths and the average path length (M3c part 1) ─────────────────────────
+# Breadth-first from the source, each node's list in insertion order (P8), so the path found is the first of the
+# shortest ones in that order. A neighbour out of bounds is refused when the search reaches it, as 1.1.0 refuses it.
+# The queue is a word per node: each is queued at most once.
+
+# `shortest_path(network, source, target)`: the nodes of the first shortest path from source to target, both included,
+# into the caller's words out[0, cap). Ok(its length, at least 1), Ok(0) when no path exists (1.1.0's None), or
+# Err(SNG_ERR_BUFFER_TOO_SMALL) for a shorter cap (nothing written); a null out asks for the length alone (ADR-005
+# rows 2 and 3, amended at M3c). Err(InvalidNetwork) for source or target out of bounds (the larger named, as
+# usizes), then a shape mismatch, then a neighbour out of bounds the search reaches; Err(SNG_ERR_OUT_OF_MEMORY);
+# Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+#must_use
+fn sng_shortest_path(net: *SngSocialNetwork, source, target, out, cap, err: *SngError = 0): Result {
+    if (net == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shortest_path needs a network")); }
+    var n = net.node_count;
+    if (!(source >= 0 && source < n && target >= 0 && target < n && net.edges.n == n)) {
+        if (_sng_uge(source, n) == 1 || _sng_uge(target, n) == 1) {
+            return Err(_sng_node_out_of_bounds(_sng_umax(source, target), n, err));
+        }
+        var c = _sng_net_check_shape(net, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    if (source == target) {
+        if (out != 0) {
+            if (cap < 1) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+            store64(out, source);
+        }
+        return Ok(1);
+    }
+    var p, slot = _sng_scratch_take(_sng_sz_mul(_sng_sz_mul(n, 2), 8));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var parent = p;
+    var queue = p + n * 8;
+    var i = 0;
+    while (i < n) {
+        store64(parent + i * 8, _SNG_UNREACHED);
+        i = i + 1;
+    }
+    store64(parent + source * 8, source);
+    store64(queue, source);
+    var head = 0;
+    var tail = 1;
+    var table = net.edges.table;
+    while (head < tail) {
+        var current = load64(queue + head * 8);
+        head = head + 1;
+        var q = load64(table + current * 24);
+        var end = q + load64(table + current * 24 + 8) * 16;
+        while (q < end) {
+            var nb = load64(q);
+            if (nb < 0 || nb >= n) {
+                _sng_scratch_give(p, slot);
+                return Err(_sng_node_out_of_bounds(nb, n, err));
+            }
+            if (load64(parent + nb * 8) == _SNG_UNREACHED) {
+                store64(parent + nb * 8, current);
+                if (nb == target) {
+                    var len = 1;
+                    var v = target;
+                    while (v != source) {
+                        v = load64(parent + v * 8);
+                        len = len + 1;
+                    }
+                    if (out != 0) {
+                        if (cap < len) {
+                            _sng_scratch_give(p, slot);
+                            return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL));
+                        }
+                        var at = len - 1;
+                        v = target;
+                        while (at >= 0) {
+                            store64(out + at * 8, v);
+                            v = load64(parent + v * 8);
+                            at = at - 1;
+                        }
+                    }
+                    _sng_scratch_give(p, slot);
+                    return Ok(len);
+                }
+                store64(queue + tail * 8, nb);
+                tail = tail + 1;
+            }
+            q = q + 16;
+        }
+    }
+    _sng_scratch_give(p, slot);
+    return Ok(0);
+}
+
+# `bfs_distances`: hop distances from source into dist (n words, _SNG_UNREACHED where unreached), queue the n words of
+# scratch. SNG_ERR_NONE, or InvalidNetwork for the first neighbour out of bounds the search reaches. The caller has
+# checked the shape.
+#must_use
+fn _sng_net_bfs(net: *SngSocialNetwork, source, dist, queue, err: *SngError = 0): i64 {
+    var n = net.node_count;
+    var table = net.edges.table;
+    var i = 0;
+    while (i < n) {
+        store64(dist + i * 8, _SNG_UNREACHED);
+        i = i + 1;
+    }
+    store64(dist + source * 8, 0);
+    store64(queue, source);
+    var head = 0;
+    var tail = 1;
+    while (head < tail) {
+        var current = load64(queue + head * 8);
+        head = head + 1;
+        var next = load64(dist + current * 8) + 1;
+        var q = load64(table + current * 24);
+        var end = q + load64(table + current * 24 + 8) * 16;
+        while (q < end) {
+            var nb = load64(q);
+            if (nb < 0 || nb >= n) { return _sng_node_out_of_bounds(nb, n, err); }
+            if (load64(dist + nb * 8) == _SNG_UNREACHED) {
+                store64(dist + nb * 8, next);
+                store64(queue + tail * 8, nb);
+                tail = tail + 1;
+            }
+            q = q + 16;
+        }
+    }
+    return SNG_ERR_NONE;
+}
+
+# `average_path_length(network)`: the mean hop distance over the pairs (i, j), i < j, joined by a path, from a
+# breadth-first search out of every node; 0.0 for fewer than 2 nodes or no such pair. The distances and the pair count
+# are summed in u128, as 1.1.0 sums them, each converted to f64, then divided. Ok(the mean), or Err(InvalidNetwork) for
+# a shape mismatch, then a neighbour out of bounds a search reaches; Err(SNG_ERR_OUT_OF_MEMORY);
+# Err(SNG_ERR_COMPUTATION_ERROR) for a null net. O(n (n + E)).
+#must_use
+fn sng_average_path_length(net: *SngSocialNetwork, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_average_path_length needs a network"));
+    }
+    var n = net.node_count;
+    if (n >= 0 && n < 2) { return Ok(0); }
+    var c = _sng_net_check_shape(net, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var p, slot = _sng_scratch_take(_sng_sz_mul(_sng_sz_mul(n, 2), 8));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var dist = p;
+    var queue = p + n * 8;
+    # The u128 sums as two local words each, the carry tested unsigned (M3c's review: 75 → 62 µs against
+    # `_sng_u128_add` through memory).
+    var thi = 0;
+    var tlo = 0;
+    var phi = 0;
+    var plo = 0;
+    var source = 0;
+    while (source < n) {
+        c = _sng_net_bfs(net, source, dist, queue, err);
+        if (c != SNG_ERR_NONE) {
+            _sng_scratch_give(p, slot);
+            return Err(c);
+        }
+        var t = source + 1;
+        while (t < n) {
+            var d = load64(dist + t * 8);
+            if (d != _SNG_UNREACHED) {
+                tlo = tlo + d;
+                if (_sng_uge(tlo, d) == 0) { thi = thi + 1; }
+                plo = plo + 1;
+                if (plo == 0) { phi = phi + 1; }
+            }
+            t = t + 1;
+        }
+        source = source + 1;
+    }
+    _sng_scratch_give(p, slot);
+    if (phi == 0 && plo == 0) { return Ok(0); }
+    var tf: f64 = _sng_u128_f64(thi, tlo);
+    var pf: f64 = _sng_u128_f64(phi, plo);
+    var mean: f64 = tf / pf;
+    return Ok(load64(&mean));
+}

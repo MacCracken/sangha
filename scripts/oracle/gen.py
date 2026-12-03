@@ -64,6 +64,8 @@ Modules (in tests/golden/modules.txt order):
   `watts_strogatz_with_seed`, `barabasi_albert_with_seed` and the unseeded forms, drawn from the Lcg in 1.1.0's
   order: whole networks to 30 nodes, and `fingerprint(…)` rows (the edge count and 1.1.0's test fingerprint) to 10^4
   nodes. 1.1.0's three recorded Barabási-Albert fingerprints, read from its test text, must come out of the model.
+  And (M3c part 1) clustering, transcribed with its two paths, `shortest_path` and `average_path_length` (B; the
+  paths A): 103 networks, each four ways, and `kind(generator)` rows on generated networks to 10^4 nodes.
 """
 import decimal
 import math
@@ -2492,6 +2494,292 @@ def gen_generators(m, t):
                             f"{n}, {k}, {g.f(beta).human}, {seed}")
 
 
+# ── network's clustering and paths (M3c part 1) ──
+
+PATH_SNIPPETS = (
+    "const SMALL_NEIGHBORHOOD: usize = 16;",
+    "let small = adjacency.len() <= SMALL_NEIGHBORHOOD; neighbors.clear(); neighbors.reserve(adjacency.len()); "
+    "for &(j, _) in adjacency { if j >= n { return Err(node_out_of_bounds(j, n)); } "
+    "if j != node && !(small && neighbors.contains(&j)) { neighbors.push(j); } } "
+    "if !small { neighbors.sort_unstable(); neighbors.dedup(); } let k = neighbors.len(); if k < 2 { return Ok(0.0); } "
+    "let possible = k as f64 * (k as f64 - 1.0) / 2.0;",
+    "let (from, to) = if network.edges[a].len() <= network.edges[b].len() { (a, b) } else { (b, a) }; "
+    "if network.edges[from].iter().any(|&(x, _)| x == to) { links += 1; }",
+    "if k <= 64 { let mut seen = 0u64; for &(b, _) in &network.edges[a] { if let Ok(pos) = later.binary_search(&b) { "
+    "seen |= 1 << pos; } } links += seen.count_ones() as usize; } else { linked.clear(); "
+    "for &(b, _) in &network.edges[a] { if later.binary_search(&b).is_ok() { linked.push(b); } } "
+    "if linked.len() > 1 { linked.sort_unstable(); linked.dedup(); } links += linked.len(); } } "
+    "Ok(links as f64 / possible)",
+    "if network.node_count == 0 { return Ok(0.0); } network.check_shape()?; let mut neighbors = Vec::new(); "
+    "let mut linked = Vec::new(); let mut sum = 0.0; for i in 0..network.node_count { "
+    "sum += local_clustering(network, i, &mut neighbors, &mut linked)?; } Ok(sum / network.node_count as f64)",
+    "if source >= n || target >= n { return Err(node_out_of_bounds(source.max(target), n)); } network.check_shape()?; "
+    "if source == target { return Ok(Some(vec![source])); }",
+    "if *slot != UNREACHED { continue; } *slot = current; if neighbor == target {",
+    "let n = network.node_count; if n < 2 { return Ok(0.0); } network.check_shape()?;",
+    "for &d in dist.iter().skip(source + 1).filter(|&&d| d != UNREACHED) { total_dist += d as u128; pair_count += 1; }",
+    "if pair_count == 0 { Ok(0.0) } else { Ok(total_dist as f64 / pair_count as f64) }",
+)
+
+
+def net_local_clustering(t, net, node):
+    """`local_clustering`, both paths, the coefficient as 1.1.0 computes it."""
+    n = net.node_count
+    adj = net.edges[node]
+    small = len(adj) <= 16
+    nb = []
+    for j, _ in adj:
+        if j >= n:
+            net_oob(t, j, n)
+        if j != node and not (small and j in nb):
+            nb.append(j)
+    if not small:
+        nb = sorted(set(nb))
+    k = len(nb)
+    if k < 2:
+        return 0.0
+    possible = float(k) * (float(k) - 1.0) / 2.0
+    links = 0
+    if small:
+        for ia, a in enumerate(nb):
+            for b in nb[ia + 1:]:
+                fr, to = (a, b) if len(net.edges[a]) <= len(net.edges[b]) else (b, a)
+                if any(x == to for x, _ in net.edges[fr]):
+                    links += 1
+        return float(links) / possible
+    for ia, a in enumerate(nb):
+        later = nb[ia + 1:]
+        if k <= 64:
+            seen = 0
+            for b, _ in net.edges[a]:
+                if b in later:
+                    seen |= 1 << later.index(b)
+            links += bin(seen).count("1")
+        else:
+            links += len(sorted(set(b for b, _ in net.edges[a] if b in later)))
+    return float(links) / possible
+
+
+def net_clustering(t, net, node):
+    if node >= net.node_count:
+        net_oob(t, node, net.node_count)
+    net_check_shape(t, net)
+    return net_local_clustering(t, net, node)
+
+
+def net_average_clustering(t, net):
+    if net.node_count == 0:
+        return 0.0
+    net_check_shape(t, net)
+    total = 0.0
+    for i in range(net.node_count):
+        total += net_local_clustering(t, net, i)
+    return total / float(net.node_count)
+
+
+def net_bfs_order(t, net, source):
+    """Breadth-first from source, each list in order: (parent, dist) of the reached nodes; Fail at the first neighbour
+    out of bounds the search reaches."""
+    from collections import deque
+    n = net.node_count
+    dist = {source: 0}
+    queue = deque([source])
+    while queue:
+        cur = queue.popleft()
+        for nb, _ in net.edges[cur]:
+            if nb >= n:
+                net_oob(t, nb, n)
+            if nb not in dist:
+                dist[nb] = dist[cur] + 1
+                queue.append(nb)
+    return dist
+
+
+def net_shortest_path(t, net, s, tg):
+    from collections import deque
+    n = net.node_count
+    if s >= n or tg >= n:
+        net_oob(t, max(s, tg), n)
+    net_check_shape(t, net)
+    if s == tg:
+        return [s]
+    parent = {s: s}
+    queue = deque([s])
+    while queue:
+        cur = queue.popleft()
+        for nb, _ in net.edges[cur]:
+            if nb >= n:
+                net_oob(t, nb, n)
+            if nb in parent:
+                continue
+            parent[nb] = cur
+            if nb == tg:
+                path = [tg]
+                while path[-1] != s:
+                    path.append(parent[path[-1]])
+                return path[::-1]
+            queue.append(nb)
+    return None
+
+
+def net_average_path_length(t, net):
+    n = net.node_count
+    if n < 2:
+        return 0.0
+    net_check_shape(t, net)
+    total = pairs = 0
+    for s in range(n):
+        dist = net_bfs_order(t, net, s)
+        for v in range(s + 1, n):
+            if v in dist:
+                total += dist[v]
+                pairs += 1
+    return 0.0 if pairs == 0 else float(total) / float(pairs)
+
+
+def paths_outs(t, net, kind, queries):
+    """The outputs of one clustering or path row: per query its value or refusal."""
+    outs = []
+    for q in queries:
+        try:
+            if kind == "clustering_coefficient":
+                outs.append(g.f(net_clustering(t, net, q)))
+            elif kind == "shortest_path":
+                p = net_shortest_path(t, net, q[0], q[1])
+                outs += [g.NONE] if p is None else [g.v(len(p))] + [g.i(x) for x in p]
+            elif kind == "average_clustering_coefficient":
+                outs.append(g.f(net_average_clustering(t, net)))
+            else:
+                outs.append(g.f(net_average_path_length(t, net)))
+        except Fail as f:
+            outs += f.toks
+    return outs
+
+
+PATH_CLASS = {"clustering_coefficient": "B", "average_clustering_coefficient": "B", "shortest_path": "A",
+              "average_path_length": "B"}
+
+
+def paths_queries(net, rng):
+    """Nodes to cluster and pairs to join: every node of a small network, else the first, the last, a few at random
+    and past the end; pairs among them, a node with itself, usize::MAX."""
+    nc = net.node_count
+    if nc == 0 or nc >= 1 << 63:
+        nodes = [0, U64_MAX]
+    elif nc <= 8:
+        nodes = list(range(nc)) + [nc]
+    else:
+        nodes = sorted(set([0, nc - 1] + [rng.int(0, nc - 1) for _ in range(5)])) + [nc]
+    inside = [x for x in nodes if x < nc] or [0]
+    pairs = [(inside[0], inside[-1]), (inside[-1], inside[0]), (inside[0], inside[0])]
+    for _ in range(3):
+        pairs.append((rng.choice(inside), rng.choice(inside)))
+    pairs.append((inside[0], (nc + 1) & U64_MAX))
+    pairs.append((U64_MAX, inside[0]))
+    return nodes, list(dict.fromkeys(pairs))
+
+
+def paths_rows(m, t, net, rng, label):
+    tk = net_toks(net)
+    lab = net_label(net)
+    nodes, pairs = paths_queries(net, rng)
+    for kind, ins, queries in (
+            ("clustering_coefficient", [g.v(len(nodes))] + [g.i(i64(x)) for x in nodes], nodes),
+            ("average_clustering_coefficient", [], [None]),
+            ("shortest_path", [g.v(len(pairs))] + [g.i(i64(x)) for p in pairs for x in p], pairs),
+            ("average_path_length", [], [None])):
+        outs = paths_outs(t, net, kind, queries)
+        m.row(kind, PATH_CLASS[kind], tk + ins, outs,
+              text=f"{kind}({lab}, {len(queries)} queries) -> [{len(outs)} tokens] [{label}]")
+
+
+def clustering_nets(t):
+    """1.1.0's clustering tests' networks, hubs either side of the small path's 16 and the mask's 64, one-way links
+    among a hub's neighbours (the paths test different directions), and the paths tests' networks."""
+    out = []
+
+    def build(label, n, edges):
+        net = net_new(n)
+        for a, b, w in edges:
+            net_add_edge(t, net, a, b, w)
+        out.append((label, net))
+        return net
+    ring = [(0, i, 1.0) for i in range(1, 101)]
+    for i in range(1, 101):
+        nxt = 1 if i == 100 else i + 1
+        ring += [(i, nxt, 1.0), (i, nxt, 1.0)]
+    build("test_clustering_large_neighborhood_with_parallel_edges", 101, ring)
+    build("test_clustering_small_and_large_paths_agree, 20", 21,
+          [(0, i, 1.0) for i in range(1, 21)] + [(i, i + 1, 1.0) for i in range(1, 21, 2)])
+    build("test_clustering_small_and_large_paths_agree, 12", 13,
+          [(0, i, 1.0) for i in range(1, 13)] + [(i, i + 1, 1.0) for i in range(1, 13, 2) for _ in range(2)])
+    for k in (15, 16, 17, 63, 64, 65, 66):
+        edges = [(0, i, 0.5) for i in range(1, k + 1)] + [(i, i + 3, 1.0) for i in range(1, k - 2, 2)]
+        edges += [(0, 1, 0.5), (0, 0, 1.0), (2, 5, 1.0)]
+        net = build(f"hub of {k}", k + 1, edges)
+        one_way = net.copy()
+        for i in range(1, k - 4, 4):
+            one_way.edges[i].append((i + 4, 1.0))
+            one_way.edges[i + 2] = [e for e in one_way.edges[i + 2] if e[0] != i + 5]
+        out.append((f"hub of {k}, one-way links", one_way))
+    build("test_average_path_length_line", 4, [(0, 1, 1.0), (1, 2, 1.0), (2, 3, 1.0)])
+    build("test_average_path_length_disconnected", 4, [(0, 1, 1.0), (2, 3, 1.0)])
+    build("test_shortest_path_takes_shortcut", 6, [(i, (i + 1) % 6, 1.0) for i in range(6)])
+    build("two triangles and an isolate", 7, [(0, 1, 1.0), (1, 2, 1.0), (2, 0, 1.0), (3, 4, 1.0), (4, 5, 1.0),
+                                               (5, 3, 1.0)])
+    build("grid 4x4", 16, [(r * 4 + c, r * 4 + c + 1, 1.0) for r in range(4) for c in range(3)] +
+          [(r * 4 + c, r * 4 + c + 4, 1.0) for r in range(3) for c in range(4)])
+    return out
+
+
+def gen_paths(m, t, nets, rng):
+    for snippet in PATH_SNIPPETS:
+        rustsrc.require("network", snippet)
+    chosen = [(label, net) for label, net in nets if not label.startswith("seeded")]
+    seeded = [(label, net) for label, net in nets if label.startswith("seeded")]
+    chosen += seeded[::3]
+    chosen += clustering_nets(t)
+    for label, net in chosen:
+        paths_rows(m, t, net, rng, label)
+    # Generated networks, named by their generator's arguments: the benchmarks' inputs and 1.1.0's tests' calls, then
+    # larger ones (hubs past 64 neighbours, a 10^4-node network's paths).
+    specs = [
+        ("watts_strogatz_with_seed", (50, 4, 0.0, 42), ["clustering_coefficient"], [0, 1, 25, 49]),
+        ("watts_strogatz_with_seed", (20, 4, 0.0, 42), ["average_clustering_coefficient", "average_path_length"], None),
+        ("watts_strogatz_with_seed", (50, 4, 0.3, 42), ["average_path_length", "average_clustering_coefficient"], None),
+        ("watts_strogatz_with_seed", (100, 4, 0.3, 42), ["shortest_path"], [(0, 50), (50, 0), (3, 97), (99, 1)]),
+        ("watts_strogatz_with_seed", (1000, 10, 0.1, 42), ["average_clustering_coefficient", "average_path_length"],
+         None),
+        ("watts_strogatz_with_seed", (300, 70, 0.2, 5), ["average_clustering_coefficient", "clustering_coefficient"],
+         [0, 150, 299]),
+        ("watts_strogatz_with_seed", (100, 98, 1.0, 3), ["average_clustering_coefficient", "average_path_length"],
+         None),
+        ("barabasi_albert_with_seed", (500, 3, 42), ["average_clustering_coefficient", "clustering_coefficient"],
+         [0, 1, 2, 3, 4, 250, 499]),
+        ("barabasi_albert_with_seed", (120, 3, 9), ["average_clustering_coefficient"], None),
+        ("barabasi_albert_with_seed", (100, 3, 42), ["average_path_length"], None),
+        ("barabasi_albert_with_seed", (20, 1, 42), ["shortest_path"], [(0, v) for v in range(1, 20)]),
+        ("barabasi_albert_with_seed", (1000, 1, 42), ["average_path_length", "average_clustering_coefficient"], None),
+        ("barabasi_albert_with_seed", (2000, 10, 7), ["average_clustering_coefficient", "clustering_coefficient"],
+         [0, 1, 2, 10, 1999]),
+        ("barabasi_albert_with_seed", (10000, 3, 42), ["shortest_path"], [(0, 9999), (9999, 5000), (17, 4242)]),
+    ]
+    for gen_fn, args, kinds, queries in specs:
+        net = gen_ws(t, *args) if gen_fn.startswith("watts") else gen_ba(t, *args)
+        arg_toks = [g.i(args[0]), g.i(args[1])] + ([g.f(args[2]), g.i(args[3])] if gen_fn.startswith("watts")
+                                                   else [g.i(args[2])])
+        for kind in kinds:
+            if kind == "clustering_coefficient":
+                q, ins = queries, [g.v(len(queries))] + [g.i(x) for x in queries]
+            elif kind == "shortest_path":
+                q, ins = queries, [g.v(len(queries))] + [g.i(x) for p in queries for x in p]
+            else:
+                q, ins = [None], []
+            outs = paths_outs(t, net, kind, q)
+            m.row(f"{kind}({gen_fn})", PATH_CLASS[kind], arg_toks + ins, outs,
+                  text=f"{kind}({gen_fn}{args}, {len(q)} queries) -> {g.human_list(outs[:12])}")
+
+
 def gen_network():
     m = g.Module("network")
     t = dict(error_templates())
@@ -2634,6 +2922,7 @@ def gen_network():
             outs = f.toks
         m.row("SocialNetwork::from_json", "A", [g.sb(raw)], outs)
     gen_generators(m, t)
+    gen_paths(m, t, nets, Rng(0x70617468))       # "path"
     return m
 
 

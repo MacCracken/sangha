@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 166 ported; 30 at M3c, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 188 ported; 8 at M3c part 2, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -20,12 +20,12 @@
 | `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
-| `src/network.rs` | 62 | 34 | 0 | 28 (M3c) |
+| `src/network.rs` | 62 | 54 | 0 | 8 (M3c part 2) |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 5 | 0 | 2 (M3c), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **166** | **0** | |
+| `tests/integration.rs` | 14 | 7 | 0 | 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **188** | **0** | |
 
 ## Where each is ported
 
@@ -117,13 +117,26 @@
 | `src/network.rs` `test_add_edge` | `tests/network.tcyr` `test_add_edge` |
 | `src/network.rs` `test_add_edge_out_of_bounds` | `tests/network.tcyr` `test_add_edge_out_of_bounds` |
 | `src/network.rs` `test_add_edge_rejects_non_finite_weight` | `tests/network.tcyr` `test_add_edge_rejects_non_finite_weight` |
+| `src/network.rs` `test_average_clustering_empty` | `tests/network.tcyr` `test_average_clustering_empty` |
+| `src/network.rs` `test_average_clustering_matches_per_node` | `tests/network.tcyr` `test_average_clustering_matches_per_node` |
+| `src/network.rs` `test_average_path_length_complete` | `tests/network.tcyr` `test_average_path_length_complete` |
+| `src/network.rs` `test_average_path_length_disconnected` | `tests/network.tcyr` `test_average_path_length_disconnected` |
+| `src/network.rs` `test_average_path_length_line` | `tests/network.tcyr` `test_average_path_length_line` |
 | `src/network.rs` `test_barabasi_albert_deterministic` | `tests/network.tcyr` `test_barabasi_albert_deterministic` |
 | `src/network.rs` `test_barabasi_albert_different_seeds` | `tests/network.tcyr` `test_barabasi_albert_different_seeds` |
 | `src/network.rs` `test_barabasi_albert_edge_count` | `tests/network.tcyr` `test_barabasi_albert_edge_count` |
 | `src/network.rs` `test_barabasi_albert_invalid_params` | `tests/network.tcyr` `test_barabasi_albert_invalid_params` |
+| `src/network.rs` `test_barabasi_albert_m1_is_a_tree` | `tests/network.tcyr` `test_barabasi_albert_m1_is_a_tree` |
 | `src/network.rs` `test_barabasi_albert_node_count` | `tests/network.tcyr` `test_barabasi_albert_node_count` |
 | `src/network.rs` `test_barabasi_albert_power_law` | `tests/network.tcyr` `test_barabasi_albert_power_law` |
 | `src/network.rs` `test_barabasi_albert_seeded_output_unchanged_from_1_0` | `tests/network.tcyr` `test_barabasi_albert_seeded_output_unchanged_from_1_0` |
+| `src/network.rs` `test_clustering_coefficient_complete` | `tests/network.tcyr` `test_clustering_coefficient_complete` |
+| `src/network.rs` `test_clustering_coefficient_isolated` | `tests/network.tcyr` `test_clustering_coefficient_isolated` |
+| `src/network.rs` `test_clustering_coefficient_out_of_bounds` | `tests/network.tcyr` `test_clustering_coefficient_out_of_bounds` |
+| `src/network.rs` `test_clustering_ignores_self_loops_and_parallel_edges` | `tests/network.tcyr` `test_clustering_ignores_self_loops_and_parallel_edges` |
+| `src/network.rs` `test_clustering_large_neighborhood_with_parallel_edges` | `tests/network.tcyr` `test_clustering_large_neighborhood_with_parallel_edges` |
+| `src/network.rs` `test_clustering_small_and_large_paths_agree` | `tests/network.tcyr` `test_clustering_small_and_large_paths_agree` |
+| `src/network.rs` `test_clustering_star_hub_is_zero` | `tests/network.tcyr` `test_clustering_star_hub_is_zero` |
 | `src/network.rs` `test_degree_distribution` | `tests/network.tcyr` `test_degree_distribution` |
 | `src/network.rs` `test_degree_distribution_empty` | `tests/network.tcyr` `test_degree_distribution_empty` |
 | `src/network.rs` `test_degree_out_of_bounds` | `tests/network.tcyr` `test_degree_out_of_bounds` |
@@ -136,6 +149,13 @@
 | `src/network.rs` `test_network_deserialize_rejects_malformed` | `tests/network.tcyr` `test_network_deserialize_rejects_malformed` |
 | `src/network.rs` `test_network_serde_roundtrip` | `tests/network.tcyr` `test_network_serde_roundtrip` |
 | `src/network.rs` `test_self_loop_edge_count` | `tests/network.tcyr` `test_self_loop_edge_count` |
+| `src/network.rs` `test_shortest_path_direct` | `tests/network.tcyr` `test_shortest_path_direct` |
+| `src/network.rs` `test_shortest_path_indirect` | `tests/network.tcyr` `test_shortest_path_indirect` |
+| `src/network.rs` `test_shortest_path_no_path` | `tests/network.tcyr` `test_shortest_path_no_path` |
+| `src/network.rs` `test_shortest_path_out_of_bounds` | `tests/network.tcyr` `test_shortest_path_out_of_bounds` |
+| `src/network.rs` `test_shortest_path_self` | `tests/network.tcyr` `test_shortest_path_self` |
+| `src/network.rs` `test_shortest_path_takes_shortcut` | `tests/network.tcyr` `test_shortest_path_takes_shortcut` |
+| `src/network.rs` `test_watts_strogatz_clustering` | `tests/network.tcyr` `test_watts_strogatz_clustering` |
 | `src/network.rs` `test_watts_strogatz_different_seeds_differ` | `tests/network.tcyr` `test_watts_strogatz_different_seeds_differ` |
 | `src/network.rs` `test_watts_strogatz_error_k_ge_n` | `tests/network.tcyr` `test_watts_strogatz_error_k_ge_n` |
 | `src/network.rs` `test_watts_strogatz_error_odd_k` | `tests/network.tcyr` `test_watts_strogatz_error_odd_k` |
@@ -192,8 +212,10 @@
 | `src/population.rs` `test_sir_trajectory_huge_steps_is_error_not_panic` | `tests/population.tcyr` `test_sir_trajectory_huge_steps_is_error_not_panic` |
 | `src/population.rs` `test_sir_trajectory_length` | `tests/population.tcyr` `test_sir_trajectory_length` |
 | `src/population.rs` `test_sir_trajectory_validates_initial_state` | `tests/population.tcyr` `test_sir_trajectory_validates_initial_state` |
+| `tests/integration.rs` `test_barabasi_albert_small_world_property` | `tests/network.tcyr` `test_barabasi_albert_small_world_property` |
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
 | `tests/integration.rs` `test_prisoners_dilemma_nash` | `tests/game_theory.tcyr` `test_prisoners_dilemma_nash` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |
+| `tests/integration.rs` `test_watts_strogatz_regular_lattice_clustering` | `tests/network.tcyr` `test_watts_strogatz_regular_lattice_clustering` |

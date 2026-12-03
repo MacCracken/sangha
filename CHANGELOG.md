@@ -220,6 +220,32 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - Every generated weight is 1, on the documented number of edges, in the accuracy report (54 functions).
   - The Rust twins, at load 7: `barabasi_albert_100_3` 21.4 µs (Rust 6.66), `watts_strogatz_1000_10` 291 µs
     (112), and `density_100`, now on `watts_strogatz(100, 4, 0.3)`, 826 ns (225).
+- M3c part 1: `network`'s clustering and paths.
+  - `sng_clustering_coefficient` and `sng_average_clustering_coefficient` follow 1.1.0's two paths: up to 16 entries,
+    neighbours deduplicated as they are collected and each pair tested; past that, sorted, with a 64-bit mask to
+    k = 64 and a sorted list beyond.
+  - `sng_shortest_path` returns the first shortest path in each list's insertion order into a caller buffer:
+    Ok(length), Ok(0) for 1.1.0's `None`, and a null `out` asks for the length.
+  - `sng_average_path_length` sums in two-word u128s, converted by `_sng_u128_f64` (ledger L6's note, which also
+    covers M3a's `_sng_usize_f64`).
+  - Neighbours out of bounds are refused where 1.1.0 reads them
+    ([ADR-005](docs/adr/005-port-api-divergences.md) amended).
+  - The golden `network` module gains 434 rows, agreed by both models, which replay on four targets at 0 ulp:
+    - 103 networks, each clustered node by node, averaged, joined pair by pair, and averaged by path length;
+    - hubs either side of 16 and 64 neighbours, with one-way links among them;
+    - 1.1.0's tests' networks;
+    - the benchmarks' and tests' generated networks, to 10⁴ nodes.
+  - validate.py states clustering as a definition (who asks whom whether a pair is linked) and searches level by
+    level.
+  - 20 of network.rs's tests and both remaining integration tests are ported (188 of 425 in all). The port's own
+    tests cover the malformed networks' order of refusals, the path buffer, the u128 conversion's ties and every
+    scratch claim refused.
+  - The accuracy report (63 functions): every single coefficient and path length is correctly rounded.
+    `average_clustering_coefficient` sums rounded coefficients, up to 91.5 ulp from the exact mean on
+    Barabási-Albert(2000, 10); that goes on the roadmap with 1.1.0's other sums.
+  - The Rust twins, at load 3.4–4.0: `clustering_coefficient` 156 ns (Rust 36.8), `average_clustering_ba_500`
+    310 µs (84.4), `shortest_path_100` 1.46 µs (532 ns), `average_path_length_50` 59.1 µs (14.5). Re-measured at the
+    same load, M3b's are `barabasi_albert_100_3` 19.8 µs, `watts_strogatz_1000_10` 275 µs and `density_100` 748 ns.
 
 ### Changed
 
@@ -227,6 +253,11 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M3c part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
+  - the small clustering path uses a stack buffer and tests each pair inline, with no pool claim (213 → 163 ns);
+  - the large path searches inline and skips the entries no larger than the neighbour, which no later neighbour can
+    be (379 → 327 µs on Barabási-Albert(500, 3));
+  - the path-length sums keep their u128 words in locals (75 → 62 µs).
 - M3b's review, interleaved and pinned, every golden row unchanged
   ([ADR-008](docs/adr/008-adjacency-pool-and-ownership.md) amended):
   - The counted allocator adds plainly until the stdlib arms `_threads_active`, as the stdlib's own allocators skip

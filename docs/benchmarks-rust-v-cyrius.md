@@ -36,9 +36,14 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   - Lorenz and the equilibria write into one caller buffer, where 1.1.0 allocates a `Vec` on each call.
   - The Cyrius-only `game_theory/ipd_tft_vs_defect_1000` plays 1,000 rounds in 18.7 µs, 19 ns a round for two
     indirect calls and their checks. 1.1.0 has no IPD benchmark.
-  - § The network twins (M3b, 2026-12-03) were measured at load 7, the lowest of three pinned runs. At that load
-    M3a's Cyrius-only rows ran 10–12 % above their load-3.5 figures, so these are likely high by as much; they are
-    re-measured at M3's milestone-end review.
+  - § The network twins (M3c part 1, 2026-12-03): the lowest of three pinned runs at load 3.4–4.0, within 1 % of each
+    other. M3b had taken its generators at load 7 (`barabasi_albert_100_3` 21.4 µs, `watts_strogatz_1000_10` 291 µs,
+    `density_100` 826 ns), about 8 % high. M3's milestone-end review re-measures them all with betweenness.
+    - M3c part 1's review: the small clustering path takes a stack buffer and tests its pairs inline, with no pool
+      claim (213 → 163 ns, interleaved). The large path searches inline, skipping the entries no larger than the
+      neighbour, which no later one can be (379 → 327 µs on the 500-node network). The path-length sums keep their
+      u128 words in locals (75 → 62 µs). `shortest_path` writes into one caller buffer where 1.1.0 allocates a
+      `Vec` per call.
     - `network/density_100` now runs on its real input, `watts_strogatz(100, 4, 0.3)`. M3a timed it at 770 ns, load
       3.5, on the β = 0 lattice, which has the same 100 lists and 400 entries. `edge_count` steps a pointer through
       each list (M3a's review: 823 → 704 ns on its own).
@@ -56,14 +61,14 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `population/sir_step` | 7.84 ns | B | 51 ns | 6.5× |
 | `population/logistic_growth` | 3.46 ns | A | 22 ns | 6.4× |
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | 28 ns | 1.3× |
-| `network/clustering_coefficient` | 36.8 ns | B | — | — |
-| `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
-| `network/density_100` | 225 ns | A | 826 ns § | 3.7× |
-| `network/shortest_path_100` | 532 ns | B | — | — |
-| `network/average_path_length_50` | 14.5 µs | A | — | — |
+| `network/clustering_coefficient` | 36.8 ns | B | 156 ns § | 4.2× |
+| `network/average_clustering_ba_500` | 84.4 µs | A | 310 µs § | 3.7× |
+| `network/density_100` | 225 ns | A | 748 ns § | 3.3× |
+| `network/shortest_path_100` | 532 ns | B | 1.46 µs § | 2.7× |
+| `network/average_path_length_50` | 14.5 µs | A | 59.1 µs § | 4.1× |
 | `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
-| `network/barabasi_albert_100_3` | 6.66 µs | A | 21.4 µs § | 3.2× |
-| `network/watts_strogatz_1000_10` | 112 µs | A | 291 µs § | 2.6× |
+| `network/barabasi_albert_100_3` | 6.66 µs | A | 19.8 µs § | 3.0× |
+| `network/watts_strogatz_1000_10` | 112 µs | A | 275 µs § | 2.5× |
 | `opinion/deffuant_interaction` | 7.28 ns | A | 20 ns | 2.7× |
 | `opinion/echo_chamber_index_100` | 156 ns | A | 739 ns | 4.7× |
 | `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |
@@ -150,7 +155,7 @@ in M3b.
 
 | Benchmark | Cyrius 2.0.0 | Notes |
 |---|---|---|
-| `network/build_lattice_1000_10` | 411 µs | `new(1000)` and 5,000 `add_edge` (each node to its 5 clockwise neighbours, every list grown from empty to 10), then `drop`: 82 ns an edge, of which about 36 is allocation. Before the review's in-place pushes, 576 µs |
+| `network/build_lattice_1000_10` | 356 µs | `new(1000)` and 5,000 `add_edge` (each node to its 5 clockwise neighbours, every list grown from empty to 10), then `drop`: 71 ns an edge. Before M3a's review's in-place pushes, 576 µs; at M3a, 411 µs; M3b's plain allocation counters and written-out pushes took it to 356 µs (M3c part 1, load 3.4–4.0) |
 | `network/to_json_100` | 205 µs | the 100-node, k = 4 lattice (400 entries) as serde_json writes it: 3,788 bytes, every weight through fmtf's exact printer |
 | `network/from_json_100` | 381 µs | the same document read back and validated: the pre-pass (61 µs), bayan's parse (about 275 µs; a bayan addendum drafted), the network built and validated (about 45 µs). Before the review sized the arena to parse once, 608 µs |
 | `network/degree_distribution_100` | 418 ns | the lattice's distribution into a caller buffer: two passes over the 100 lists |

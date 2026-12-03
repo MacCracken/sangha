@@ -1373,3 +1373,102 @@ M3's milestone-end review, measured with the M3c functions that walk the lists.
 - coverage is 69 of 69 public functions;
 - surface parity, the ledgers (166 of 425 Rust tests; 12 upstream rows), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 21. M3c part 1: clustering and paths (2026-12-03)
+
+M3c is split in two by size: this part ports clustering, the BFS paths and the average path length; part 2,
+betweenness, completes M3.
+
+**Clustering, both paths.** `_sng_net_local_clustering` transcribes 1.1.0's `local_clustering`:
+- up to 16 entries, the distinct neighbours are collected in list order, deduplicated as they come, and each pair is
+  tested against the shorter list (the first collected on a tie);
+- past 16, they are sorted (the sort's `_sng_sort_i64`) and deduplicated, and each neighbour's list is matched
+  against the later neighbours by binary search: into a 64-bit mask for k ≤ 64 (the mask's `count_ones` is
+  `_sng_popcount`), else into a list sorted and deduplicated in turn.
+
+`possible` is `k as f64 * (k as f64 - 1.0) / 2.0`, in 1.1.0's operations. For a one-way adjacency the two paths can
+count a pair differently: the small one asks the endpoint with the shorter list, the large one the smaller index.
+The rows hold one-way hubs of 15, 16, 17, 63, 64, 65 and 66 neighbours to pin both rules.
+
+**The paths.** `shortest_path` and `average_path_length` search breadth first, each list in insertion order, so the
+path is the first of the shortest ones (P8). Each node is queued once, so the queue is a word per node. A neighbour
+out of bounds is refused when the search reaches it, as 1.1.0's `get_mut(…).ok_or_else` refuses it: a malformed list
+the search never reaches is no error. A found path holds at least the source, so `Ok(0)` is 1.1.0's `None` (ADR-005
+amended). The path-length sums are 1.1.0's `u128`s: two words, the carry tested unsigned, converted by probe 5's
+`_sng_u128_f64`. That conversion is now in `src/math.cyr` with ledger L6's note, which also covers M3a's
+`_sng_usize_f64`. Tests pin its ties: 2⁶⁴ + 2¹¹ to even, 2⁶⁴ + 2¹¹ + 1 up, 2¹²⁸ − 1 to 2¹²⁸, 2¹⁰⁰ + 2⁴⁷.
+
+**Golden rows: 434 more in `network`** (3,783 in all), both models in agreement:
+- **103 networks, each four ways:**
+  - `clustering_coefficient` (B): every node of a small network, or the first, the last, five at random, and past
+    the end;
+  - `average_clustering_coefficient` (B);
+  - `shortest_path` (A): eight pairs, among them a node with itself, both directions, and bounds past the end and at
+    usize::MAX;
+  - `average_path_length` (B).
+
+  The networks are M3a's (1.1.0's tests', complete graphs, stars, paths, rings, the special weights, the 100-spoke
+  hub and the 14 malformed ones) with a third of its seeded ones, and:
+  - 1.1.0's clustering tests' networks: the 100-spoke hub over a doubled ring, the 20- and 12-spoke hubs;
+  - hubs of 15, 16, 17, 63, 64, 65 and 66 neighbours with parallel edges and self-loops, and their one-way variants;
+  - the paths tests' networks, two triangles and an isolate, and a 4×4 grid.
+- **22 rows on generated networks** (`kind(generator)`, the generator's arguments first):
+  - the benchmarks' inputs: WS(50, 4, 0) node 0, BA(500, 3, 42), WS(100, 4, 0.3) from 0 to 50, WS(50, 4, 0.3);
+  - 1.1.0's tests' calls: WS(20, 4, 0), BA(120, 3, 9), BA(100, 3, 42), and BA(20, 1, 42) from 0 to every node;
+  - larger ones: WS(1000, 10, 0.1), WS(300, 70, 0.2) (every list past the mask's 64), WS(100, 98, 1),
+    BA(1000, 1, 42), BA(2000, 10, 7), and three paths across BA(10⁴, 3, 42).
+
+The two models differ:
+- gen.py transcribes the loops;
+- validate.py states clustering as a definition (the distinct in-bound neighbours; who asks whom whether a pair is
+  linked) and searches level by level, which visits in the same order. Its neighbour sets are built once per network,
+  so the whole check stays at 17 s.
+
+All 434 rows replay on four targets at 0 ulp.
+
+**Accuracy.** Each coefficient is the exact rational links / (k(k − 1)/2) correctly rounded (at most 0.498 ulp), and
+each average path length the exact rational hops / pairs (at most 0.491). The average clustering coefficient sums
+rounded coefficients, as 1.1.0 does: 16 of 88 written networks and 7 of 9 generated ones are not correctly rounded,
+up to 91.5 ulp on BA(2000, 10, 7). That goes on the roadmap with 1.1.0's other sums. exact.py builds generated
+networks with its own compact generators.
+
+**Tests:** 20 of network.rs's tests and both remaining integration tests are ported (`tests/network.tcyr`, 419
+assertions). The port's own tests cover:
+- the malformed networks' order of refusals: a neighbour out of bounds where 1.1.0 reads it and nowhere else;
+- the path buffer: the length query, a short buffer, `None`, the source alone;
+- the u128 conversion's ties, and the carry;
+- every scratch claim of the four functions refused in turn.
+
+**The review.** Interleaved A/Bs pinned to one core, three runs each, every golden row unchanged:
+
+| Change | Measure |
+|---|---|
+| the small clustering path takes a 128-byte stack buffer, not a pool claim, and tests each pair in place | 213 → 163 ns |
+| the large path's binary search inline, an entry no larger than the neighbour skipped (no later neighbour can be it) | 379 → 349 µs, then 327 |
+| the u128 sums' words in locals, not through `_sng_u128_add` and memory | 75 → 62 µs |
+
+**The twins** at load 3.4–4.0, the lowest of three pinned runs, within 1 %:
+
+| Twin | Cyrius | Rust | Ratio |
+|---|---|---|---|
+| `clustering_coefficient` | 156 ns | 36.8 ns | 4.2× |
+| `average_clustering_ba_500` | 310 µs | 84.4 µs | 3.7× |
+| `shortest_path_100` | 1.46 µs | 532 ns | 2.7× |
+| `average_path_length_50` | 59.1 µs | 14.5 µs | 4.1× |
+| `watts_strogatz_1000_10` | 275 µs | 112 µs | 2.5× |
+| `barabasi_albert_100_3` | 19.8 µs | 6.66 µs | 3.0× |
+| `density_100` | 748 ns | 225 ns | 3.3× |
+
+M3b's three were re-measured in the same runs, about 8 % below their load-7 readings.
+
+**Surface.** 20 of network.rs's 21 public items are mapped; `betweenness_centrality` waits for part 2.
+
+**Gates:** all steps exit 0 in 344 s, at load 5–8:
+- the fifteen test files pass on four targets, with one parity summary line on all four (54,077 ok, 12 accepted);
+- coverage is 73 of 73 public functions;
+- surface parity, the ledgers (188 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.
+
+The run before it failed one step: under wine, the scaffold's smoke test (`tests/sangha.tcyr`, two asserts) exited 0
+with no summary on stdout. Rerun alone it passed five times in five, so it reads as the emulator dropping output
+once. The full rerun is the one recorded.

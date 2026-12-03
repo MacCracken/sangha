@@ -695,6 +695,68 @@ fn bench_network_ws(): i64 {
     return 0;
 }
 
+# network/clustering_coefficient: clustering_coefficient(&watts_strogatz(50, 4, 0.0), 0), 10^6 times.
+fn bench_network_clustering(): i64 {
+    var net: SngSocialNetwork;
+    _bn_sink = _bn_sink + sng_watts_strogatz(&net, 50, 4, 0.0);
+    var b = bench_new("network/clustering_coefficient");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_clustering_coefficient(&net, 0);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    sng_network_drop(&net);
+    _bn_sink = _bn_sink + sng_barabasi_albert_with_seed(&net, 500, 3, 42);
+    var c = bench_new("network/average_clustering_ba_500");
+    bench_batch_start(c);
+    i = 0;
+    while (i < 1000) {
+        var t2, v2 = sng_average_clustering_coefficient(&net);
+        _bn_sink = _bn_sink + t2 + v2;
+        i = i + 1;
+    }
+    bench_batch_stop(c, 1000);
+    bench_report(c);
+    sng_network_drop(&net);
+    return 0;
+}
+
+# network/shortest_path_100: shortest_path(&watts_strogatz(100, 4, 0.3), 0, 50), 10^5 times, into one caller
+# buffer (1.1.0 returns a new Vec each call).
+fn bench_network_paths(): i64 {
+    var net: SngSocialNetwork;
+    _bn_sink = _bn_sink + sng_watts_strogatz(&net, 100, 4, 0.3);
+    var path[800];
+    var b = bench_new("network/shortest_path_100");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        var t, v = sng_shortest_path(&net, 0, 50, &path, 100);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    sng_network_drop(&net);
+    _bn_sink = _bn_sink + sng_watts_strogatz(&net, 50, 4, 0.3);
+    var c = bench_new("network/average_path_length_50");
+    bench_batch_start(c);
+    i = 0;
+    while (i < 10000) {
+        var t2, v2 = sng_average_path_length(&net);
+        _bn_sink = _bn_sink + t2 + v2;
+        i = i + 1;
+    }
+    bench_batch_stop(c, 10000);
+    bench_report(c);
+    sng_network_drop(&net);
+    return 0;
+}
+
 # Cyrius-only (1.1.0 has no benchmark of these): building the 1,000-node, k = 10 lattice through add_edge (5,000
 # edges, every list grown from empty) and dropping it; the 100-node lattice written as JSON and read back (validated);
 # its degree distribution.
@@ -778,6 +840,8 @@ fn main(): i64 {
     bench_network_density();
     bench_network_ba();
     bench_network_ws();
+    bench_network_clustering();
+    bench_network_paths();
     bench_network_cyrius();
     if (_bn_sink == 1) { print("", 0); }
     return 0;

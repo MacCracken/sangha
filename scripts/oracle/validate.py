@@ -1586,10 +1586,152 @@ def generator_model(fn, ins):
     return vn_write(len(lists), lists)
 
 
+# ── network's clustering and paths (M3c part 1), modelled separately from gen.py ──
+
+def vn_cluster(nc, lists, node, owns):
+    """1.1.0's local clustering, stated as a definition. The neighbours are node's distinct in-bound entries other than
+    itself (the first out-of-bounds entry refuses). A pair is linked when one endpoint lists the other: for a list of
+    at most 16 entries the endpoint with the shorter list asks (the first collected on a tie); past 16, the smaller
+    index asks. The coefficient is links / (k(k − 1)/2) in 1.1.0's f64 operations."""
+    entries = [j for j, _ in lists[node]]
+    for j in entries:
+        if not j < nc:
+            vn_bound(j, nc)
+    seen = []
+    for j in entries:
+        if j != node and j not in seen:
+            seen.append(j)
+    k = len(seen)
+    if k < 2:
+        return 0.0
+    if len(entries) <= 16:
+        links = 0
+        for p in range(k):
+            for q in range(p + 1, k):
+                a, b = seen[p], seen[q]
+                asker, other = (a, b) if len(lists[a]) <= len(lists[b]) else (b, a)
+                links += other in owns[asker]
+    else:
+        order = sorted(seen)
+        links = sum(1 for p in range(k) for q in range(p + 1, k) if order[q] in owns[order[p]])
+    return links / (float(k) * (float(k) - 1.0) / 2.0)
+
+
+def vn_reach(nc, lists, source):
+    """Hop distances from source, breadth first with each list in order; the first out-of-bounds neighbour the search
+    meets refuses. Returns (distances, parents)."""
+    hops, parent, frontier = {source: 0}, {source: source}, [source]
+    while frontier:
+        nxt = []
+        for cur in frontier:
+            for nb, _ in lists[cur]:
+                if not nb < nc:
+                    vn_bound(nb, nc)
+                if nb not in hops:
+                    hops[nb] = hops[cur] + 1
+                    parent[nb] = cur
+                    nxt.append(nb)
+        frontier = nxt
+    return hops, parent
+
+
+def vn_path(nc, lists, s, tgt):
+    """The path to the target's first discovery: the search stops when the target is reached, so a neighbour out of
+    bounds later in the scan never refuses (a level-by-level search with an early exit)."""
+    if s >= nc or tgt >= nc:
+        vn_bound(max(s, tgt), nc)
+    vn_shape(nc, lists)
+    if s == tgt:
+        return [s]
+    parent, frontier = {s: s}, [s]
+    while frontier:
+        nxt = []
+        for cur in frontier:
+            for nb, _ in lists[cur]:
+                if not nb < nc:
+                    vn_bound(nb, nc)
+                if nb in parent:
+                    continue
+                parent[nb] = cur
+                if nb == tgt:
+                    way = [tgt]
+                    while way[-1] != s:
+                        way.append(parent[way[-1]])
+                    way.reverse()
+                    return way
+                nxt.append(nb)
+        frontier = nxt
+    return None
+
+
+def vn_queries(nc, lists, kind, ins, at):
+    out = []
+    if kind in ("average_clustering_coefficient", "average_path_length"):
+        try:
+            if kind == "average_clustering_coefficient":
+                if nc == 0:
+                    return [f_tok(0.0)]
+                vn_shape(nc, lists)
+                acc = 0.0
+                owns = [set(x for x, _ in lst) for lst in lists]
+                for v in range(nc):
+                    acc = acc + vn_cluster(nc, lists, v, owns)
+                return [f_tok(acc / float(nc))]
+            if nc < 2:
+                return [f_tok(0.0)]
+            vn_shape(nc, lists)
+            total = count = 0
+            for s in range(nc):
+                hops, _ = vn_reach(nc, lists, s)
+                later = [h for v, h in hops.items() if v > s]
+                total += sum(later)
+                count += len(later)
+            return [f_tok(0.0 if count == 0 else float(total) / float(count))]
+        except VFail as f:
+            return f.toks
+    m = int(ins[at][2:])
+    owns = [set(x for x, _ in lst) for lst in lists] if kind == "clustering_coefficient" else None
+    for q in range(m):
+        try:
+            if kind == "clustering_coefficient":
+                node = tok_i(ins[at + 1 + q]) % TWO64
+                if not node < nc:
+                    vn_bound(node, nc)
+                vn_shape(nc, lists)
+                out.append(f_tok(vn_cluster(nc, lists, node, owns)))
+            else:
+                s, tgt = tok_i(ins[at + 1 + 2 * q]) % TWO64, tok_i(ins[at + 2 + 2 * q]) % TWO64
+                way = vn_path(nc, lists, s, tgt)
+                out += ["n:"] if way is None else [f"v:{len(way)}"] + [f"i:{x}" for x in way]
+        except VFail as f:
+            out += f.toks
+    return out
+
+
+def paths_model(fn, ins):
+    kinds = ("clustering_coefficient", "average_clustering_coefficient", "shortest_path", "average_path_length")
+    kind, _, gen_fn = fn.partition("(")
+    if kind not in kinds:
+        return None
+    if not gen_fn:
+        nc, lists, at = vn_read(ins, 0)
+        return vn_queries(nc, lists, kind, ins, at)
+    if gen_fn == "watts_strogatz_with_seed)":
+        lists = vn_ws(tok_i(ins[0]), tok_i(ins[1]), tok_f(ins[2]), tok_i(ins[3]) % TWO64)
+        return vn_queries(len(lists), lists, kind, ins, 4)
+    if gen_fn == "barabasi_albert_with_seed)":
+        lists = vn_ba(tok_i(ins[0]), tok_i(ins[1]), tok_i(ins[2]) % TWO64)
+        return vn_queries(len(lists), lists, kind, ins, 3)
+    return None
+
+
 def network_model(fn, ins):
     gens = generator_model(fn, ins)
     if gens is not None:
         return gens
+    paths = paths_model(fn, ins)
+    if paths is not None:
+        return paths
     try:
         if fn == "SocialNetwork::new":
             n = tok_i(ins[0])
