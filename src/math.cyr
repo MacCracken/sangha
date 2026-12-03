@@ -191,6 +191,44 @@ fn _sng_mean(xs, n): f64 {
     return s;
 }
 
+# ── Rust's usize semantics ───────────────────────────────────────────────────────────────
+# A usize is an i64 carrying its bits (ADR-005 row 5, amended at M3a for node indices and counts): these compare and
+# convert it unsigned, so −1 is usize::MAX, as in 1.1.0.
+
+# 1 when the usize a is ≥ the usize b: of two words with different signs, the negative one is the larger.
+#must_use
+#pure
+fn _sng_uge(a, b): i64 {
+    if ((a ^ b) < 0) {
+        if (a < 0) { return 1; }
+        return 0;
+    }
+    if (a >= b) { return 1; }
+    return 0;
+}
+
+# `a.max(b)` of two usizes.
+#must_use
+#pure
+fn _sng_umax(a, b): i64 {
+    if (_sng_uge(a, b) == 1) { return a; }
+    return b;
+}
+
+# `n as f64` of a usize, correctly rounded (round to nearest, ties to even). Past 2⁶³ − 1 the word is halved with its
+# low bit kept as a sticky bit (round to odd), converted, then doubled, which is exact.
+#must_use
+#pure
+fn _sng_usize_f64(n): f64 {
+    if (n >= 0) {
+        var x: f64 = f64_from(n);
+        return x;
+    }
+    var h: f64 = f64_from((n >> 1) | (n & 1));
+    var r: f64 = h * 2.0;
+    return r;
+}
+
 # ── the Lcg ──────────────────────────────────────────────────────────────────────────────
 
 # 1.1.0's `Lcg(u64)`: a seeded 64-bit linear congruential generator (Knuth's MMIX constants), deterministic across

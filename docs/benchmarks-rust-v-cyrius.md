@@ -36,6 +36,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   - Lorenz and the equilibria write into one caller buffer, where 1.1.0 allocates a `Vec` on each call.
   - The Cyrius-only `game_theory/ipd_tft_vs_defect_1000` plays 1,000 rounds in 18.7 µs, 19 ns a round for two
     indirect calls and their checks. 1.1.0 has no IPD benchmark.
+  - ‡ `network/density_100` (M3a, 2026-12-03, load 3.5, three pinned runs within 0.4 %) runs on the β = 0 ring
+    lattice of 100 nodes and k = 4 until Watts-Strogatz ports in M3b. 1.1.0 times it on `watts_strogatz(100, 4, 0.3)`,
+    which has the same 100 lists and 400 entries, all that `edge_count` walks; it is re-measured on that network at
+    M3b. `edge_count` steps a pointer through each list (M3a's review: 823 → 704 ns on its own).
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -47,7 +51,7 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | 28 ns | 1.3× |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
-| `network/density_100` | 225 ns | A | — | — |
+| `network/density_100` | 225 ns | A | 770 ns ‡ | 3.4× |
 | `network/shortest_path_100` | 532 ns | B | — | — |
 | `network/average_path_length_50` | 14.5 µs | A | — | — |
 | `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
@@ -130,5 +134,16 @@ networks come with their modules (M2b, M3).
 | `sort/f64_1e6` | 129 ms | 10⁶ distinct uniforms by total order: keys in place, an introsort, keys back. On probe 4's array (many duplicates), 152 ms against the probe's stand-in's 614 ms, measured together |
 | `sort/select_median_1e6` | 20.8 ms | the median of 10⁶ distinct uniforms; on probe 4's array 23 ms, the same as the probe's quickselect, measured together |
 | `sort/f64_1000` | 129 µs | 1,000 uniforms (Gini's benchmark size), the Lcg fill included |
-| `adjacency/build_ba_1e4_m3` | 4.06 ms | 10⁴ nodes, each linked to 3 earlier ones drawn by the Lcg (probe 2's BA-like build: 4.4 ms) |
-| `adjacency/build_drop_50` | 14.8 µs | a 50-node graph, 3 edges per node, built and dropped (probe 2: 20 µs). The counted allocator's atomic adds cost 3% of it: 15.1 µs against 14.7 µs with plain increments, interleaved |
+| `adjacency/build_ba_1e4_m3` | 2.88 ms | 10⁴ nodes, each linked to 3 earlier ones drawn by the Lcg (probe 2's BA-like build: 4.4 ms; M1 part 4: 4.06 ms; M3a's review, the pushes in place: 2.88 ms) |
+| `adjacency/build_drop_50` | 9.52 µs | a 50-node graph, 3 edges per node, built and dropped (probe 2: 20 µs; M1 part 4: 14.8 µs; M3a's review: 9.52 µs). The counted allocator's atomic adds cost 3% of it: 15.1 µs against 14.7 µs with plain increments, interleaved at M1 |
+
+The network (M3a, 2026-12-03; `taskset -c 2`, the lowest of three runs at load 3.5, within 1.6 % of each other).
+1.1.0 has no benchmark of a build through `add_edge`, of the JSON, or of the distribution; its generators' twins come
+in M3b.
+
+| Benchmark | Cyrius 2.0.0 | Notes |
+|---|---|---|
+| `network/build_lattice_1000_10` | 411 µs | `new(1000)` and 5,000 `add_edge` (each node to its 5 clockwise neighbours, every list grown from empty to 10), then `drop`: 82 ns an edge, of which about 36 is allocation. Before the review's in-place pushes, 576 µs |
+| `network/to_json_100` | 205 µs | the 100-node, k = 4 lattice (400 entries) as serde_json writes it: 3,788 bytes, every weight through fmtf's exact printer |
+| `network/from_json_100` | 381 µs | the same document read back and validated: the pre-pass (61 µs), bayan's parse (about 275 µs; a bayan addendum drafted), the network built and validated (about 45 µs). Before the review sized the arena to parse once, 608 µs |
+| `network/degree_distribution_100` | 418 ns | the lattice's distribution into a caller buffer: two passes over the 100 lists |

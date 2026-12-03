@@ -442,6 +442,72 @@ def d_nash_from_json(text):
     return [Fraction(x) for x in pay]
 
 
+# ── network (M3a): the definitions in 1.1.0's documentation, exactly. The rows' inputs are its raw tokens ──
+
+def d_net(toks, k=0):
+    """(node_count, lists, the index after) of the network written at token k: `i:node_count v:lists`, then each
+    list's `v:len` and its entries' `i:neighbour f:weight`; a usize from its i64 bits."""
+    nc = int(toks[k][2:]) % 2 ** 64
+    at, lists = k + 2, []
+    for _ in range(int(toks[k + 1][2:])):
+        size = int(toks[at][2:])
+        lists.append([(int(toks[at + 1 + 2 * e][2:]) % 2 ** 64, from_bits(int(toks[at + 2 + 2 * e][2:], 16)))
+                      for e in range(size)])
+        at += 1 + 2 * size
+    return nc, lists, at
+
+
+def d_net_edges(lists):
+    """`edge_count`'s documented count: each undirected edge once, a self-loop stored once."""
+    loops = sum(1 for i, lst in enumerate(lists) for j, _ in lst if j == i)
+    return (sum(len(lst) for lst in lists) + loops) // 2
+
+
+def d_net_add(nc, lists, a, b, w):
+    """`add_edge`'s documented effect: (b, w) on a's list and (a, w) on b's (once for a self-loop) when both nodes
+    exist, there is one list per node and w is finite; otherwise nothing changes."""
+    if a < nc and b < nc and len(lists) == nc and w == w and abs(w) != float("inf"):
+        lists[a].append((b, w))
+        if a != b:
+            lists[b].append((a, w))
+    return lists
+
+
+def d_net_weights(lists):
+    return [ext(w) for lst in lists for _, w in lst]
+
+
+def d_add_edge(toks):
+    nc, lists, at = d_net(toks)
+    a, b = int(toks[at][2:]) % 2 ** 64, int(toks[at + 1][2:]) % 2 ** 64
+    return d_net_weights(d_net_add(nc, lists, a, b, from_bits(int(toks[at + 2][2:], 16))))
+
+
+def d_build(toks):
+    n = int(toks[0][2:])
+    lists = [[] for _ in range(n)]
+    for k in range(int(toks[1][2:])):
+        a, b = int(toks[2 + 3 * k][2:]) % 2 ** 64, int(toks[3 + 3 * k][2:]) % 2 ** 64
+        lists = d_net_add(n, lists, a, b, from_bits(int(toks[4 + 3 * k][2:], 16)))
+    return d_net_weights(lists)
+
+
+def d_average_degree(toks):
+    nc, lists, _ = d_net(toks)
+    return [Fraction(sum(len(lst) for lst in lists), nc) if nc else Fraction(0)]
+
+
+def d_density(toks):
+    nc, lists, _ = d_net(toks)
+    return [Fraction(2 * d_net_edges(lists), nc * (nc - 1)) if nc >= 2 else Fraction(0)]
+
+
+def d_network_from_json(toks):
+    v = d_json_tree(unquote(toks[0][2:]))
+    edges = v["edges"] if isinstance(v, dict) else v[1]
+    return [Fraction(w) for lst in edges for _, w in lst]
+
+
 def d_nash(w):
     """The pure equilibria's payoffs: cell (i, j) where neither player gains by switching alone (a NaN never does)."""
     out = []
@@ -529,6 +595,11 @@ def models(root):
         "NashEquilibrium::from_json": ("the decimals the document spells", lambda a: d_nash_from_json(a[0])),
         "find_nash_equilibria": ("each pure equilibrium's payoffs", lambda a: d_nash(a)),
         "iterated_prisoners_dilemma": ("Σ the documented payoffs, exact", lambda a: d_ipd(a[0], a[1], a[2])),
+        "SocialNetwork::average_degree": ("Σ deg / n, exact", d_average_degree),
+        "density": ("2E / (n(n − 1)), E each edge once, exact", d_density),
+        "SocialNetwork::add_edge": ("the weights given, (b, w) and (a, w) appended", d_add_edge),
+        "SocialNetwork::add_edge*": ("the weights given, in add order", d_build),
+        "SocialNetwork::from_json": ("the decimals the document spells", d_network_from_json),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",
@@ -612,7 +683,8 @@ def rows(golden):
             fn, cls, ins, outs, note = line.split("\t")
             in_toks = [] if ins == "-" else ins.split(" ")
             floats = [from_bits(int(t[2:], 16)) for t in ([] if outs == "-" else outs.split(" ")) if t[:2] == "f:"]
-            yield module, n, fn, cls, read_values(in_toks), floats, note
+            # A network's tokens nest pairs in its lists, which read_values can't take: its models read the raw tokens.
+            yield module, n, fn, cls, in_toks if module == "network" else read_values(in_toks), floats, note
 
 
 def fmt_d(d):

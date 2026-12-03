@@ -27,9 +27,10 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 
-PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory"]
+PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
+          "network"]
 SCHEDULED = {
-    "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
+    "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
@@ -41,6 +42,7 @@ TYPES = {
     "PayoffMatrix": ("SngPayoffMatrix", "payoff_matrix"),
     "Strategy": ("SngStrategy", "strategy"),
     "NashEquilibrium": ("SngNashEquilibrium", "nash_equilibrium"),
+    "SocialNetwork": ("SngSocialNetwork", "network"),           # P6's own example: `sng_network_add_edge`
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -54,6 +56,11 @@ MAPPED = {
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
 WAITING = {
+    "network::watts_strogatz": "M3b", "network::watts_strogatz_with_seed": "M3b",
+    "network::barabasi_albert": "M3b", "network::barabasi_albert_with_seed": "M3b",
+    "network::clustering_coefficient": "M3c", "network::average_clustering_coefficient": "M3c",
+    "network::shortest_path": "M3c", "network::average_path_length": "M3c",
+    "network::betweenness_centrality": "M3c",
 }
 
 

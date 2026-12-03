@@ -165,3 +165,26 @@ that allocation fails.
   the same points as the same incomes sorted beforehand. So `lorenz_curve` can't fail for memory, and its only
   Cyrius-only refusal is the buffer's size (ADR-005 row 3). `out` must not overlap the incomes.
 
+
+## Amendment, 2026-12-03 (M3a): the network owns an adjacency
+
+`SngSocialNetwork` holds its `SngAdjacency` in place, after `node_count`. `_sng_net_adj(net)` is `net + 8`, the one
+warning-free typed form of a field's address. The adjacency gains its public functions:
+- `sng_adjacency_new`, `_drop`, `_nodes`, `_len`, `_entry` and `_push`, each checking its node index against the
+  lists;
+- `_push` appends any neighbour and weight, as `Vec::push` does.
+
+They are how a caller reads 1.1.0's public `edges` and malforms a network by hand. The contagion functions (M6) will
+take the same type.
+
+`_sng_adj_push_pair` and `_sng_adj_push` now call `_sng_adj_reserve` only for a full list, and write in place after
+both reservations. Before, `add_edge` reserved each list twice. Both lists are still made ready before either is
+written, so a refused allocation leaves both holding what they held: capacity was never observable. A 5,000-edge build
+went from 493 to 313 µs, of which 181 µs is the allocations (pinned, interleaved, three runs each). M1's adjacency
+benchmarks moved too: the 10⁴-node build from 4.1 to 2.97 ms, and 50 nodes built and dropped from 20 to 9.9 µs.
+
+The network's soak (`tests/network.tcyr`): after a warm-up, 10³ rounds each build a 50-node network, write it as JSON,
+read it back, compare and drop both. They move neither the bump heap, the freelist's arena, the live blocks nor the
+pool. Each allocation of `new`, `add_edge`, `clone` and `from_json` is refused in turn, and each call is refused
+cleanly with nothing leaked. The fuzz harness also reads every mutated document as a network, under
+`--poison --bounds`.

@@ -204,3 +204,34 @@ gen.py models the arrays on Python's json module, validate.py on its own tagged 
 array, a null or out-of-range payoff, duplicate fields, the sequence forms and integers read as doubles. The fuzz
 harness now runs all three readers on every mutated document and round-trips what they accept.
 
+
+## Amendment, 2026-12-03 (M3a): a validating struct, and the arena's starting size
+
+`SocialNetwork` is the first struct whose `Deserialize` validates: serde's derive reads 1.1.0's private
+`Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }`, then `validate()` runs, and only then does serde_json's
+`from_str` check the trailing text. As for Opinion (ADR-005 row 15), the reader must refuse a document for its value
+before it refuses it for what follows. For an object or an array, `_sng_json_value_end` finds where the leading value
+ends by its brackets, skipping strings with their escapes. The reader parses only that prefix, validates, and then
+checks that the rest is whitespace. Where serde_json reads a well-formed value, its end is the brackets' end. Where the
+prefix is malformed, both refuse it before validation runs.
+
+The two models end the value differently: gen.py with Python's `raw_decode`, its character index mapped back to bytes;
+validate.py by reading one value with its own parser and stopping where it stops. The `network` corpus has 77
+documents beside the round trips, among them:
+- the sequence form, members in any order, unknown members holding brackets inside strings and 200 levels of nesting;
+- every wrong type for each field, entries of one and three values, `null`, `-0` and `1.0` as neighbours;
+- weights past f64's range, and integers as weights;
+- the validation's refusals followed by a second brace, a bracket, a NUL or text;
+- valid documents followed by the same;
+- usizes either side of 2⁶³.
+
+**The arena's starting size.** `_sng_json_open` claims an arena of 24 bytes per byte of text and doubles it, parsing
+again, until bayan's tree fits. A network's documents are denser in values than M1's measured ones:
+- a weighted network needs about 28 bytes per byte;
+- bare `[0,0]` entries need 41;
+- empty lists need 66.
+
+So every network was parsed twice. `_sng_json_open_sized(doc, text, n, factor)` takes the starting size, which is
+only a hint: a low one costs a parse, a high one memory. The network reader starts at 48. A 100-node network now reads
+in 381 µs, not 608. About 275 µs of that is bayan's own parse, which runs about 70 ns per byte of these documents even
+on the stdlib's allocator: a roadmap finding.

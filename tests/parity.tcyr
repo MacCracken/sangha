@@ -49,6 +49,7 @@ include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
+include "src/adjacency.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
@@ -60,6 +61,7 @@ include "src/group.cyr"
 include "src/opinion.cyr"
 include "src/inequality.cyr"
 include "src/game_theory.cyr"
+include "src/network.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -1036,6 +1038,205 @@ fn _par_bayan_strict(): i64 {
     return 0;
 }
 
+# ── network rows (M3a) ──────────────────────────────────────────────────────────────
+# A network is `i:node_count v:lists`, then each list as `v:len` and its entries' `i:neighbour f:weight`, a usize as the
+# i64 with its bits. The harness builds it raw through the public adjacency, malformed ones included, as 1.1.0's
+# public fields allow, and writes one back through `sng_adjacency_entry`.
+
+# Builds the network whose tokens start at input k into out (drop it either way); the index past them, or −1.
+fn _par_in_net(k, out: *SngSocialNetwork): i64 {
+    out.node_count = 0;
+    out.edges.n = 0;
+    out.edges.table = 0;
+    if (k + 1 >= _par_in_n || load64(_par_in_k + (k + 1) * 8) != 118) { return 0 - 1; }
+    var adj = sng_network_edges(out);
+    if (sng_adjacency_new(adj, _par_in(k + 1)) != SNG_ERR_NONE) { return 0 - 1; }
+    out.node_count = _par_in(k);
+    var lists = sng_adjacency_nodes(adj);
+    var at = k + 2;
+    var i = 0;
+    while (i < lists) {
+        if (at >= _par_in_n || load64(_par_in_k + at * 8) != 118) { return 0 - 1; }
+        var len = _par_in(at);
+        at = at + 1;
+        if (at + 2 * len > _par_in_n) { return 0 - 1; }
+        var j = 0;
+        while (j < len) {
+            if (sng_adjacency_push(adj, i, _par_in(at), _par_f(at + 1)) != SNG_ERR_NONE) { return 0 - 1; }
+            at = at + 2;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends a network's tokens.
+fn _par_got_net(net: *SngSocialNetwork) {
+    var adj = sng_network_edges(net);
+    _par_got_i(net.node_count);
+    _par_got_seq(sng_adjacency_nodes(adj));
+    var i = 0;
+    while (i < sng_adjacency_nodes(adj)) {
+        var t, len = sng_adjacency_len(adj, i);
+        _par_got_seq(len);
+        var j = 0;
+        while (j < len) {
+            var c, nb, w = sng_adjacency_entry(adj, i, j);
+            _par_got_i(nb);
+            _par_got_f(load64(&w));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One `network` row.
+fn _par_network(fp, fl): i64 {
+    var e: SngError;
+    var net: SngSocialNetwork;
+    var c = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "SocialNetwork::new") == 1) {
+        if (sng_network_new(&net, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_net(&net);
+        sng_network_drop(&net);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SocialNetwork::add_edge*") == 1) {
+        if (sng_network_new(&net, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
+        var ops = _par_in(1);
+        var k = 0;
+        while (k < ops) {
+            var at = 2 + k * 3;
+            c = sng_network_add_edge(&net, _par_in(at), _par_in(at + 1), _par_f(at + 2), &e);
+            if (c == SNG_ERR_NONE) { _par_got_i(0); } else { _par_got_failure(c, &e); }
+            k = k + 1;
+        }
+        _par_got_net(&net);
+        sng_network_drop(&net);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SocialNetwork::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        c = sng_network_from_json(p, n, &net, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_net(&net);
+            sng_network_drop(&net);
+        } elif (c == SNG_ERR_DESERIALIZE) {
+            _par_got_err(c);
+        } else {
+            _par_got_failure(c, &e);
+        }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    var at = _par_in_net(0, &net);
+    if (at < 0) {
+        sng_network_drop(&net);
+        return 0 - 1;
+    }
+    var rc = 1;
+    if (_par_eq(fp, fl, "SocialNetwork::validate") == 1) {
+        c = sng_network_validate(&net, &e);
+        if (c != SNG_ERR_NONE) { _par_got_failure(c, &e); }
+    } elif (_par_eq(fp, fl, "SocialNetwork::edge_count") == 1) {
+        _par_got_i(sng_network_edge_count(&net));
+    } elif (_par_eq(fp, fl, "SocialNetwork::average_degree") == 1) {
+        var a: f64 = sng_network_average_degree(&net);
+        _par_got_f(load64(&a));
+    } elif (_par_eq(fp, fl, "density") == 1) {
+        var d: f64 = sng_density(&net);
+        _par_got_f(load64(&d));
+    } elif (_par_eq(fp, fl, "degree_distribution") == 1) {
+        var tq, len = sng_degree_distribution(&net, 0, 0);
+        var td, vd = sng_degree_distribution(&net, &_par_words, 1024);
+        if (is_err_result(td) == 1 || vd != len) {
+            rc = 0 - 1;
+        } else {
+            _par_got_seq(vd);
+            var k2 = 0;
+            while (k2 < vd) {
+                _par_got_i(_par_words[k2]);
+                k2 = k2 + 1;
+            }
+        }
+    } elif (_par_eq(fp, fl, "SocialNetwork::degree") == 1) {
+        var m = _par_in(at);
+        var k3 = 0;
+        while (k3 < m) {
+            var tg, vg = sng_network_degree(&net, _par_in(at + 1 + k3), &e);
+            if (is_err_result(tg) == 1) { _par_got_failure(vg, &e); } else { _par_got_i(vg); }
+            k3 = k3 + 1;
+        }
+    } elif (_par_eq(fp, fl, "SocialNetwork::add_edge") == 1) {
+        c = sng_network_add_edge(&net, _par_in(at), _par_in(at + 1), _par_f(at + 2), &e);
+        if (c != SNG_ERR_NONE) { _par_got_failure(c, &e); }
+        _par_got_net(&net);
+    } elif (_par_eq(fp, fl, "SocialNetwork::to_json") == 1) {
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_network_to_json(&net, _par_jsb) != SNG_ERR_NONE) {
+            rc = 0 - 1;
+        } else {
+            _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        }
+    } elif (_par_eq(fp, fl, "SocialNetwork::eq") == 1) {
+        var other: SngSocialNetwork;
+        if (_par_in_net(at, &other) < 0) {
+            rc = 0 - 1;
+        } else {
+            _par_got_i(sng_network_eq(&net, &other));
+        }
+        sng_network_drop(&other);
+    } else {
+        rc = 0;
+    }
+    sng_network_drop(&net);
+    return rc;
+}
+
+# The order of two runs of n digits: −1, 0 or 1.
+fn _par_digits_cmp(a, b, n): i64 {
+    var k = 0;
+    while (k < n) {
+        if (load8(a + k) < load8(b + k)) { return 0 - 1; }
+        if (load8(a + k) > load8(b + k)) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when input 0's bytes hold an integer of 2^63 to 2^64 − 1: a maximal run of 19 or 20 digits, no `-`, `.`, `e` or
+# `E` touching it, from 9223372036854775808 to 18446744073709551615.
+fn _par_doc_big_usize(): i64 {
+    var n = 0;
+    var p = _par_in_bytes(0, &n);
+    if (p == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 48 && c <= 57) {
+            var j = i;
+            while (j < n && load8(p + j) >= 48 && load8(p + j) <= 57) { j = j + 1; }
+            var before = 32;
+            if (i > 0) { before = load8(p + i - 1); }
+            var after = 32;
+            if (j < n) { after = load8(p + j); }
+            var plain = 1;
+            if (before == 45 || before == 46 || after == 46 || after == 101 || after == 69) { plain = 0; }
+            if (plain == 1 && j - i == 19 && _par_digits_cmp(p + i, "9223372036854775808", 19) >= 0) { return 1; }
+            if (plain == 1 && j - i == 20 && _par_digits_cmp(p + i, "18446744073709551615", 20) <= 0) { return 1; }
+            i = j;
+        } else {
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -1053,6 +1254,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
         return _par_opinion_inequality(fp, fl);
     }
     if (_par_eq(mp, ml, "game_theory") == 1) { return _par_game_theory(fp, fl); }
+    if (_par_eq(mp, ml, "network") == 1) { return _par_network(fp, fl); }
     return 0;
 }
 
@@ -1071,6 +1273,12 @@ fn _par_accepted(fp, fl, ip, il): i64 {
     # ADR-005 row 5: a usize of 2^63 or more, which Rust 1.1.0 reads, is refused. The row's document is a plain
     # integer (whitespace around it) past 9223372036854775807 and at most 2^64 - 1, so its golden value is negative.
     if (_par_eq(fp, fl, "json::read_usize") == 1 && load64(_par_want_k) == 105 && load64(_par_want_v) < 0) {
+        return 5;
+    }
+    # ADR-005 row 5 again: a SocialNetwork document holding a usize of 2^63 or more, a node count or a neighbour, which
+    # Rust 1.1.0 reads and then validates; sangha refuses it as serde_json's error.
+    if (_par_eq(fp, fl, "SocialNetwork::from_json") == 1 && load64(_par_got_k) == 69 &&
+      _par_eq(load64(_par_got_v), load64(_par_got_l), "Deserialize") == 1 && _par_doc_big_usize() == 1) {
         return 5;
     }
     # ADR-005 row 14: Rust reads the document (the golden row is a value), sangha refuses it, and bayan's reason is one

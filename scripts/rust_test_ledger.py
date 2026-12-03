@@ -25,7 +25,8 @@ check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
-PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory"]
+PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
+          "network"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",
@@ -35,6 +36,55 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
+    # network (M3a ported the type, its methods, density and the distribution): the generators' tests in M3b;
+    # clustering's, the paths' and betweenness's in M3c, with the generator tests that call them.
+    ("src/network.rs", "test_watts_strogatz_regular"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_rewiring_rate_matches_beta"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_full_rewiring"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_invalid_beta"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_saturated_node_terminates"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_with_seed_deterministic"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_different_seeds_differ"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_error_too_few_nodes"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_error_odd_k"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_error_k_ge_n"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_no_multi_edges"): "M3b",
+    ("src/network.rs", "test_huge_generators_are_error_not_panic"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_node_count"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_edge_count"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_seeded_output_unchanged_from_1_0"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_deterministic"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_different_seeds"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_power_law"): "M3b",
+    ("src/network.rs", "test_barabasi_albert_invalid_params"): "M3b",
+    ("src/network.rs", "test_watts_strogatz_clustering"): "M3c",
+    ("src/network.rs", "test_barabasi_albert_m1_is_a_tree"): "M3c",
+    ("src/network.rs", "test_clustering_coefficient_complete"): "M3c",
+    ("src/network.rs", "test_clustering_ignores_self_loops_and_parallel_edges"): "M3c",
+    ("src/network.rs", "test_clustering_large_neighborhood_with_parallel_edges"): "M3c",
+    ("src/network.rs", "test_clustering_star_hub_is_zero"): "M3c",
+    ("src/network.rs", "test_malformed_network_errors_instead_of_panicking"): "M3c",
+    ("src/network.rs", "test_clustering_coefficient_isolated"): "M3c",
+    ("src/network.rs", "test_clustering_coefficient_out_of_bounds"): "M3c",
+    ("src/network.rs", "test_average_clustering_empty"): "M3c",
+    ("src/network.rs", "test_average_clustering_matches_per_node"): "M3c",
+    ("src/network.rs", "test_shortest_path_direct"): "M3c", ("src/network.rs", "test_shortest_path_indirect"): "M3c",
+    ("src/network.rs", "test_shortest_path_takes_shortcut"): "M3c",
+    ("src/network.rs", "test_shortest_path_no_path"): "M3c", ("src/network.rs", "test_shortest_path_self"): "M3c",
+    ("src/network.rs", "test_shortest_path_out_of_bounds"): "M3c",
+    ("src/network.rs", "test_average_path_length_complete"): "M3c",
+    ("src/network.rs", "test_average_path_length_line"): "M3c",
+    ("src/network.rs", "test_average_path_length_disconnected"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_star_center"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_leaf"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_line_middle"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_path_of_five"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_split_paths"): "M3c",
+    ("src/network.rs", "test_betweenness_ignores_parallel_edges_and_self_loops"): "M3c",
+    ("src/network.rs", "test_clustering_small_and_large_paths_agree"): "M3c",
+    ("src/network.rs", "test_betweenness_centrality_out_of_bounds"): "M3c",
+    ("tests/integration.rs", "test_watts_strogatz_regular_lattice_clustering"): "M3c",
+    ("tests/integration.rs", "test_barabasi_albert_small_world_property"): "M3c",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")

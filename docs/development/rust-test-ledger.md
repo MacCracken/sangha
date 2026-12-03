@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 132 ported; 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 147 ported; 19 at M3b, 30 at M3c, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -20,12 +20,12 @@
 | `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
-| `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
+| `src/network.rs` | 62 | 15 | 0 | 19 (M3b), 28 (M3c) |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 5 | 0 | 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **132** | **0** | |
+| `tests/integration.rs` | 14 | 5 | 0 | 2 (M3c), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **147** | **0** | |
 
 ## Where each is ported
 
@@ -114,6 +114,21 @@
 | `src/math.rs` `mean_avoids_overflow` | `tests/math.tcyr` `test_mean_avoids_overflow` |
 | `src/math.rs` `special_values_propagate` | `tests/math.tcyr` `test_special_values_propagate` |
 | `src/math.rs` `std_and_libm_paths_agree` | `tests/math.tcyr` `test_std_and_libm_paths_agree` |
+| `src/network.rs` `test_add_edge` | `tests/network.tcyr` `test_add_edge` |
+| `src/network.rs` `test_add_edge_out_of_bounds` | `tests/network.tcyr` `test_add_edge_out_of_bounds` |
+| `src/network.rs` `test_add_edge_rejects_non_finite_weight` | `tests/network.tcyr` `test_add_edge_rejects_non_finite_weight` |
+| `src/network.rs` `test_degree_distribution` | `tests/network.tcyr` `test_degree_distribution` |
+| `src/network.rs` `test_degree_distribution_empty` | `tests/network.tcyr` `test_degree_distribution_empty` |
+| `src/network.rs` `test_degree_out_of_bounds` | `tests/network.tcyr` `test_degree_out_of_bounds` |
+| `src/network.rs` `test_density_complete_graph` | `tests/network.tcyr` `test_density_complete_graph` |
+| `src/network.rs` `test_density_empty` | `tests/network.tcyr` `test_density_empty` |
+| `src/network.rs` `test_density_single_node` | `tests/network.tcyr` `test_density_single_node` |
+| `src/network.rs` `test_dunbar_layers` | `tests/network.tcyr` `test_dunbar_layers` |
+| `src/network.rs` `test_empty_network` | `tests/network.tcyr` `test_empty_network` |
+| `src/network.rs` `test_network_deserialize_rejects_malformed` | `tests/network.tcyr` `test_network_deserialize_rejects_malformed` |
+| `src/network.rs` `test_network_serde_roundtrip` | `tests/network.tcyr` `test_network_serde_roundtrip` |
+| `src/network.rs` `test_self_loop_edge_count` | `tests/network.tcyr` `test_self_loop_edge_count` |
+| `src/network.rs` `test_zero_node_network` | `tests/network.tcyr` `test_zero_node_network` |
 | `src/opinion.rs` `test_deffuant_at_exact_threshold` | `tests/opinion.tcyr` `test_deffuant_at_exact_threshold` |
 | `src/opinion.rs` `test_deffuant_conserves_mean` | `tests/opinion.tcyr` `test_deffuant_conserves_mean` |
 | `src/opinion.rs` `test_deffuant_mu_range` | `tests/opinion.tcyr` `test_deffuant_mu_range` |

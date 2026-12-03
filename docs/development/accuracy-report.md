@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**45 functions, 37,978 rows, 103,941 float outputs; 80,088 correctly rounded, 23,853 not.**
+**50 functions, 39,477 rows, 128,340 float outputs; 104,487 correctly rounded, 23,853 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -62,6 +62,11 @@ validate.py checks each of them against the Rust text.
 | `game_theory` | `NashEquilibrium::new` | A | the payoffs given | 26 | 52 | 52 | 3 | 0.000 | game_theory.tsv:1905 [0] |
 | `game_theory` | `NashEquilibrium::from_json` | A | the decimals the document spells | 27 | 54 | 54 | 0 | 0.489 | game_theory.tsv:1976 [0] |
 | `game_theory` | `iterated_prisoners_dilemma` | T | Σ the documented payoffs, exact | 489 | 978 | 978 | 0 | 0.000 | game_theory.tsv:1994 [0] |
+| `network` | `SocialNetwork::average_degree` | B | Σ deg / n, exact | 176 | 176 | 176 | 0 | 0.476 | network.tsv:1765 |
+| `network` | `density` | B | 2E / (n(n − 1)), E each edge once, exact | 176 | 176 | 176 | 0 | 0.495 | network.tsv:562 |
+| `network` | `SocialNetwork::add_edge` | A | the weights given, (b, w) and (a, w) appended | 801 | 16,922 | 16,922 | 50 | 0.000 | network.tsv:20 [0] |
+| `network` | `SocialNetwork::from_json` | A | the decimals the document spells | 268 | 6,261 | 6,261 | 0 | 0.494 | network.tsv:683 [14] |
+| `network` | `SocialNetwork::add_edge*` | A | the weights given, in add order | 78 | 864 | 864 | 0 | 0.000 | network.tsv:2795 [0] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.

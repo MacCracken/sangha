@@ -170,6 +170,39 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - A soak test: 10⁴ small and 20 large Gini coefficients move neither the bump heap, the freelist's arena, the live
     blocks nor the pool.
   - The ten Rust twins re-measured at load 1.4–2.7: 1.3–9.1× Rust (the M2b readings at load 18–20 ran about 2× slow).
+- M3a: `network`'s type, its methods, `density`, `degree_distribution` and its JSON. The generators come in M3b,
+  clustering, paths and betweenness in M3c.
+  - `src/network.cyr` has `SngSocialNetwork`, the first type that owns vectors. It holds `node_count` and an
+    `SngAdjacency` in place, in the caller's storage, with its lists on the counted allocator. Its functions are
+    `sng_network_new`, `_drop`, `_edges`, `_validate`, `_add_edge`, `_degree`, `_average_degree`, `_edge_count`,
+    `_eq` (the derived `PartialEq`), `_clone` (the derived `Clone`), `_to_json` and `_from_json`, plus
+    `sng_density` and `sng_degree_distribution`. The distribution goes into the caller's buffer, and a null `out`
+    asks for its length.
+  - The adjacency gains a public API, `sng_adjacency_new`, `_drop`, `_nodes`, `_len`, `_entry` and `_push`: how a
+    caller reads 1.1.0's public `edges` field, builds one, or malforms a network by hand as 1.1.0 allows. Every
+    network function re-checks the shape and the neighbours, in 1.1.0's order.
+  - A node index or count is a usize's bits, compared and printed unsigned. So −1 is usize::MAX, out of bounds for
+    every network, with 1.1.0's own message for it. Error forms 4 and 5 print unsigned, form 10 is the shape mismatch
+    (`edges length 2 != node_count 3`), and the JSON usize writer is unsigned. `src/math.cyr` gains `_sng_uge`,
+    `_sng_umax` and a correctly rounded `_sng_usize_f64`. ([ADR-005](docs/adr/005-port-api-divergences.md) rows 3,
+    4, 5 and 15 and its null-pointer rule are amended.)
+  - The reader validates as 1.1.0's does, inside `Deserialize`, so a malformed network is refused before text after
+    the document is. `_sng_json_value_end` finds the end of the leading object or array, and `_sng_json_open_sized`
+    sizes the arena per reader ([ADR-007](docs/adr/007-serde-compatible-json.md) amended).
+  - A golden `network` module of 2,952 rows, agreed by both models, replays on four targets, 6 of them accepted:
+    ADR-005 row 5's usizes past 2⁶³ in a document, and row 14's ignored members. It covers 1.1.0's tests' networks,
+    complete graphs, stars, paths, rings, self-loops, parallel edges, the special weights, 14 networks malformed by
+    hand, 120 seeded ones, bhava's `new` plus `add_edge` shape, and 77 documents. The `error` module gains 8 rows
+    past 2⁶³.
+  - 15 of network.rs's 62 tests are ported (147 of 425 in all); 19 wait for M3b, and 28 with both integration tests
+    for M3c. `tests/network.tcyr` refuses each allocation of a build, clone and read in turn, and runs a
+    10³-round build/JSON/drop soak with the heap unmoved. The fuzz harness reads every mutated document as a network.
+  - Every network float output is correctly rounded against its exact answer (the accuracy report covers 50
+    functions).
+  - The `density_100` twin takes 770 ns (Rust 225 ns, 3.4×) on the β = 0 lattice until the generator ports (Rust times
+    it on `watts_strogatz(100, 4, 0.3)`; the same 100 lists and 400 entries). Cyrius-only benchmarks time a 1,000-node
+    lattice built through `add_edge`, a 100-node network written and read as JSON, and its distribution.
+  - An addendum to bayan's open parse-speed issue is drafted: number-dense documents cost 175–285 ns a value.
 
 ### Changed
 
@@ -177,6 +210,15 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M3a's review, interleaved and pinned, three runs each, every golden row unchanged:
+  - `_sng_adj_push_pair` and `_sng_adj_push` call the reserve only for a full list and write in place, where
+    `add_edge` used to reserve each list twice. A 5,000-edge build went from 493 to 313 µs, 181 µs of which is
+    allocation. M1's adjacency benchmarks went from 4.1 to 2.97 ms (10⁴ nodes) and from 20 to 9.9 µs (50 nodes,
+    built and dropped).
+  - `edge_count` and `validate` step a pointer through each list: `edge_count` on 400 entries went from 823 to 704 ns
+    (an unrolled form measured 742).
+  - The network reader starts its arena at 48 bytes per byte of text, where the default of 24 made bayan parse every
+    network twice: a 100-node network reads in 381 µs, not 608.
 - M2's review: the validation fast path. A function tests all its arguments inline first and calls the validators
   only on a failure, which they then name in 1.1.0's order, with 1.1.0's message. Pinned, three runs each, load 1.4–2.7,
   before → after: `sir_step` 76 → 51 ns, `logistic_growth` 29 → 22, `conformity_threshold` 76 → 65, `bass_diffusion`

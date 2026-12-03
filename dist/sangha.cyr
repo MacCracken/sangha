@@ -577,7 +577,9 @@ struct SngError {
 # 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`; 7 the counted text of `{index}`
 # bytes at `{name}` (a String payload, which may hold any byte, NUL included); 8 influence.rs's `adopters ({index})
 # cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
-# count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed. 0: nothing recorded.
+# count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed; 10 network.rs's `edges length {index} != node_count
+# {value}`. Forms 4, 5 and 10 print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's
+# 18446744073709551615, as 1.1.0 prints it (ADR-005, M3a). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -588,6 +590,7 @@ const _SNG_FORM_TEXT = 6;
 const _SNG_FORM_TEXT_N = 7;
 const _SNG_FORM_ADOPTERS = 8;
 const _SNG_FORM_COUNT = 9;
+const _SNG_FORM_SHAPE = 10;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -800,6 +803,14 @@ fn _sng_err_dec(buf, cap, at, n): i64 {
     return _sng_err_put(buf, cap, at, &d + k + 1, 23 - k);
 }
 
+# _sng_err_put of a word as an unsigned integer in decimal (a usize's bits: −1 is 18446744073709551615).
+fn _sng_err_udec(buf, cap, at, n): i64 {
+    if (n >= 0) { return _sng_err_dec(buf, cap, at, n); }
+    var q = (n >> 1) / 5;                                       # ⌊n / 10⌋ of the unsigned n, which is < 2⁶³
+    at = _sng_err_dec(buf, cap, at, q);
+    return _sng_err_dec(buf, cap, at, n - q * 10);              # the last digit, n mod 10 (the product wraps)
+}
+
 # _sng_err_put of an f64 (its bits) in Rust's Display, rendered by fmtf into a 400-byte stack buffer (the longest
 # Display of an f64 is 327 characters, so the builder never grows).
 fn _sng_err_f64(buf, cap, at, w): i64 {
@@ -836,15 +847,21 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
     }
     if (form == _SNG_FORM_ALLOCATION) {
         at = _sng_err_cstr(buf, cap, at, "cannot allocate ");
-        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_udec(buf, cap, at, err.index);
         return _sng_err_cstr(buf, cap, at, " elements");
     }
     if (form == _SNG_FORM_NODE_BOUNDS) {
         at = _sng_err_cstr(buf, cap, at, "node index ");
-        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_udec(buf, cap, at, err.index);
         at = _sng_err_cstr(buf, cap, at, " out of bounds for ");
-        at = _sng_err_dec(buf, cap, at, err.value);
+        at = _sng_err_udec(buf, cap, at, err.value);
         return _sng_err_cstr(buf, cap, at, " nodes");
+    }
+    if (form == _SNG_FORM_SHAPE) {
+        at = _sng_err_cstr(buf, cap, at, "edges length ");
+        at = _sng_err_udec(buf, cap, at, err.index);
+        at = _sng_err_cstr(buf, cap, at, " != node_count ");
+        return _sng_err_udec(buf, cap, at, err.value);
     }
     if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
     if (form == _SNG_FORM_TEXT_N) { return _sng_err_put(buf, cap, at, err.name, err.index); }
@@ -1553,31 +1570,43 @@ fn _sng_adj_reserve(a: *SngAdjacency, node, extra): i64 {
     return SNG_ERR_NONE;
 }
 
-# Appends (nbr, w) to node's list, after reserving its room. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with the list as
-# it was.
-#must_use
-fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
-    var e = _sng_adj_reserve(a, node, 1);
-    if (e != SNG_ERR_NONE) { return e; }
-    var rec = a.table + node * 24;
+# Writes (nbr, w) after the last entry of the list at record rec, which has room.
+fn _sng_adj_put(rec, nbr, w: f64): i64 {
     var len = load64(rec + 8);
     var at = load64(rec) + len * 16;
     store64(at, nbr);
     store64(at + 8, load64(&w));
     store64(rec + 8, len + 1);
+    return 0;
+}
+
+# Appends (nbr, w) to node's list, reserving room only when the list is full. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY
+# with the list as it was.
+#must_use
+fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
+    var rec = a.table + node * 24;
+    if (load64(rec + 8) >= load64(rec + 16)) {
+        var e = _sng_adj_reserve(a, node, 1);
+        if (e != SNG_ERR_NONE) { return e; }
+    }
+    _sng_adj_put(rec, nbr, w);
     return SNG_ERR_NONE;
 }
 
-# `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is reserved in
-# both lists before either is written, so on SNG_ERR_OUT_OF_MEMORY both are as they were.
+# `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is made in both
+# lists (a reserve only for a full one) before either is written, so on SNG_ERR_OUT_OF_MEMORY both hold what they
+# held. Writing in place after the reservations took a 5,000-edge build from 493 to 313 µs (M3a's review).
 #must_use
 fn _sng_adj_push_pair(a: *SngAdjacency, x, y, w: f64): i64 {
-    var e = _sng_adj_reserve(a, x, 1);
-    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_reserve(a, y, 1); }
+    var rx = a.table + x * 24;
+    var ry = a.table + y * 24;
+    var e = SNG_ERR_NONE;
+    if (load64(rx + 8) >= load64(rx + 16)) { e = _sng_adj_reserve(a, x, 1); }
+    if (e == SNG_ERR_NONE && x != y && load64(ry + 8) >= load64(ry + 16)) { e = _sng_adj_reserve(a, y, 1); }
     if (e != SNG_ERR_NONE) { return e; }
-    e = _sng_adj_push(a, x, y, w);
-    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_push(a, y, x, w); }
-    return e;
+    _sng_adj_put(rx, y, w);
+    if (x != y) { _sng_adj_put(ry, x, w); }
+    return SNG_ERR_NONE;
 }
 
 # Removes every entry of node's list whose neighbour is nbr, keeping the others in order (Rust's
@@ -1653,6 +1682,78 @@ fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64
         }
         k = k + 1;
     }
+    return SNG_ERR_NONE;
+}
+
+# ── the public adjacency (M3a; ADR-005 row 4, amended) ──────────────────────────────────
+# 1.1.0's `Vec<Vec<(usize, f64)>>` is public: `SocialNetwork.edges` and `TrustNetwork.relations` are public fields, and
+# the contagion functions take one. Cyrius takes no field's address, so `sng_network_edges` gives the network's, and
+# these read and extend it, or build one of a caller's own. Each index is a usize's bits (ADR-005 row 5, amended at
+# M3a): a node index past the lists, −1 (usize::MAX) among them, is 1.1.0's InvalidNetwork `node index {i} out of
+# bounds for {n} nodes`. `sng_adjacency_push` appends whatever it is given, as `Vec::push` does: a neighbour past the
+# lists, or a weight that is not finite, makes a malformed network, which every network function refuses.
+
+# Fills out with n empty lists (`vec![Vec::new(); n]`): SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the table can't be
+# had, n being 2⁶³ or more among them (Rust's `capacity overflow`), or SNG_ERR_COMPUTATION_ERROR for a null out. out is
+# left empty on failure.
+#must_use
+fn sng_adjacency_new(out: *SngAdjacency, n, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_new needs an adjacency"); }
+    if (n < 0) {
+        out.n = 0;
+        out.table = 0;
+        return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY);
+    }
+    return _sng_adj_new(out, n, err);
+}
+
+# Frees every list and the table; a is then the empty adjacency. Safe twice, and on a null a.
+fn sng_adjacency_drop(a: *SngAdjacency): i64 {
+    if (a == 0) { return 0; }
+    return _sng_adj_drop(a);
+}
+
+# The number of lists (`edges.len()`); 0 for a null a.
+#must_use
+fn sng_adjacency_nodes(a: *SngAdjacency): i64 {
+    if (a == 0) { return 0; }
+    return a.n;
+}
+
+# The length of node's list (`edges[node].len()`): Ok(len), or Err(SNG_ERR_INVALID_NETWORK) for a node past the lists,
+# or Err(SNG_ERR_COMPUTATION_ERROR) for a null a.
+#must_use
+fn sng_adjacency_len(a: *SngAdjacency, node, err: *SngError = 0): Result {
+    if (a == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_len needs an adjacency")); }
+    if (node < 0 || node >= a.n) { return Err(_sng_node_out_of_bounds(node, a.n, err)); }
+    return Ok(_sng_adj_len(a, node));
+}
+
+# Entry k of node's list (`edges[node][k]`): (SNG_ERR_NONE, the neighbour, the weight), or (the code, 0, 0.0):
+# SNG_ERR_INVALID_NETWORK for a node past the lists, SNG_ERR_COMPUTATION_ERROR for a k past the list (Rust panics) or
+# a null a.
+#must_use
+fn sng_adjacency_entry(a: *SngAdjacency, node, k, err: *SngError = 0): (i64, i64, f64) {
+    if (a == 0) {
+        return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_entry needs an adjacency"), 0, 0.0);
+    }
+    if (node < 0 || node >= a.n) { return (_sng_node_out_of_bounds(node, a.n, err), 0, 0.0); }
+    if (k < 0 || k >= _sng_adj_len(a, node)) {
+        return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "an entry index past the node's list"), 0, 0.0);
+    }
+    var w: f64 = _sng_adj_weight(a, node, k);
+    return (SNG_ERR_NONE, _sng_adj_nbr(a, node, k), w);
+}
+
+# Appends (nbr, w) to node's list (`edges[node].push((nbr, w))`), whatever nbr and w are. SNG_ERR_NONE, or (the list
+# as it was) SNG_ERR_INVALID_NETWORK for a node past the lists, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
+# for a null a.
+#must_use
+fn sng_adjacency_push(a: *SngAdjacency, node, nbr, w: f64, err: *SngError = 0): i64 {
+    if (a == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_push needs an adjacency"); }
+    if (node < 0 || node >= a.n) { return _sng_node_out_of_bounds(node, a.n, err); }
+    var e = _sng_adj_push(a, node, nbr, w);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
     return SNG_ERR_NONE;
 }
 
@@ -4551,6 +4652,44 @@ fn _sng_mean(xs, n): f64 {
     return s;
 }
 
+# ── Rust's usize semantics ───────────────────────────────────────────────────────────────
+# A usize is an i64 carrying its bits (ADR-005 row 5, amended at M3a for node indices and counts): these compare and
+# convert it unsigned, so −1 is usize::MAX, as in 1.1.0.
+
+# 1 when the usize a is ≥ the usize b: of two words with different signs, the negative one is the larger.
+#must_use
+#pure
+fn _sng_uge(a, b): i64 {
+    if ((a ^ b) < 0) {
+        if (a < 0) { return 1; }
+        return 0;
+    }
+    if (a >= b) { return 1; }
+    return 0;
+}
+
+# `a.max(b)` of two usizes.
+#must_use
+#pure
+fn _sng_umax(a, b): i64 {
+    if (_sng_uge(a, b) == 1) { return a; }
+    return b;
+}
+
+# `n as f64` of a usize, correctly rounded (round to nearest, ties to even). Past 2⁶³ − 1 the word is halved with its
+# low bit kept as a sticky bit (round to odd), converted, then doubled, which is exact.
+#must_use
+#pure
+fn _sng_usize_f64(n): f64 {
+    if (n >= 0) {
+        var x: f64 = f64_from(n);
+        return x;
+    }
+    var h: f64 = f64_from((n >> 1) | (n & 1));
+    var r: f64 = h * 2.0;
+    return r;
+}
+
 # ── the Lcg ──────────────────────────────────────────────────────────────────────────────
 
 # 1.1.0's `Lcg(u64)`: a seeded 64-bit linear congruential generator (Knuth's MMIX constants), deterministic across
@@ -4700,12 +4839,18 @@ fn _sng_json_w_f64(sb, x: f64): i64 {
     return SNG_ERR_NONE;
 }
 
-# Appends a usize (n ≥ 0) in decimal.
+# Appends a usize in decimal: the word's bits, unsigned (−1 is usize::MAX, 18446744073709551615).
 #must_use
 fn _sng_json_w_usize(sb, n): i64 {
     var tmp[24];
     var k = 24;
     var r = n;
+    if (r < 0) {
+        var q = (r >> 1) / 5;                    # ⌊r / 10⌋ of the unsigned r, which is < 2⁶³
+        k = 23;
+        store8(&tmp + k, 48 + (r - q * 10));     # its last digit (the product wraps)
+        r = q;
+    }
     while (k == 24 || r != 0) {
         k = k - 1;
         store8(&tmp + k, 48 + r % 10);
@@ -4783,7 +4928,8 @@ fn _sng_json_w_newtype_open(sb, name: cstring): i64 {
 const _SNG_JSON_DOC_SIZE = 96;
 
 # The arena starts at this many bytes per byte of rewritten text, plus _SNG_JSON_ARENA_PAD, and doubles up to
-# _SNG_JSON_ARENA_LIMIT per byte (plus 64 KiB).
+# _SNG_JSON_ARENA_LIMIT per byte (plus 64 KiB). Each doubling parses the text again, so a reader whose documents are
+# denser in values starts higher (`_sng_json_open_sized`): a network's need 27 to 66 bytes per byte (M3a's review).
 const _SNG_JSON_ARENA_FACTOR = 24;
 const _SNG_JSON_ARENA_PAD = 4096;
 const _SNG_JSON_ARENA_LIMIT = 128;
@@ -5005,6 +5151,13 @@ fn _sng_json_big_exp(t, n, out): i64 {
 # nothing held. Close it with `_sng_json_close(doc)` either way.
 #must_use
 fn _sng_json_open(doc, text, n): i64 {
+    return _sng_json_open_sized(doc, text, n, _SNG_JSON_ARENA_FACTOR);
+}
+
+# `_sng_json_open` with the arena starting at `factor` bytes per byte of rewritten text (the same limit): a hint, so a
+# low one costs another parse and a high one only memory.
+#must_use
+fn _sng_json_open_sized(doc, text, n, factor): i64 {
     store64(doc, 0);
     store64(doc + 8, 0);
     store64(doc + 16, 0 - 1);
@@ -5024,8 +5177,9 @@ fn _sng_json_open(doc, text, n): i64 {
         if (m == 0 - 1) { return SNG_ERR_DESERIALIZE; }
         return SNG_ERR_OUT_OF_MEMORY;
     }
-    var cap = _sng_sz_add(_sng_sz_mul(_SNG_JSON_ARENA_FACTOR, m), _SNG_JSON_ARENA_PAD);
+    var cap = _sng_sz_add(_sng_sz_mul(factor, m), _SNG_JSON_ARENA_PAD);
     var limit = _sng_sz_add(_sng_sz_mul(_SNG_JSON_ARENA_LIMIT, m), 65536);
+    if (cap > limit) { cap = limit; }
     var ps[_JP_STATE_SIZE];
     while (1 == 1) {
         var ab, asl = _sng_scratch_take(cap);
@@ -5326,6 +5480,40 @@ fn _sng_json_number_end(text, n): i64 {
         if (i == x) { return 0 - 1; }
     }
     return i;
+}
+
+# The end of the object or array that text[0, n) starts with (after whitespace), found by its brackets, strings
+# skipped with their escapes: the index past its closing bracket, or −1 when the text starts with neither `{` nor `[`
+# or the brackets never close. A validating reader of a struct reads text[0, end) alone, validates it, then checks the
+# rest is whitespace: serde_json's order (`from_str` deserializes, validation included, then `end()`), as
+# `_sng_json_number_end` gives it for a number. Where serde_json reads a well-formed value its end is this one; where
+# text[0, end) is malformed, the reader refuses it as serde_json refuses it before its end.
+#must_use
+fn _sng_json_value_end(text, n): i64 {
+    var i = 0;
+    while (i < n && _sng_json_ws(load8(text + i)) == 1) { i = i + 1; }
+    if (i >= n) { return 0 - 1; }
+    var c = load8(text + i);
+    if (c != 123 && c != 91) { return 0 - 1; }
+    var depth = 0;
+    while (i < n) {
+        c = load8(text + i);
+        if (c == 34) {
+            i = i + 1;
+            while (i < n && load8(text + i) != 34) {
+                if (load8(text + i) == 92) { i = i + 1; }
+                i = i + 1;
+            }
+            if (i >= n) { return 0 - 1; }
+        } elif (c == 123 || c == 91) {
+            depth = depth + 1;
+        } elif (c == 125 || c == 93) {
+            depth = depth - 1;
+            if (depth == 0) { return i + 1; }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
 }
 
 # ── the error codec ─────────────────────────────────────────────────────────────────────
@@ -6580,5 +6768,398 @@ fn sng_nash_equilibrium_from_json(text, n, out: *SngNashEquilibrium, err: *SngEr
     out.player2 = load64(&s2);
     out.payoff1 = x;
     out.payoff2 = y;
+    return SNG_ERR_NONE;
+}
+
+# --- network.cyr ---
+
+# network.cyr — sangha 1.1.0's src/network.rs (M3a): the `SocialNetwork` type, its methods and its validating JSON
+# reader, `density` and `degree_distribution`. M3b adds the seeded generators, M3c clustering, paths and betweenness.
+#
+# `SocialNetwork { node_count, edges }` is `SngSocialNetwork { node_count; edges: SngAdjacency }`: 24 bytes in the
+# caller's storage, its lists owned by the counted allocator (ADR-005 row 4, ADR-008). `sng_network_new(&net, n)`
+# fills it and `sng_network_drop(&net)` frees it. Both fields are public, as in 1.1.0: `net.node_count` is a field, and
+# `sng_network_edges(&net)` gives the adjacency (Cyrius takes no field's address), which `sng_adjacency_*` reads and
+# `sng_adjacency_push` extends. So a network can be malformed by hand as 1.1.0's can, and each function re-checks
+# what it relies on, in 1.1.0's order: the shape (one list per node) in O(1), then the neighbours. The adjacency's own
+# record (`edges.n`, `edges.table`) is not 1.1.0's to edit, as a `Vec`'s length and buffer are not: write it only
+# through `sng_adjacency_*`. A constructor or reader overwrites its out without dropping it, so drop a network before
+# reusing its storage.
+#
+# A node index or count is a usize's bits (ADR-005 row 5, amended at M3a): compared unsigned (`_sng_uge`), so −1 is
+# usize::MAX, out of bounds for every network and refused with 1.1.0's message for that usize. Once the shape check
+# has passed, node_count equals the number of lists, which is ≥ 0, so `j < 0 || j >= n` is that unsigned test.
+#
+# Each list keeps insertion order (P8), and nothing here reorders one.
+
+# 1.1.0's `SocialNetwork`: node_count nodes and their adjacency lists (`edges`).
+struct SngSocialNetwork {
+    node_count;
+    edges: SngAdjacency;
+}
+
+# The network's `edges`: the adjacency record after node_count.
+#must_use
+fn _sng_net_adj(net): *SngAdjacency {
+    return net + 8;
+}
+
+# `shape_mismatch(len, node_count)` (cold): InvalidNetwork (`edges length {len} != node_count {node_count}`, form 10).
+fn _sng_shape_mismatch(len, node_count, err: *SngError = 0): i64 {
+    return _sng_fail(err, SNG_ERR_INVALID_NETWORK, _SNG_FORM_SHAPE, "", len, "", node_count);
+}
+
+# `check_shape`: SNG_ERR_NONE when there is one list per node, else the shape mismatch.
+#must_use
+fn _sng_net_check_shape(net: *SngSocialNetwork, err: *SngError = 0): i64 {
+    if (net.edges.n == net.node_count) { return SNG_ERR_NONE; }
+    return _sng_shape_mismatch(net.edges.n, net.node_count, err);
+}
+
+# `SocialNetwork::new(n)`: fills out with n nodes and no edges. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the n lists
+# can't be had, n of 2⁶³ or more among them (Rust panics: ADR-005 row 6), or SNG_ERR_COMPUTATION_ERROR for a null out.
+# On failure out is the empty network (0 nodes).
+#must_use
+fn sng_network_new(out: *SngSocialNetwork, n, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_new needs a network"); }
+    out.node_count = 0;
+    var e = sng_adjacency_new(_sng_net_adj(out), n, err);
+    if (e != SNG_ERR_NONE) { return e; }
+    out.node_count = n;
+    return SNG_ERR_NONE;
+}
+
+# Frees the network's lists; net is then the empty network (0 nodes). Safe twice, and on a null net.
+fn sng_network_drop(net: *SngSocialNetwork): i64 {
+    if (net == 0) { return 0; }
+    _sng_adj_drop(_sng_net_adj(net));
+    net.node_count = 0;
+    return 0;
+}
+
+# The network's `edges`, its adjacency, for `sng_adjacency_*` (and the contagion functions); 0 for a null net.
+#must_use
+fn sng_network_edges(net: *SngSocialNetwork): *SngAdjacency {
+    if (net == 0) { return 0; }
+    return _sng_net_adj(net);
+}
+
+# `SocialNetwork::validate()`: SNG_ERR_NONE for a well-formed network, else InvalidNetwork for a shape mismatch, then
+# for the first neighbour out of bounds (list by list, in order), or ComputationError for the first weight that is not
+# finite (`edge weight of node[{i}] must be finite, got {w}`), whichever comes first; SNG_ERR_COMPUTATION_ERROR for a
+# null net.
+#must_use
+fn sng_network_validate(net: *SngSocialNetwork, err: *SngError = 0): i64 {
+    if (net == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_validate needs a network"); }
+    var c = _sng_net_check_shape(net, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var nc = net.node_count;
+    var rec = net.edges.table;
+    var i = 0;
+    while (i < nc) {
+        var q = load64(rec);
+        var end = q + load64(rec + 8) * 16;
+        while (q < end) {
+            var j = load64(q);
+            if (j < 0 || j >= nc) { return _sng_node_out_of_bounds(j, nc, err); }
+            var w: f64 = load64(q + 8);
+            if (w - w != 0.0) { return _sng_validate_finite_at(w, "edge weight of node", i, err); }
+            q = q + 16;
+        }
+        rec = rec + 24;
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
+# `SocialNetwork::add_edge(a, b, weight)`: appends (b, weight) to a's list and, unless a = b, (a, weight) to b's; adding
+# a pair twice makes a parallel edge. SNG_ERR_NONE, or, the network as it was: InvalidNetwork for a node out of bounds
+# (naming the larger, as usizes), then for a shape mismatch; ComputationError for a weight that is not finite
+# (`weight must be finite, got NaN`); SNG_ERR_OUT_OF_MEMORY (Rust aborts); SNG_ERR_COMPUTATION_ERROR for a null net.
+#must_use
+fn sng_network_add_edge(net: *SngSocialNetwork, a, b, weight: f64, err: *SngError = 0): i64 {
+    if (net == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_add_edge needs a network"); }
+    var nc = net.node_count;
+    if (!(a >= 0 && a < nc && b >= 0 && b < nc && net.edges.n == nc && weight - weight == 0.0)) {
+        if (_sng_uge(a, nc) == 1 || _sng_uge(b, nc) == 1) { return _sng_node_out_of_bounds(_sng_umax(a, b), nc, err); }
+        var c = _sng_net_check_shape(net, err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(weight, "weight", err); }
+        if (c != SNG_ERR_NONE) { return c; }
+    }
+    var e = _sng_adj_push_pair(_sng_net_adj(net), a, b, weight);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# `SocialNetwork::degree(node)`: Ok(the length of node's list, a self-loop counting once), or Err(InvalidNetwork) for a
+# node out of bounds, then for a shape mismatch; Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+#must_use
+fn sng_network_degree(net: *SngSocialNetwork, node, err: *SngError = 0): Result {
+    if (net == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_degree needs a network")); }
+    var nc = net.node_count;
+    if (!(node >= 0 && node < nc && net.edges.n == nc)) {
+        if (_sng_uge(node, nc) == 1) { return Err(_sng_node_out_of_bounds(node, nc, err)); }
+        var c = _sng_net_check_shape(net, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    return Ok(load64(net.edges.table + node * 24 + 8));
+}
+
+# `SocialNetwork::average_degree()`: the lists' total length over node_count (every list, whatever the shape), each
+# converted to f64 first; 0.0 for no nodes, and for a null net.
+#must_use
+fn sng_network_average_degree(net: *SngSocialNetwork): f64 {
+    if (net == 0 || net.node_count == 0) { return 0.0; }
+    var t: f64 = _sng_usize_f64(_sng_adj_entries(_sng_net_adj(net)));
+    var n: f64 = _sng_usize_f64(net.node_count);
+    var r: f64 = t / n;
+    return r;
+}
+
+# `SocialNetwork::edge_count()`: (the lists' total length + the self-loops) / 2, a self-loop being an entry of list i
+# whose neighbour is i, so each undirected edge counts once. Every list counts, whatever the shape; 0 for a null net.
+# The walk steps a pointer through each list (14 % faster than indexing, M3a's review).
+#must_use
+fn sng_network_edge_count(net: *SngSocialNetwork): i64 {
+    if (net == 0) { return 0; }
+    var rec = net.edges.table;
+    var stop = rec + net.edges.n * 24;
+    var total = 0;
+    var loops = 0;
+    var i = 0;
+    while (rec < stop) {
+        var q = load64(rec);
+        var len = load64(rec + 8);
+        var end = q + len * 16;
+        total = total + len;
+        while (q < end) {
+            if (load64(q) == i) { loops = loops + 1; }
+            q = q + 16;
+        }
+        rec = rec + 24;
+        i = i + 1;
+    }
+    return (total + loops) / 2;
+}
+
+# `PartialEq` (derived): 1 when a and b have the same node_count and the same lists, entry by entry, weights compared
+# as f64s (0.0 equals −0.0, a NaN equals nothing), else 0, and 0 when either is null.
+#must_use
+fn sng_network_eq(a: *SngSocialNetwork, b: *SngSocialNetwork): i64 {
+    if (a == 0 || b == 0) { return 0; }
+    if (a.node_count != b.node_count) { return 0; }
+    return _sng_adj_eq(_sng_net_adj(a), _sng_net_adj(b));
+}
+
+# `Clone` (derived): fills out with a copy of net, the same lists in the same order. out is overwritten, not dropped,
+# and must not be net. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with out the empty network, or SNG_ERR_COMPUTATION_ERROR
+# for a null network or out = net.
+#must_use
+fn sng_network_clone(out: *SngSocialNetwork, net: *SngSocialNetwork, err: *SngError = 0): i64 {
+    if (out == 0 || net == 0 || out == net) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_clone needs two distinct networks");
+    }
+    out.node_count = 0;
+    var e = _sng_adj_clone(_sng_net_adj(out), _sng_net_adj(net), err);
+    if (e != SNG_ERR_NONE) { return e; }
+    out.node_count = net.node_count;
+    return SNG_ERR_NONE;
+}
+
+# `density(network)`: 2E / (n(n − 1)), E the edge count and n the node count, in that operation order; 0.0 for fewer
+# than 2 nodes, and for a null net. Self-loops and parallel edges count toward E, so it can pass 1.
+#must_use
+fn sng_density(net: *SngSocialNetwork): f64 {
+    if (net == 0) { return 0.0; }
+    var n = net.node_count;
+    if (n >= 0 && n < 2) { return 0.0; }
+    var e: f64 = _sng_usize_f64(sng_network_edge_count(net));
+    var nf: f64 = _sng_usize_f64(n);
+    var num: f64 = 2.0 * e;
+    var n1: f64 = nf - 1.0;
+    var den: f64 = nf * n1;
+    var r: f64 = num / den;
+    return r;
+}
+
+# `degree_distribution(network)`: dist[d], the number of lists of length d, for d from 0 to the longest list's length
+# (every list counts, whatever the shape; none for no lists), into the caller's words out[0, cap). Ok(the length), or
+# Err(SNG_ERR_BUFFER_TOO_SMALL) for a shorter cap, with nothing written. A null out asks for the length alone: Ok(it),
+# nothing written (ADR-005 row 3, amended at M3a). Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+#must_use
+fn sng_degree_distribution(net: *SngSocialNetwork, out, cap, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_degree_distribution needs a network"));
+    }
+    var table = net.edges.table;
+    var lists = net.edges.n;
+    var count = 0;
+    var i = 0;
+    while (i < lists) {
+        var len = load64(table + i * 24 + 8);
+        if (len >= count) { count = len + 1; }
+        i = i + 1;
+    }
+    if (out == 0) { return Ok(count); }
+    if (cap < count) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    var d = 0;
+    while (d < count) {
+        store64(out + d * 8, 0);
+        d = d + 1;
+    }
+    i = 0;
+    while (i < lists) {
+        var at = out + load64(table + i * 24 + 8) * 8;
+        store64(at, load64(at) + 1);
+        i = i + 1;
+    }
+    return Ok(count);
+}
+
+# ── JSON ─────────────────────────────────────────────────────────────────────────────────
+
+# Appends the network as serde writes it, `{"node_count":3,"edges":[[[1,0.5]],[[0,0.5]],[[2,-1.5]]]}`: each list an
+# array of `[neighbour, weight]` tuples, node_count and the neighbours as usizes (unsigned), a weight that is not finite
+# as `null`, as serde_json writes one. Nothing is validated, as 1.1.0's `Serialize` validates nothing. The document's
+# room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null network or builder.
+#must_use
+fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
+    if (net == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_to_json needs a network and a builder");
+    }
+    var lists = net.edges.n;
+    var table = net.edges.table;
+    # At most 48 bytes around the lists, 3 per list (`[]` and a comma) and 56 per entry: `[`, 20 digits, `,`, the
+    # f64's room, `]` and a comma. Each f64 then finds its room already there.
+    var need = _sng_sz_add(_sng_sz_add(48, _sng_sz_mul(3, lists)),
+      _sng_sz_mul(_SNG_JSON_F64_ROOM + 24, _sng_adj_entries(_sng_net_adj(net))));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    e = _sng_json_w_key(sb, "node_count", 1);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, net.node_count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "edges", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < lists) {
+        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+        var data = load64(table + i * 24);
+        var len = load64(table + i * 24 + 8);
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < len) {
+            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+            var w: f64 = load64(data + k * 16 + 8);
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+            k = k + 1;
+        }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+        i = i + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# The reader's arena, in bytes per byte of document: a weighted network's documents need about 28, bare `[0,0]` entries
+# 41, so one parse does; a document of many empty lists (66) parses twice (M3a's review: the default 24 parsed every
+# network twice, 608 µs for 100 nodes).
+const _SNG_NET_JSON_ARENA = 48;
+
+# serde's derive of 1.1.0's `Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }` from the node v into out (map
+# or sequence form; each entry a 2-tuple; each weight any JSON number in f64's range, so always finite). On failure
+# out holds what was read so far, for the caller to drop. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_net_read(v, out: *SngSocialNetwork): i64 {
+    var names[16];
+    store64(&names, "node_count");
+    store64(&names + 8, "edges");
+    var slots[16];
+    var e = _sng_json_struct(v, &names, 2, &slots);
+    if (e != SNG_ERR_NONE) { return e; }
+    var nc = 0;
+    e = _sng_json_usize(load64(&slots), &nc);
+    if (e != SNG_ERR_NONE) { return e; }
+    var ev = load64(&slots + 8);
+    if (bayan_json_v_tag(ev) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+    var lists = bayan_json_v_arr_len(ev);
+    var adj = _sng_net_adj(out);
+    e = _sng_adj_new(adj, lists);
+    if (e != SNG_ERR_NONE) { return e; }
+    var pair[16];
+    var i = 0;
+    while (i < lists) {
+        var lv = bayan_json_v_arr_get(ev, i);
+        if (lv == 0 || bayan_json_v_tag(lv) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+        var m = bayan_json_v_arr_len(lv);
+        if (m > 0) {
+            e = _sng_adj_reserve(adj, i, m);
+            if (e != SNG_ERR_NONE) { return e; }
+        }
+        var k = 0;
+        while (k < m) {
+            e = _sng_json_fixed_array(bayan_json_v_arr_get(lv, k), 2, &pair);
+            var j = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&pair), &j); }
+            var wb = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&pair + 8), &wb); }
+            if (e != SNG_ERR_NONE) { return e; }
+            var w: f64 = 0.0;
+            store64(&w, wb);
+            e = _sng_adj_push(adj, i, j, w);                   # reserved: never fails
+            if (e != SNG_ERR_NONE) { return e; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    out.node_count = nc;
+    return SNG_ERR_NONE;
+}
+
+# Reads a SocialNetwork document, text[0, n), into out as 1.1.0's validating `Deserialize` reads one, under serde_json's
+# `from_str`: serde's derive reads `{"node_count": …, "edges": [[[neighbour, weight], …], …]}` (or the sequence form
+# `[node_count, edges]`), then `validate()` runs, then `end()` checks that only whitespace follows. SNG_ERR_NONE with
+# out filled (drop it), or, with out the empty network:
+# - the validation's code and record (ADR-005 row 15): InvalidNetwork for a shape mismatch (`edges length 2 !=
+#   node_count 3`) or a neighbour out of bounds, even with malformed text after the document, as 1.1.0 refuses it;
+# - SNG_ERR_DESERIALIZE for what serde_json refuses itself, or text after a valid document; a node count or neighbour
+#   of 2⁶³ or more among them, which 1.1.0 reads (ADR-005 row 5);
+# - SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_from_json needs a network and a text");
+    }
+    out.node_count = 0;
+    out.edges.n = 0;
+    out.edges.table = 0;
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var doc[_SNG_JSON_DOC_SIZE];
+    var e = _sng_json_open_sized(&doc, text, end, _SNG_NET_JSON_ARENA);
+    if (e == SNG_ERR_NONE) { e = _sng_net_read(_sng_json_root(&doc), out); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) {
+        sng_network_drop(out);
+        return _sng_fail_plain(err, e);
+    }
+    e = sng_network_validate(out, err);
+    if (e != SNG_ERR_NONE) {
+        sng_network_drop(out);
+        return e;
+    }
+    var k = end;
+    while (k < n) {
+        if (_sng_json_ws(load8(text + k)) == 0) {
+            sng_network_drop(out);
+            return _sng_fail_plain(err, SNG_ERR_DESERIALIZE);
+        }
+        k = k + 1;
+    }
     return SNG_ERR_NONE;
 }

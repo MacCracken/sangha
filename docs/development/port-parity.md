@@ -1179,3 +1179,123 @@ all 109 of their unit tests and 5 integration tests ported.
 - the fourteen test files pass on four targets with identical output;
 - coverage is 45 of 45 public functions;
 - surface parity, the ledgers (132 of 425 Rust tests; 12 upstream rows), the fuzz harness and the probes pass.
+
+## 19. M3a: network's type, methods, density, distribution and JSON (2026-12-03)
+
+The plan splits M3 three ways: M3a the type, M3b the seeded generators, M3c clustering, BFS, paths and betweenness.
+M3a ports everything of network.rs that the generators and the paths build on.
+
+**The type.** `SngSocialNetwork { node_count; edges: SngAdjacency }` is 24 bytes in the caller's storage. The
+adjacency sits in place, and `_sng_net_adj(net)` (`net + 8`) is its address, the one warning-free typed form of a
+field's address. 1.1.0's two fields are public:
+- `node_count` stays a field;
+- `edges` is `sng_network_edges(&net)`, read and extended through the adjacency's new public functions.
+
+So the hand edits 1.1.0's tests make (a dangling neighbour pushed, a list too few) can be made here, and every
+function re-checks the shape and the neighbours in 1.1.0's order.
+
+**A usize's bits.** 1.1.0's indices are usizes, and its messages print them as such (`node index
+18446744073709551615 out of bounds for 3 nodes` for `usize::MAX`). The port compares and prints a node index or count
+unsigned:
+- `_sng_uge` and `_sng_umax` compare;
+- error forms 4, 5 and 10 print through `_sng_err_udec`;
+- the JSON usize writer prints its word unsigned.
+
+So −1 is usize::MAX, with 1.1.0's own message, and `a.max(b)` names the larger as usizes. Converting a usize to f64 for
+`average_degree` and `density`, `_sng_usize_f64` rounds correctly past 2⁶³: it halves the word with a sticky bit,
+converts, and doubles. Tests pin usize::MAX to 2⁶⁴, 2⁶³ to 2⁶³, and 2⁶³ + 1025 rounding up. The corpus carries such
+indices and counts as their bits: the `error` module gains 8 rows past 2⁶³, and network rows use `node_count`
+usize::MAX and 2⁶³ and neighbours of usize::MAX.
+
+**The reader's order.** serde's derive reads `Raw`, `validate()` runs inside `Deserialize`, and only then does
+`from_str` check what follows. So `{"node_count":3,"edges":[]} trailing` is the validation's `edges length 0 !=
+node_count 3`, not a syntax error. `_sng_json_value_end` finds the leading object's or array's end by its brackets,
+skipping strings with their escapes. The reader parses that prefix, validates, then checks the rest. gen.py ends the
+value with Python's `raw_decode`, validate.py with its own parser stopping where its value ends; the two agree on all
+77 documents and every round trip.
+
+**Golden `network`: 2,952 rows**, both models in agreement:
+
+| Function | Rows | Class | Inputs |
+|---|---|---|---|
+| `SocialNetwork::new` | 8 | A | n from 0 to 100 |
+| `SocialNetwork::validate`, `edge_count`, `average_degree` (B), `density` (B), `degree_distribution` | 176 each | A, B | every network |
+| `SocialNetwork::degree` | 176 | A | a `v:` list of nodes per network: 0, n − 1, n, a random one, and usize::MAX, 2⁶³ or n + 1 |
+| `SocialNetwork::add_edge` | 863 | A | per network: an in-bounds edge, a self-loop, a random edge, two refusals in rotation (out of bounds, usize::MAX on either side, a NaN or infinite weight, −0); the result, then the network after |
+| `SocialNetwork::to_json` | 176 | A | every network, the malformed ones included (serde validates nothing on write) |
+| `SocialNetwork::from_json` | 416 | A | each well-formed network's text and one variant (spaced, the sequence form, whitespace around), and 77 documents |
+| `SocialNetwork::eq` | 352 | A | each network with a copy, and with one change in rotation (a zero's sign, a weight's next double, a neighbour, the node count) |
+| `SocialNetwork::add_edge*` | 81 | A | `new(n)` then a sequence of `add_edge`, every result kept: 41 of bhava's shape (each entry with i ≤ j, errors ignored), 40 sequences mixing valid and refused edges |
+
+The networks are:
+- 1.1.0's tests' networks;
+- complete graphs of 2 to 7 nodes, a star, a path, a ring, and a triangle with a self-loop and parallel edges;
+- a path whose weights are the 14 finite special values;
+- a 100-spoke hub;
+- 14 malformed by hand: shape, bounds and weight refusals and their order, usizes past 2⁶³, one-way entries,
+  self-loops only;
+- 120 seeded networks of up to 24 nodes, a fifth of them then edited by hand.
+
+The parity harness builds each network raw through `sng_adjacency_push`, and writes each one back through
+`sng_adjacency_entry`. **2,946 ok, 6 accepted:**
+- 4 by ADR-005 row 5: documents holding a usize of 2⁶³ or more, which 1.1.0 reads and then refuses in `validate()`,
+  and the port refuses as a JSON error;
+- 2 by row 14: a lone surrogate and 200 levels of nesting in an unknown member.
+
+Round trips of networks holding such usizes are not generated; the four documents carry the case.
+
+**Accuracy.** Every one of the module's 24,399 float outputs is correctly rounded:
+- `average_degree` and `density` against their exact rationals, at most 0.476 and 0.495 ulp;
+- the weights `add_edge` and the sequences carry, against the values given;
+- `from_json`'s weights against the decimals the documents spell.
+
+**Tests:** `tests/network.tcyr`, 188 assertions, carry 15 of network.rs's 62 tests. 19 wait for M3b, and 28, with both
+integration tests, for M3c; the Rust-test ledger names each one. The port's own tests cover:
+- a usize's bits and the u64-to-f64 conversion;
+- the malformed networks;
+- the public adjacency's refusals and null pointers;
+- equality with signed zeros and NaN, and clone;
+- the distribution's length query;
+- the JSON forms and orders;
+- every allocation of `new`, `add_edge`, `clone` and `from_json` refused in turn: nothing leaked, the network as it
+  was;
+- a 10³-round build/JSON/drop soak with the bump heap, the freelist arena, the live blocks and the pool unmoved.
+
+The fuzz harness now reads every mutated document as a network too. 20,000 per pass, 3,124 accepted by some reader;
+an accepted network validates and round-trips byte for byte, and a refusal is serde_json's, out of memory, or the
+validation's InvalidNetwork with a message that renders.
+
+**The review.** Three findings, each measured by interleaved A/Bs pinned to one core, with every golden row
+unchanged:
+- **`add_edge` reserved each list twice.** `_sng_adj_push_pair` reserved room in both lists, then called
+  `_sng_adj_push`, which reserved again. The pushes now reserve only a full list, then write in place. A 5,000-edge
+  build fell from 493 to 313 µs: 181 µs of allocation, 132 of the rest. M1's adjacency builds fell with it (10⁴ nodes
+  4.06 → 2.88 ms; 50 nodes built and dropped 14.8 → 9.52 µs).
+- **`edge_count` indexed each entry.** Stepping a pointer took it from 823 to 704 ns on 400 entries; unrolled by two
+  it measured 742, so the plain step stays. `validate` steps the same way.
+- **The reader parsed every network twice.** The arena starts at 24 bytes per byte of text. A network's tree needs 27
+  to 66: 29 for the benchmark's lattice, 66 for a document of empty lists, measured by the bump allocator's high
+  water. So bayan filled the arena, was refused, and parsed again in one twice the size. `_sng_json_open_sized` lets
+  a reader start higher, and the network's starts at 48. The 100-node read fell from 608 to 381 µs:
+  - 61 µs is the pre-pass;
+  - about 275 µs is bayan's parse, as fast as it runs on the stdlib's own arena;
+  - about 45 µs is the network built and validated.
+
+  bayan costs 175–285 ns a value in such documents (an empty array almost as much as a number), against its open
+  issue's 15–25 ns a byte for strings. An addendum is drafted.
+
+`density_100` is 770 ns against Rust's 225 (3.4×), timed on the β = 0 lattice until Watts-Strogatz ports. The rest
+are Cyrius-only: a 1,000-node, k = 10 lattice built through `add_edge` in 411 µs (82 ns an edge), the 100-node
+lattice written in 205 µs and read in 381 µs, its distribution in 418 ns.
+
+**Surface.** `scripts/surface_parity.py` maps 12 of network.rs's 21 public items; the other 9, the generators and the
+paths, wait for M3b and M3c.
+
+**Gates:** all steps exit 0 in 297 s, at load 3.5–4.5:
+- the fifteen test files pass on four targets, with one parity summary line on all four (53,246 ok, 12 accepted);
+- coverage is 65 of 65 public functions;
+- surface parity, the ledgers (147 of 425 Rust tests; 12 upstream rows), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.
+
+The first run failed only the audit's documentation check: inserting the network benchmarks had parted
+`tests/sangha.bcyr`'s `main` from its comment. The rerun after the fix is the one recorded.

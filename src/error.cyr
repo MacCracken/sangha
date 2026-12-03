@@ -57,7 +57,9 @@ struct SngError {
 # 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`; 7 the counted text of `{index}`
 # bytes at `{name}` (a String payload, which may hold any byte, NUL included); 8 influence.rs's `adopters ({index})
 # cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
-# count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed. 0: nothing recorded.
+# count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed; 10 network.rs's `edges length {index} != node_count
+# {value}`. Forms 4, 5 and 10 print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's
+# 18446744073709551615, as 1.1.0 prints it (ADR-005, M3a). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -68,6 +70,7 @@ const _SNG_FORM_TEXT = 6;
 const _SNG_FORM_TEXT_N = 7;
 const _SNG_FORM_ADOPTERS = 8;
 const _SNG_FORM_COUNT = 9;
+const _SNG_FORM_SHAPE = 10;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -280,6 +283,14 @@ fn _sng_err_dec(buf, cap, at, n): i64 {
     return _sng_err_put(buf, cap, at, &d + k + 1, 23 - k);
 }
 
+# _sng_err_put of a word as an unsigned integer in decimal (a usize's bits: −1 is 18446744073709551615).
+fn _sng_err_udec(buf, cap, at, n): i64 {
+    if (n >= 0) { return _sng_err_dec(buf, cap, at, n); }
+    var q = (n >> 1) / 5;                                       # ⌊n / 10⌋ of the unsigned n, which is < 2⁶³
+    at = _sng_err_dec(buf, cap, at, q);
+    return _sng_err_dec(buf, cap, at, n - q * 10);              # the last digit, n mod 10 (the product wraps)
+}
+
 # _sng_err_put of an f64 (its bits) in Rust's Display, rendered by fmtf into a 400-byte stack buffer (the longest
 # Display of an f64 is 327 characters, so the builder never grows).
 fn _sng_err_f64(buf, cap, at, w): i64 {
@@ -316,15 +327,21 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
     }
     if (form == _SNG_FORM_ALLOCATION) {
         at = _sng_err_cstr(buf, cap, at, "cannot allocate ");
-        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_udec(buf, cap, at, err.index);
         return _sng_err_cstr(buf, cap, at, " elements");
     }
     if (form == _SNG_FORM_NODE_BOUNDS) {
         at = _sng_err_cstr(buf, cap, at, "node index ");
-        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_udec(buf, cap, at, err.index);
         at = _sng_err_cstr(buf, cap, at, " out of bounds for ");
-        at = _sng_err_dec(buf, cap, at, err.value);
+        at = _sng_err_udec(buf, cap, at, err.value);
         return _sng_err_cstr(buf, cap, at, " nodes");
+    }
+    if (form == _SNG_FORM_SHAPE) {
+        at = _sng_err_cstr(buf, cap, at, "edges length ");
+        at = _sng_err_udec(buf, cap, at, err.index);
+        at = _sng_err_cstr(buf, cap, at, " != node_count ");
+        return _sng_err_udec(buf, cap, at, err.value);
     }
     if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
     if (form == _SNG_FORM_TEXT_N) { return _sng_err_put(buf, cap, at, err.name, err.index); }

@@ -13,7 +13,8 @@
 # not correctly rounded, and target-dependent: ADR-006), the JSON writers (M1 part 3a: an f64 in serde_json's form
 # and an error document), the readers (M1 part 3b: the same two read back, each a pre-pass, a pool claim, bayan's
 # parse, the reader and the release), a pool claim, and the total-order sort and select and the adjacency's builds
-# (M1 part 4: probe 4's and probe 2's workloads). 1.1.0 has no benchmark of these.
+# (M1 part 4: probe 4's and probe 2's workloads), and a network built through add_edge, written and read as JSON,
+# and its distribution (M3a). 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -31,6 +32,7 @@ include "src/group.cyr"
 include "src/opinion.cyr"
 include "src/inequality.cyr"
 include "src/game_theory.cyr"
+include "src/network.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -626,6 +628,94 @@ fn bench_game_ipd(): i64 {
     return 0;
 }
 
+# The ring lattice of n nodes, each linked to its k nearest (Watts-Strogatz at β = 0), into out.
+fn bench_lattice(out: *SngSocialNetwork, n, k): i64 {
+    var e = sng_network_new(out, n);
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < n) {
+        var j = 1;
+        while (e == SNG_ERR_NONE && j <= k / 2) {
+            e = sng_network_add_edge(out, i, (i + j) % n, 1.0);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return e;
+}
+
+# network/density_100: density of a 100-node network with 200 edges, 10^6 times. 1.1.0 times it on
+# watts_strogatz(100, 4, 0.3); until the generator ports (M3b) this is its β = 0 lattice, the same 100 lists and 400
+# entries, which is what `edge_count` walks.
+fn bench_network_density(): i64 {
+    var net: SngSocialNetwork;
+    _bn_sink = _bn_sink + bench_lattice(&net, 100, 4);
+    var b = bench_new("network/density_100");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var d: f64 = sng_density(&net);
+        _bn_sink = _bn_sink + load64(&d);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    sng_network_drop(&net);
+    return 0;
+}
+
+# Cyrius-only (1.1.0 has no benchmark of these): building the 1,000-node, k = 10 lattice through add_edge (5,000
+# edges, every list grown from empty) and dropping it; the 100-node lattice written as JSON and read back (validated);
+# its degree distribution.
+fn bench_network_cyrius(): i64 {
+    var net: SngSocialNetwork;
+    var b = bench_new("network/build_lattice_1000_10");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100) {
+        _bn_sink = _bn_sink + bench_lattice(&net, 1000, 10);
+        sng_network_drop(&net);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100);
+    bench_report(b);
+    _bn_sink = _bn_sink + bench_lattice(&net, 100, 4);
+    var sb = str_builder_new();
+    var c = bench_new("network/to_json_100");
+    bench_batch_start(c);
+    i = 0;
+    while (i < 10000) {
+        store64(sb + 8, 0);
+        _bn_sink = _bn_sink + sng_network_to_json(&net, sb);
+        i = i + 1;
+    }
+    bench_batch_stop(c, 10000);
+    bench_report(c);
+    var back: SngSocialNetwork;
+    var d = bench_new("network/from_json_100");
+    bench_batch_start(d);
+    i = 0;
+    while (i < 10000) {
+        _bn_sink = _bn_sink + sng_network_from_json(load64(sb), load64(sb + 8), &back);
+        sng_network_drop(&back);
+        i = i + 1;
+    }
+    bench_batch_stop(d, 10000);
+    bench_report(d);
+    var dist[64];
+    var f = bench_new("network/degree_distribution_100");
+    bench_batch_start(f);
+    i = 0;
+    while (i < 1000000) {
+        var t, v = sng_degree_distribution(&net, &dist, 8);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(f, 1000000);
+    bench_report(f);
+    sng_network_drop(&net);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -653,6 +743,8 @@ fn main(): i64 {
     bench_inequality_lorenz();
     bench_game_nash();
     bench_game_ipd();
+    bench_network_density();
+    bench_network_cyrius();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

@@ -540,11 +540,11 @@ def error_model(fn, ins):
         if math.isfinite(x):
             return [ins[0]]
         return ["E:ComputationError", s_tok(fill(ERR_FORMS["overflow"], name=name, value=display_f64(x)))]
-    if fn == "node_out_of_bounds":
-        return ["E:InvalidNetwork",
-                s_tok(fill(ERR_FORMS["node"], index=str(tok_i(ins[0])), node_count=str(tok_i(ins[1]))))]
+    if fn == "node_out_of_bounds":                      # a usize: the i64 token's bits, unsigned
+        return ["E:InvalidNetwork", s_tok(fill(ERR_FORMS["node"], index=str(tok_i(ins[0]) % TWO64),
+                                                node_count=str(tok_i(ins[1]) % TWO64)))]
     if fn == "allocation_failed":
-        return ["E:ComputationError", s_tok(fill(ERR_FORMS["alloc"], len=str(tok_i(ins[0]))))]
+        return ["E:ComputationError", s_tok(fill(ERR_FORMS["alloc"], len=str(tok_i(ins[0]) % TWO64)))]
     if fn == "SanghaError::fmt":
         variant = ins[0].split(".", 1)[1]
         return [s_tok(ERR_PREFIXES[variant].replace("{0}", tok_s(ins[1])))]
@@ -1328,6 +1328,198 @@ def game_theory_model(fn, ins):
     return None
 
 
+# ── network (M3a), modelled separately from gen.py ──
+
+def vn_shape_form():
+    """network.rs's own message for a shape mismatch, read with a regex from its `shape_mismatch`."""
+    return one("network", r'fn shape_mismatch\(len: usize, node_count: usize\) -> SanghaError \{ '
+                          r'SanghaError::InvalidNetwork\(format!\("([^"]*)"\)\) \}')
+
+
+def vn_read(ins, k):
+    """The network written at token k: (node_count, lists, the index after it); a usize from its i64 bits."""
+    nc = tok_i(ins[k]) % TWO64
+    count = int(ins[k + 1][2:])
+    at = k + 2
+    lists = []
+    while len(lists) < count:
+        size = int(ins[at][2:])
+        flat = ins[at + 1:at + 1 + 2 * size]
+        lists.append([(tok_i(flat[2 * e]) % TWO64, tok_f(flat[2 * e + 1])) for e in range(size)])
+        at += 1 + 2 * size
+    return nc, lists, at
+
+
+def vn_write(nc, lists):
+    out = [f"i:{as_i64(nc)}", f"v:{len(lists)}"]
+    for lst in lists:
+        out.append(f"v:{len(lst)}")
+        for j, w in lst:
+            out += [f"i:{as_i64(j)}", f_tok(w)]
+    return out
+
+
+def vn_bound(index, nc):
+    raise VFail(["E:InvalidNetwork", s_tok(fill(ERR_FORMS["node"], index=str(index), node_count=str(nc)))])
+
+
+def vn_shape(nc, lists):
+    if len(lists) != nc:
+        raise VFail(["E:InvalidNetwork", s_tok(fill(vn_shape_form(), len=str(len(lists)), node_count=str(nc)))])
+
+
+def vn_validate(nc, lists):
+    vn_shape(nc, lists)
+    for i in range(len(lists)):
+        for j, w in lists[i]:
+            if not j < nc:
+                vn_bound(j, nc)
+            vo_at(w, "edge weight of node", i, "validate_finite")
+
+
+def vn_add(nc, lists, a, b, w):
+    """add_edge on a copy: the lists after, or VFail."""
+    if a >= nc or b >= nc:
+        vn_bound(a if a > b else b, nc)
+    vn_shape(nc, lists)
+    vp_check(w, "weight", "validate_finite")
+    out = [list(lst) for lst in lists]
+    out[a] = out[a] + [(b, w)]
+    if b != a:
+        out[b] = out[b] + [(a, w)]
+    return out
+
+
+def vn_degree(nc, lists, node):
+    if node >= nc:
+        vn_bound(node, nc)
+    vn_shape(nc, lists)
+    return len(lists[node])
+
+
+def vn_edges(lists):
+    entries = 0
+    loops = 0
+    for i, lst in enumerate(lists):
+        entries += len(lst)
+        loops += [j for j, _ in lst].count(i)
+    return (entries + loops) >> 1
+
+
+def vn_same(a, b):
+    na, la = a
+    nb, lb = b
+    if na != nb or len(la) != len(lb):
+        return 0
+    for x, y in zip(la, lb):
+        if len(x) != len(y):
+            return 0
+        for (j1, w1), (j2, w2) in zip(x, y):
+            if j1 != j2 or is_nan(w1) or is_nan(w2) or w1 != w2:
+                return 0
+    return 1
+
+
+def vn_doc(nc, lists):
+    parts = []
+    for lst in lists:
+        parts.append("[" + ",".join("[" + str(j) + "," + vg_num(w) + "]" for j, w in lst) + "]")
+    return '{"node_count":' + str(nc) + ',"edges":[' + ",".join(parts) + "]}"
+
+
+def vn_from_json(raw):
+    """SocialNetwork's Deserialize under serde_json's `from_str`: VDoc reads one value from the start and stops where
+    it ends; serde's derive reads `Raw` from it; `validate()`; then nothing but whitespace may follow."""
+    d = VDoc(raw)
+    node = d.value(0)
+    fields = v_struct(node, ("node_count", "edges"))
+
+    def usize(n):
+        if n[0] != "num":
+            raise VRefuse()
+        kind, x = v_num(n[1])
+        if kind != "u64":
+            raise VRefuse()
+        return x
+    nc = usize(fields["node_count"])
+    lists = []
+    for lst in vg_seq(fields["edges"], len(fields["edges"][1]) if fields["edges"][0] == "arr" else -1):
+        lists.append([(usize(e[0]), v_f64_field(e[1])) for e in
+                      (vg_seq(x, 2) for x in vg_seq(lst, len(lst[1]) if lst[0] == "arr" else -1))])
+    vn_validate(nc, lists)
+    d.skip_ws()
+    if d.i != len(d.b):
+        raise VRefuse()
+    return vn_write(nc, lists)
+
+
+def network_model(fn, ins):
+    try:
+        if fn == "SocialNetwork::new":
+            n = tok_i(ins[0])
+            return vn_write(n, [[] for _ in range(n)])
+        if fn == "SocialNetwork::from_json":
+            try:
+                return vn_from_json(tok_raw(ins[0]))
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "SocialNetwork::add_edge*":
+            n, count = tok_i(ins[0]), int(ins[1][2:])
+            lists = [[] for _ in range(n)]
+            out = []
+            for k in range(count):
+                a, b, w = tok_i(ins[2 + 3 * k]) % TWO64, tok_i(ins[3 + 3 * k]) % TWO64, tok_f(ins[4 + 3 * k])
+                try:
+                    lists = vn_add(n, lists, a, b, w)
+                    out.append("i:0")
+                except VFail as f:
+                    out += f.toks
+            return out + vn_write(n, lists)
+        if not fn.startswith("SocialNetwork::") and fn not in ("density", "degree_distribution"):
+            return None
+        nc, lists, at = vn_read(ins, 0)
+        if fn == "SocialNetwork::validate":
+            vn_validate(nc, lists)
+            return []
+        if fn == "SocialNetwork::edge_count":
+            return [f"i:{vn_edges(lists)}"]
+        if fn == "SocialNetwork::average_degree":
+            if nc == 0:
+                return [f_tok(0.0)]
+            return [f_tok(float(sum(map(len, lists))) / float(nc))]
+        if fn == "density":
+            if nc in (0, 1):
+                return [f_tok(0.0)]
+            nf = float(nc)
+            return [f_tok(2.0 * float(vn_edges(lists)) / (nf * (nf - 1.0)))]
+        if fn == "degree_distribution":
+            sizes = [len(lst) for lst in lists]
+            top = max(sizes) + 1 if sizes else 0
+            return [f"v:{top}"] + [f"i:{sizes.count(d)}" for d in range(top)]
+        if fn == "SocialNetwork::degree":
+            out = []
+            for t in ins[at + 1:at + 1 + int(ins[at][2:])]:
+                try:
+                    out.append(f"i:{vn_degree(nc, lists, tok_i(t) % TWO64)}")
+                except VFail as f:
+                    out += f.toks
+            return out
+        if fn == "SocialNetwork::add_edge":
+            a, b, w = tok_i(ins[at]) % TWO64, tok_i(ins[at + 1]) % TWO64, tok_f(ins[at + 2])
+            try:
+                return vn_write(nc, vn_add(nc, lists, a, b, w))
+            except VFail as f:
+                return f.toks + vn_write(nc, lists)
+        if fn == "SocialNetwork::to_json":
+            return [s_tok(vn_doc(nc, lists))]
+        if fn == "SocialNetwork::eq":
+            nc2, lists2, _ = vn_read(ins, at)
+            return [f"i:{vn_same((nc, lists), (nc2, lists2))}"]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -1394,6 +1586,9 @@ def model(fn, ins, consts):
     gt_rows = game_theory_model(fn, ins)
     if gt_rows is not None:
         return gt_rows
+    net_rows = network_model(fn, ins)
+    if net_rows is not None:
+        return net_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

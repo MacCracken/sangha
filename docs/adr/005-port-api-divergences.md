@@ -149,3 +149,44 @@ write through or read, with `SNG_ERR_COMPUTATION_ERROR`, never a crash. The revi
 Since a null record has nowhere to say why, `sng_error_message` returns the code alone. Rust can pass none of these,
 so no golden row has one; `tests/population.tcyr` and `tests/error.tcyr` check them.
 
+
+**Amended 2026-12-03 (M3a): `SocialNetwork`, a usize's bits, and the distribution's length.**
+- **Row 4, the first handle type.** `SocialNetwork` is `SngSocialNetwork { node_count; edges: SngAdjacency }`: 24
+  bytes in the caller's storage, its lists owned by the counted allocator. `sng_network_new(&net, n)` fills it and
+  `sng_network_drop` frees it. `sng_network_clone` is the derived `Clone`, and `sng_network_eq` is row 12's
+  `PartialEq`. The methods are `sng_network_*`, P6's own example. 1.1.0's two fields are public:
+  - `node_count` is a field here too;
+  - Cyrius can't take `edges`'s address, so `sng_network_edges(&net)` gives it. It is an `SngAdjacency`, read with
+    `sng_adjacency_nodes`, `_len` and `_entry`, and extended with `sng_adjacency_push`, which appends anything, as
+    `Vec::push` does.
+
+  So a network can be malformed by hand as 1.1.0's can, and each function re-checks it as 1.1.0's do. The adjacency's
+  own record is the `Vec`'s internals and not for editing. A constructor or reader overwrites its `out` without
+  dropping it.
+- **Row 5, node indices and counts.** A usize is an i64 carrying its bits. Where 1.1.0 compares or prints a node index
+  or a node count, the port does so unsigned: error forms 4, 5 and the new 10, and the JSON usize writer. So −1 is
+  usize::MAX, out of bounds for every network, and is refused with 1.1.0's own message for usize::MAX; `a.max(b)` names
+  the larger as usizes. The golden rows carry such indices and counts as their bits.
+  - Allocating 2⁶³ or more lists (`sng_network_new`, `sng_adjacency_new`) is `SNG_ERR_OUT_OF_MEMORY`, where Rust's
+    `vec!` panics on capacity overflow (row 6).
+  - The JSON reader still refuses a usize of 2⁶³ or more. So a network document holding one, as a node count or a
+    neighbour, is `SNG_ERR_DESERIALIZE` here, where 1.1.0 reads it and its `validate()` refuses it. The harness
+    accepts those rows (4 documents) by this row.
+- **Row 3, `degree_distribution`.** Its length, the longest list's plus one, isn't known before the call, but one pass
+  over the lists finds it. So the result goes to the caller's buffer `(out, cap)`, with `SNG_ERR_BUFFER_TOO_SMALL` for
+  a short one, and a null `out` asks for the length alone. A handle would allocate where nothing needs to.
+- **Row 15, the network's reader.** `SocialNetwork` validates on read, inside serde's `Deserialize`, so the
+  validation's error wins over text after the document, as Opinion's does. bayan parses a whole text, so the reader
+  first finds where the leading object or array ends by its brackets (strings skipped, with their escapes). It reads
+  that prefix, validates, then checks the rest. A weight is any JSON number in f64's range, so a document can't carry
+  a weight that isn't finite: on read, validation refuses shape mismatches and neighbours out of bounds.
+- **Null pointers (M2's review).** The infallible functions have no code to return, so they read a null network as
+  the empty one:
+  - `average_degree`, `density`: 0.0;
+  - `edge_count`: 0;
+  - `eq`: not equal;
+  - `edges`: 0;
+  - `drop`: nothing.
+
+  Every fallible one refuses it with `SNG_ERR_COMPUTATION_ERROR`. `sng_network_clone` also refuses cloning a network
+  into its own storage.

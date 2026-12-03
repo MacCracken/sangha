@@ -1,12 +1,13 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
-# part 1) and game_theory's three readers (M2b part 2), on documents mutated from
+# part 1), game_theory's three readers (M2b part 2) and `sng_network_from_json` (M3a), on documents mutated from
 # valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
 # the text truncated; two documents spliced; deep nesting).
 #
 # For each it checks:
-# - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY or (for the error reader) SNG_ERR_BUFFER_TOO_SMALL, never
-#   a crash or another code;
+# - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, (for the error reader) SNG_ERR_BUFFER_TOO_SMALL or (for
+#   the validating readers) the validation's code with a message that renders, never a crash or another code;
+# - an accepted network is well formed (it validates, one list per node);
 # - an accepted document round-trips: written, read back and written again, the two texts are the same bytes;
 # - nothing stays taken: the pool's slots are free after every call, and a second pass over the same documents moves
 #   neither the bump heap, the freelist's arena nor the live blocks;
@@ -17,12 +18,14 @@ include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
+include "src/adjacency.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/opinion.cyr"
 include "src/game_theory.cyr"
+include "src/network.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -263,6 +266,46 @@ fn fz_game(p, n) {
     return 0;
 }
 
+# The network reader on one document: a refusal is serde_json's, out of memory, or the validation's InvalidNetwork
+# (whose message renders); an accepted network validates and round-trips, the two texts the same bytes and the two
+# networks equal.
+fn fz_network(p, n) {
+    var net: SngSocialNetwork;
+    var e: SngError;
+    var c = sng_network_from_json(p, n, &net, &e);
+    fz_fold(c);
+    if (c == SNG_ERR_INVALID_NETWORK) {
+        var msg[256];
+        var mt, mn = sng_error_message(&e, &msg, 256);
+        if (is_ok(mt) != 1 || mn < 20) { fz_bad("network refusal's message", p, n); }
+        fz_fold(mn);
+    } elif (c != SNG_ERR_NONE && c != SNG_ERR_DESERIALIZE && c != SNG_ERR_OUT_OF_MEMORY) {
+        fz_bad("network code", p, n);
+    }
+    if (c != SNG_ERR_NONE) {
+        if (net.node_count != 0 || net.edges.n != 0) { fz_bad("a refused network left filled", p, n); }
+        return 0;
+    }
+    fz_accepted = fz_accepted + 1;
+    if (sng_network_validate(&net) != SNG_ERR_NONE || net.edges.n != net.node_count) {
+        fz_bad("an accepted network is malformed", p, n);
+    }
+    var back: SngSocialNetwork;
+    store64(fz_sb + 8, 0);
+    store64(fz_sb2 + 8, 0);
+    var w1 = sng_network_to_json(&net, fz_sb);
+    var r1 = sng_network_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+    var w2 = sng_network_to_json(&back, fz_sb2);
+    if (w1 != 0 || r1 != 0 || w2 != 0 || fz_same_text() != 1 || sng_network_eq(&net, &back) != 1) {
+        fz_bad("network round trip", p, n);
+    }
+    fz_fold(net.node_count);
+    fz_fold(sng_network_edge_count(&net));
+    sng_network_drop(&back);
+    sng_network_drop(&net);
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -319,6 +362,7 @@ fn fz_pass(seed, count) {
         fz_error(fz_doc, n);
         fz_numbers(fz_doc, n);
         fz_game(fz_doc, n);
+        fz_network(fz_doc, n);
         if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
         fz_cases = fz_cases + 1;
         k = k + 1;
@@ -331,6 +375,7 @@ fn fuzz_main(data, len) {
     fz_error(data, len);
     fz_numbers(data, len);
     fz_game(data, len);
+    fz_network(data, len);
     return 0;
 }
 
@@ -361,7 +406,11 @@ fn main() {
     fz_seeds[16] = "{\"payoffs\":[[[3.0,3.0],[0.0,5.0]],[[5.0,0.0],[1.0,1.0]]]}";
     fz_seeds[17] = "{\"player1\":\"Defect\",\"player2\":{\"Cooperate\":null},\"payoffs\":[1.0,-0.0]}";
     fz_seeds[18] = " [\"Cooperate\",\"Defect\",[0,5]] ";
-    fz_nseeds = 19;
+    fz_seeds[19] = "{\"node_count\":3,\"edges\":[[[1,0.5]],[[0,0.5]],[[2,-1.5]]]}";
+    fz_seeds[20] = " [2, [[[1, 2.5], [1, 1e-3]], [[0, 2.5], [0, 1e-3]]]] ";
+    fz_seeds[21] = "{\"edges\":[[],[[1,1.0]]],\"x\":{\"y\":[1,\"]}\"]},\"node_count\":2}";
+    fz_seeds[22] = "{\"node_count\":3,\"edges\":[[],[]]} x";
+    fz_nseeds = 23;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

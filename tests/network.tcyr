@@ -1,0 +1,659 @@
+# network.tcyr — rust-old/src/network.rs's unit tests for what M3a ports (the type, its methods, its JSON, `density`
+# and `degree_distribution`), each naming the Rust test it carries; the generators' tests port in M3b and the paths'
+# and clustering's in M3c. Then the port's own: a usize's bits (ADR-005 row 5), the shape check, the public adjacency,
+# the reader's order and forms, null pointers, refused allocations and a soak with no heap growth.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/adjacency.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/network.cyr"
+
+# |a − b| < tol.
+fn tn_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with these bits.
+fn tn_f(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tn_msg(e: *SngError, want): i64 {
+    var msg[256];
+    var mt, mn = sng_error_message(e, &msg, 256);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tn_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# The degree of node, or −1 on an error.
+fn tn_degree(net: *SngSocialNetwork, node): i64 {
+    var t, v = sng_network_degree(net, node);
+    if (is_ok(t) == 1) { return v; }
+    return 0 - 1;
+}
+
+# 1.1.0's test helper `complete_graph(n)` into out.
+fn tn_complete(out: *SngSocialNetwork, n): i64 {
+    var e = sng_network_new(out, n);
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < n) {
+        var j = i + 1;
+        while (e == SNG_ERR_NONE && j < n) {
+            e = sng_network_add_edge(out, i, j, 1.0);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return e;
+}
+
+# rust src/network.rs: test_empty_network
+fn test_empty_network() {
+    test_group("empty_network");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 10), SNG_ERR_NONE, "made");
+    assert_eq(net.node_count, 10, "node_count");
+    assert_eq(sng_network_edge_count(&net), 0, "no edges");
+    var a: f64 = sng_network_average_degree(&net);
+    assert(tn_near(a, 0.0, 0.0000000001) == 1, "average degree 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_add_edge
+fn test_add_edge() {
+    test_group("add_edge");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 5), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "added");
+    assert_eq(tn_degree(&net, 0), 1, "degree(0)");
+    assert_eq(tn_degree(&net, 1), 1, "degree(1)");
+    assert_eq(sng_network_edge_count(&net), 1, "one edge");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_add_edge_rejects_non_finite_weight
+fn test_add_edge_rejects_non_finite_weight() {
+    test_group("add_edge_rejects_non_finite_weight");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 2), SNG_ERR_NONE, "made");
+    var e: SngError;
+    assert_eq(sng_network_add_edge(&net, 0, 1, tn_f(0x7FF8000000000000), &e), SNG_ERR_COMPUTATION_ERROR, "NaN");
+    assert(tn_msg(&e, "computation error: weight must be finite, got NaN") == 1, "NaN's message");
+    assert_eq(sng_network_add_edge(&net, 0, 1, tn_f(0x7FF0000000000000), &e), SNG_ERR_COMPUTATION_ERROR, "inf");
+    assert(tn_msg(&e, "computation error: weight must be finite, got inf") == 1, "inf's message");
+    assert_eq(sng_network_edge_count(&net), 0, "no edge");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_degree_distribution
+fn test_degree_distribution() {
+    test_group("degree_distribution");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 4), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "0-1");
+    assert_eq(sng_network_add_edge(&net, 0, 2, 1.0), SNG_ERR_NONE, "0-2");
+    var dist[64];
+    var t, v = sng_degree_distribution(&net, &dist, 8);
+    assert(is_ok(t) == 1 && v == 3, "three degrees");
+    assert_eq(load64(&dist), 1, "one node of degree 0");
+    assert_eq(load64(&dist + 8), 2, "two of degree 1");
+    assert_eq(load64(&dist + 16), 1, "one of degree 2");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_dunbar_layers
+fn test_dunbar_layers() {
+    test_group("dunbar_layers");
+    assert_eq(SNG_DUNBAR_LAYERS_LEN, 4, "four layers");
+    assert(SNG_DUNBAR_LAYERS[0] == 5 && SNG_DUNBAR_LAYERS[1] == 15, "5, 15");
+    assert(SNG_DUNBAR_LAYERS[2] == 50 && SNG_DUNBAR_LAYERS[3] == 150, "50, 150");
+    return 0;
+}
+
+# rust src/network.rs: test_network_serde_roundtrip
+fn test_network_serde_roundtrip() {
+    test_group("network_serde_roundtrip");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 0.5), SNG_ERR_NONE, "0-1");
+    assert_eq(sng_network_add_edge(&net, 2, 2, 0.0 - 1.5), SNG_ERR_NONE, "a self-loop");
+    var sb = str_builder_new();
+    assert_eq(sng_network_to_json(&net, sb), SNG_ERR_NONE, "written");
+    assert(tn_text(sb, "{\"node_count\":3,\"edges\":[[[1,0.5]],[[0,0.5]],[[2,-1.5]]]}") == 1, "serde's text");
+    var back: SngSocialNetwork;
+    assert_eq(sng_network_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_network_eq(&net, &back), 1, "equal");
+    sng_network_drop(&net);
+    sng_network_drop(&back);
+    return 0;
+}
+
+# rust src/network.rs: test_network_deserialize_rejects_malformed
+fn test_network_deserialize_rejects_malformed() {
+    test_group("network_deserialize_rejects_malformed");
+    var net: SngSocialNetwork;
+    var e: SngError;
+    var short = "{\"node_count\":3,\"edges\":[[],[]]}";
+    assert_eq(sng_network_from_json(short, strlen(short), &net, &e), SNG_ERR_INVALID_NETWORK, "too few lists");
+    assert(tn_msg(&e, "invalid network: edges length 2 != node_count 3") == 1, "the shape's message");
+    var oob = "{\"node_count\":2,\"edges\":[[[5,1.0]],[]]}";
+    assert_eq(sng_network_from_json(oob, strlen(oob), &net, &e), SNG_ERR_INVALID_NETWORK, "a neighbour out of bounds");
+    assert(tn_msg(&e, "invalid network: node index 5 out of bounds for 2 nodes") == 1, "the bound's message");
+    assert_eq(net.node_count, 0, "out the empty network");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# rust src/network.rs: test_add_edge_out_of_bounds
+fn test_add_edge_out_of_bounds() {
+    test_group("add_edge_out_of_bounds");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    var e: SngError;
+    assert_eq(sng_network_add_edge(&net, 0, 5, 1.0, &e), SNG_ERR_INVALID_NETWORK, "refused");
+    assert(tn_msg(&e, "invalid network: node index 5 out of bounds for 3 nodes") == 1, "its message");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_self_loop_edge_count
+fn test_self_loop_edge_count() {
+    test_group("self_loop_edge_count");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 0, 1.0), SNG_ERR_NONE, "a self-loop");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "an edge");
+    assert_eq(sng_network_edge_count(&net), 2, "two edges");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_degree_distribution_empty
+fn test_degree_distribution_empty() {
+    test_group("degree_distribution_empty");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 0), SNG_ERR_NONE, "made");
+    var dist[32];
+    var t, v = sng_degree_distribution(&net, &dist, 4);
+    assert(is_ok(t) == 1 && v == 0, "empty");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_degree_out_of_bounds
+fn test_degree_out_of_bounds() {
+    test_group("degree_out_of_bounds");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    var e: SngError;
+    var t, v = sng_network_degree(&net, 5, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "refused");
+    assert(tn_msg(&e, "invalid network: node index 5 out of bounds for 3 nodes") == 1, "its message");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_zero_node_network
+fn test_zero_node_network() {
+    test_group("zero_node_network");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 0), SNG_ERR_NONE, "made");
+    assert_eq(net.node_count, 0, "node_count");
+    assert_eq(sng_network_edge_count(&net), 0, "no edges");
+    var a: f64 = sng_network_average_degree(&net);
+    assert(tn_near(a, 0.0, 0.0000000001) == 1, "average degree 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_density_complete_graph
+fn test_density_complete_graph() {
+    test_group("density_complete_graph");
+    var net: SngSocialNetwork;
+    assert_eq(tn_complete(&net, 5), SNG_ERR_NONE, "K5");
+    var d: f64 = sng_density(&net);
+    assert(tn_near(d, 1.0, 0.0000000001) == 1, "density 1");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_density_empty
+fn test_density_empty() {
+    test_group("density_empty");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 10), SNG_ERR_NONE, "made");
+    var d: f64 = sng_density(&net);
+    assert(tn_near(d, 0.0, 0.0000000001) == 1, "density 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_density_single_node
+fn test_density_single_node() {
+    test_group("density_single_node");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 1), SNG_ERR_NONE, "made");
+    var d: f64 = sng_density(&net);
+    assert(tn_near(d, 0.0, 0.0000000001) == 1, "density 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# The port's own: a node index is a usize's bits (ADR-005 row 5, amended at M3a). −1 is usize::MAX, out of bounds for
+# any network, named as 1.1.0 names it; of two indices the larger as usizes is named; a huge node_count passes the
+# bound and fails the shape.
+fn test_usize_bits() {
+    test_group("usize_bits");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    var e: SngError;
+    assert_eq(sng_network_add_edge(&net, 0 - 1, 1, 1.0, &e), SNG_ERR_INVALID_NETWORK, "−1 refused");
+    assert(tn_msg(&e, "invalid network: node index 18446744073709551615 out of bounds for 3 nodes") == 1, "usize::MAX");
+    assert_eq(sng_network_add_edge(&net, 7, 0 - 2, 1.0, &e), SNG_ERR_INVALID_NETWORK, "−2 and 7 refused");
+    assert(tn_msg(&e, "invalid network: node index 18446744073709551614 out of bounds for 3 nodes") == 1,
+      "the larger as usizes");
+    assert_eq(sng_network_add_edge(&net, 4, 9, 1.0, &e), SNG_ERR_INVALID_NETWORK, "4 and 9 refused");
+    assert(tn_msg(&e, "invalid network: node index 9 out of bounds for 3 nodes") == 1, "the larger");
+    var t, v = sng_network_degree(&net, 0 - 1, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "degree(−1) refused");
+    net.node_count = 0 - 1;
+    assert_eq(sng_network_add_edge(&net, 5, 6, 1.0, &e), SNG_ERR_INVALID_NETWORK, "in bounds of usize::MAX nodes");
+    assert(tn_msg(&e, "invalid network: edges length 3 != node_count 18446744073709551615") == 1, "the shape");
+    var d: f64 = sng_density(&net);
+    var want: f64 = 0.0;                                   # 2·0 / (2^64 · (2^64 − 1)) as f64s
+    assert(d == want, "density over usize::MAX nodes");
+    var avg: f64 = sng_network_average_degree(&net);
+    assert(avg == want, "average degree over usize::MAX nodes");
+    net.node_count = 3;
+    assert_eq(sng_network_add_edge(&net, 0, 1, 2.0), SNG_ERR_NONE, "an edge");
+    net.node_count = 0 - 1;
+    avg = sng_network_average_degree(&net);
+    want = tn_f(0x3C00000000000000);                       # 2 / 2^64 = 2^-63
+    assert(avg == want, "2 / 2^64");
+    d = sng_density(&net);
+    want = tn_f(0x3800000000000000);                       # 2 / (2^64 · 2^64) = 2^-127
+    assert(d == want, "2·1 / (2^64 · 2^64)");
+    net.node_count = 3;
+    var x: f64 = _sng_usize_f64(0 - 1);
+    want = tn_f(0x43F0000000000000);                       # 2^64
+    assert(x == want, "usize::MAX as f64 is 2^64");
+    x = _sng_usize_f64(0 - 9223372036854775807 - 1);
+    want = tn_f(0x43E0000000000000);                       # 2^63
+    assert(x == want, "2^63");
+    x = _sng_usize_f64(0 - 9223372036854774783);           # 2^64 − 2^63 + 1025: 2^63 + 1025, ties up at 2^63 + 2048
+    want = tn_f(0x43E0000000000001);
+    assert(x == want, "2^63 + 1025 rounds up");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# The port's own: a network malformed by hand (1.1.0's public fields): validate's order and messages, and the methods
+# that check the shape.
+fn test_malformed() {
+    test_group("malformed");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "0-1");
+    var e: SngError;
+    assert_eq(sng_network_validate(&net, &e), SNG_ERR_NONE, "well formed");
+    var adj = sng_network_edges(&net);
+    assert_eq(sng_adjacency_push(adj, 2, 0, tn_f(0x7FF0000000000000)), SNG_ERR_NONE, "an infinite weight");
+    assert_eq(sng_network_validate(&net, &e), SNG_ERR_COMPUTATION_ERROR, "refused");
+    assert(tn_msg(&e, "computation error: edge weight of node[2] must be finite, got inf") == 1, "its message");
+    assert_eq(sng_adjacency_push(adj, 1, 9, 1.0), SNG_ERR_NONE, "a dangling neighbour");
+    assert_eq(sng_network_validate(&net, &e), SNG_ERR_INVALID_NETWORK, "the earlier list first");
+    assert(tn_msg(&e, "invalid network: node index 9 out of bounds for 3 nodes") == 1, "its message");
+    net.node_count = 4;
+    assert_eq(sng_network_validate(&net, &e), SNG_ERR_INVALID_NETWORK, "the shape first");
+    assert(tn_msg(&e, "invalid network: edges length 3 != node_count 4") == 1, "its message");
+    var t, v = sng_network_degree(&net, 3, &e);
+    assert(is_err_result(t) == 1 && tn_msg(&e, "invalid network: edges length 3 != node_count 4") == 1, "degree");
+    assert_eq(sng_network_add_edge(&net, 0, 2, 1.0, &e), SNG_ERR_INVALID_NETWORK, "add_edge");
+    assert_eq(sng_network_add_edge(&net, 0, 7, 1.0, &e), SNG_ERR_INVALID_NETWORK, "the bound before the shape");
+    assert(tn_msg(&e, "invalid network: node index 7 out of bounds for 4 nodes") == 1, "its message");
+    assert_eq(sng_network_add_edge(&net, 0, 2, tn_f(0x7FF8000000000000), &e), SNG_ERR_INVALID_NETWORK,
+      "the shape before the weight");
+    assert_eq(sng_network_edge_count(&net), 2, "every list counts: (1 + 2 + 1) / 2");
+    var avg: f64 = sng_network_average_degree(&net);
+    var want: f64 = 1.0;                                     # 4 entries over node_count 4
+    assert(avg == want, "over node_count");
+    net.node_count = 3;
+    sng_network_drop(&net);
+    return 0;
+}
+
+# The port's own: the public adjacency's refusals.
+fn test_adjacency_api() {
+    test_group("adjacency_api");
+    var a: SngAdjacency;
+    var e: SngError;
+    assert_eq(sng_adjacency_new(&a, 0 - 1, &e), SNG_ERR_OUT_OF_MEMORY, "usize::MAX lists");
+    assert_eq(sng_adjacency_nodes(&a), 0, "left empty");
+    assert_eq(sng_adjacency_new(0, 3, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(sng_adjacency_new(&a, 2), SNG_ERR_NONE, "two lists");
+    assert_eq(sng_adjacency_push(&a, 1, 0 - 1, 0.25), SNG_ERR_NONE, "any neighbour");
+    assert_eq(sng_adjacency_push(&a, 2, 0, 1.0, &e), SNG_ERR_INVALID_NETWORK, "a list past the lists");
+    assert(tn_msg(&e, "invalid network: node index 2 out of bounds for 2 nodes") == 1, "its message");
+    var t, v = sng_adjacency_len(&a, 1);
+    assert(is_ok(t) == 1 && v == 1, "len");
+    var t2, v2 = sng_adjacency_len(&a, 0 - 1, &e);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_INVALID_NETWORK, "len past the lists");
+    var c, nb, w = sng_adjacency_entry(&a, 1, 0);
+    var quarter: f64 = 0.25;
+    assert(c == SNG_ERR_NONE && nb == 0 - 1 && w == quarter, "the entry");
+    var c2, nb2, w2 = sng_adjacency_entry(&a, 1, 1, &e);
+    assert(c2 == SNG_ERR_COMPUTATION_ERROR && nb2 == 0, "an entry past the list");
+    var c3, nb3, w3 = sng_adjacency_entry(&a, 5, 0, &e);
+    assert(c3 == SNG_ERR_INVALID_NETWORK, "a list past the lists");
+    var c4, nb4, w4 = sng_adjacency_entry(0, 0, 0);
+    assert(c4 == SNG_ERR_COMPUTATION_ERROR, "a null adjacency");
+    var t3, v3 = sng_adjacency_len(0, 0);
+    assert(is_err_result(t3) == 1 && v3 == SNG_ERR_COMPUTATION_ERROR, "len of null");
+    assert_eq(sng_adjacency_push(0, 0, 0, 1.0), SNG_ERR_COMPUTATION_ERROR, "push to null");
+    assert_eq(sng_adjacency_nodes(0), 0, "nodes of null");
+    sng_adjacency_drop(&a);
+    sng_adjacency_drop(&a);
+    sng_adjacency_drop(0);
+    assert_eq(sng_adjacency_nodes(&a), 0, "dropped");
+    return 0;
+}
+
+# The port's own (ADR-005, M2's review): null pointers are refused, or read as the empty network where there is no code.
+fn test_null_arguments() {
+    test_group("null_arguments");
+    var e: SngError;
+    assert_eq(sng_network_new(0, 3, &e), SNG_ERR_COMPUTATION_ERROR, "new");
+    assert_eq(sng_network_add_edge(0, 0, 1, 1.0, &e), SNG_ERR_COMPUTATION_ERROR, "add_edge");
+    var t, v = sng_network_degree(0, 0, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "degree");
+    assert_eq(sng_network_validate(0, &e), SNG_ERR_COMPUTATION_ERROR, "validate");
+    var t2, v2 = sng_degree_distribution(0, 0, 0, &e);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_COMPUTATION_ERROR, "degree_distribution");
+    assert_eq(sng_network_to_json(0, 0, &e), SNG_ERR_COMPUTATION_ERROR, "to_json");
+    assert_eq(sng_network_from_json("{}", 2, 0, &e), SNG_ERR_COMPUTATION_ERROR, "from_json's out");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_from_json(0, 2, &net, &e), SNG_ERR_COMPUTATION_ERROR, "from_json's text");
+    assert_eq(sng_network_from_json("{}", 0 - 1, &net, &e), SNG_ERR_COMPUTATION_ERROR, "a negative length");
+    assert_eq(sng_network_clone(0, &net, &e), SNG_ERR_COMPUTATION_ERROR, "clone's out");
+    assert_eq(sng_network_edge_count(0), 0, "edge_count");
+    var z: f64 = sng_network_average_degree(0);
+    var d: f64 = sng_density(0);
+    var zero: f64 = 0.0;
+    assert(z == zero && d == zero, "average_degree and density");
+    assert_eq(sng_network_eq(0, 0), 0, "eq");
+    assert(sng_network_edges(0) == 0, "edges");
+    sng_network_drop(0);
+    return 0;
+}
+
+# The port's own: equality as the derived PartialEq, and clone.
+fn test_eq_and_clone() {
+    test_group("eq_and_clone");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_network_new(&a, 3), SNG_ERR_NONE, "a");
+    assert_eq(sng_network_add_edge(&a, 0, 1, 0.0), SNG_ERR_NONE, "a weight of +0");
+    assert_eq(sng_network_add_edge(&a, 1, 2, 0.5), SNG_ERR_NONE, "1-2");
+    assert_eq(sng_network_clone(&b, &a), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_network_eq(&a, &b), 1, "equal");
+    assert_eq(sng_network_clone(&a, &a), SNG_ERR_COMPUTATION_ERROR, "not into itself");
+    var adj = sng_network_edges(&b);
+    _sng_adj_set_weight(adj, 0, 0, tn_f(0x8000000000000000));
+    _sng_adj_set_weight(adj, 1, 0, tn_f(0x8000000000000000));
+    assert_eq(sng_network_eq(&a, &b), 1, "−0 equals +0");
+    _sng_adj_set_weight(adj, 2, 0, tn_f(0x7FF8000000000000));
+    assert_eq(sng_network_eq(&a, &b), 0, "a NaN equals nothing");
+    sng_network_drop(&b);
+    assert_eq(sng_network_clone(&b, &a), SNG_ERR_NONE, "again");
+    b.node_count = 4;
+    assert_eq(sng_network_eq(&a, &b), 0, "node_count differs");
+    b.node_count = 3;
+    assert_eq(sng_network_add_edge(&b, 0, 2, 1.0), SNG_ERR_NONE, "an extra edge");
+    assert_eq(sng_network_eq(&a, &b), 0, "the lists differ");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    return 0;
+}
+
+# The port's own: the distribution's buffer (ADR-005 row 3): the length query, a short buffer, every list counted.
+fn test_distribution_buffer() {
+    test_group("distribution_buffer");
+    var net: SngSocialNetwork;
+    assert_eq(tn_complete(&net, 4), SNG_ERR_NONE, "K4");
+    assert_eq(sng_network_add_edge(&net, 0, 0, 1.0), SNG_ERR_NONE, "a self-loop on 0");
+    var t, v = sng_degree_distribution(&net, 0, 0);
+    assert(is_ok(t) == 1 && v == 5, "the length asked for: degree 4 is the longest");
+    var dist[64];
+    store64(&dist, 99);
+    var e: SngError;
+    var t2, v2 = sng_degree_distribution(&net, &dist, 4, &e);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_BUFFER_TOO_SMALL, "four words are too few");
+    assert_eq(load64(&dist), 99, "nothing written");
+    var t3, v3 = sng_degree_distribution(&net, &dist, 8);
+    assert(is_ok(t3) == 1 && v3 == 5, "written");
+    assert(load64(&dist) == 0 && load64(&dist + 8) == 0 && load64(&dist + 16) == 0, "none of 0, 1 or 2");
+    assert(load64(&dist + 24) == 3 && load64(&dist + 32) == 1, "three of 3, one of 4");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# The port's own: the JSON forms. The sequence form, unknown members, the validation before the trailing text (serde
+# validates inside `Deserialize`, `end()` comes after), and what serde_json refuses itself.
+fn test_json_forms() {
+    test_group("json_forms");
+    var net: SngSocialNetwork;
+    var e: SngError;
+    var seq = " [2, [[[1, 2.5]], [[0, 2.5]]]] ";
+    assert_eq(sng_network_from_json(seq, strlen(seq), &net, &e), SNG_ERR_NONE, "the sequence form");
+    assert_eq(net.node_count, 2, "two nodes");
+    assert_eq(sng_network_edge_count(&net), 1, "one edge");
+    sng_network_drop(&net);
+    var extra = "{\"edges\":[[]],\"who\":{\"a\":[1,2]},\"node_count\":1}";
+    assert_eq(sng_network_from_json(extra, strlen(extra), &net, &e), SNG_ERR_NONE, "an unknown member, any order");
+    sng_network_drop(&net);
+    var bad = "{\"node_count\":3,\"edges\":[]} trailing";
+    assert_eq(sng_network_from_json(bad, strlen(bad), &net, &e), SNG_ERR_INVALID_NETWORK, "validated first");
+    assert(tn_msg(&e, "invalid network: edges length 0 != node_count 3") == 1, "its message");
+    var tail = "{\"node_count\":0,\"edges\":[]} x";
+    assert_eq(sng_network_from_json(tail, strlen(tail), &net, &e), SNG_ERR_DESERIALIZE, "then the trailing text");
+    var brace = "{\"node_count\":1,\"edges\":[[[0,1]]]}}";
+    assert_eq(sng_network_from_json(brace, strlen(brace), &net, &e), SNG_ERR_DESERIALIZE, "a second brace");
+    var quoted = "{\"node_count\":1,\"edges\":[[]],\"s\":\"]}\\\"]\"}";
+    assert_eq(sng_network_from_json(quoted, strlen(quoted), &net, &e), SNG_ERR_NONE, "brackets inside a string");
+    sng_network_drop(&net);
+    var nulls = "{\"node_count\":1,\"edges\":[[[0,null]]]}";
+    assert_eq(sng_network_from_json(nulls, strlen(nulls), &net, &e), SNG_ERR_DESERIALIZE, "a null weight");
+    var trio = "{\"node_count\":1,\"edges\":[[[0,1.0,2]]]}";
+    assert_eq(sng_network_from_json(trio, strlen(trio), &net, &e), SNG_ERR_DESERIALIZE, "a three-element entry");
+    var big = "{\"node_count\":9223372036854775808,\"edges\":[]}";
+    assert_eq(sng_network_from_json(big, strlen(big), &net, &e), SNG_ERR_DESERIALIZE, "2^63 nodes (row 5)");
+    var neg = "{\"node_count\":1,\"edges\":[[[-1,1.0]]]}";
+    assert_eq(sng_network_from_json(neg, strlen(neg), &net, &e), SNG_ERR_DESERIALIZE, "a negative neighbour");
+    var flt = "{\"node_count\":1.0,\"edges\":[[]]}";
+    assert_eq(sng_network_from_json(flt, strlen(flt), &net, &e), SNG_ERR_DESERIALIZE, "a float count");
+    var dup = "{\"node_count\":1,\"edges\":[[]],\"node_count\":1}";
+    assert_eq(sng_network_from_json(dup, strlen(dup), &net, &e), SNG_ERR_DESERIALIZE, "a duplicate field");
+    var open = "{\"node_count\":1,\"edges\":[[]]";
+    assert_eq(sng_network_from_json(open, strlen(open), &net, &e), SNG_ERR_DESERIALIZE, "never closed");
+    assert_eq(sng_network_from_json("3", 1, &net, &e), SNG_ERR_DESERIALIZE, "a number");
+    assert_eq(sng_network_from_json("", 0, &net, &e), SNG_ERR_DESERIALIZE, "nothing");
+    assert_eq(net.node_count, 0, "out the empty network");
+    # Writing: a usize's bits, and a weight that is not finite as null (which no reader takes back).
+    assert_eq(sng_network_new(&net, 2), SNG_ERR_NONE, "made");
+    var adj = sng_network_edges(&net);
+    assert_eq(sng_adjacency_push(adj, 0, 0 - 1, tn_f(0x7FF8000000000000)), SNG_ERR_NONE, "pushed");
+    net.node_count = 0 - 2;
+    var sb = str_builder_new();
+    assert_eq(sng_network_to_json(&net, sb), SNG_ERR_NONE, "written");
+    assert(tn_text(sb, "{\"node_count\":18446744073709551614,\"edges\":[[[18446744073709551615,null]],[]]}") == 1,
+      "serde's text");
+    net.node_count = 2;
+    sng_network_drop(&net);
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of a build, a clone, a write and a read refused in turn, each refused cleanly (the
+# network as it was, nothing leaked), then the same call granted.
+fn test_refused_allocations() {
+    test_group("refused_allocations");
+    var live = _sng_alloc_live_blocks();
+    var net: SngSocialNetwork;
+    var e: SngError;
+    _sng_alloc_fail_after(0);
+    assert_eq(sng_network_new(&net, 4, &e), SNG_ERR_OUT_OF_MEMORY, "new refused");
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(_sng_alloc_live_blocks(), live, "nothing kept");
+    assert_eq(tn_complete(&net, 5), SNG_ERR_NONE, "K5: each list full, 4 entries in a block of 4");
+    var before = sng_network_edge_count(&net);
+    _sng_alloc_fail_after(0);
+    var c = sng_network_add_edge(&net, 0, 1, 1.0, &e);
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(c, SNG_ERR_OUT_OF_MEMORY, "add_edge refused at a grow");
+    assert_eq(sng_network_edge_count(&net), before, "both lists as they were");
+    var copy: SngSocialNetwork;
+    var k = 0;
+    var clean = 1;
+    while (k < 6) {
+        var held = _sng_alloc_live_blocks();
+        _sng_alloc_fail_after(k);
+        var r = sng_network_clone(&copy, &net, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (r != SNG_ERR_OUT_OF_MEMORY || copy.node_count != 0 || _sng_alloc_live_blocks() != held) { clean = 0; }
+        k = k + 1;
+    }
+    assert(clean == 1, "a clone refused at each of its 6 allocations");
+    assert_eq(sng_network_clone(&copy, &net), SNG_ERR_NONE, "then granted");
+    assert_eq(sng_network_eq(&copy, &net), 1, "equal");
+    var sb = str_builder_new();
+    assert_eq(sng_network_to_json(&net, sb), SNG_ERR_NONE, "written");
+    var text = load64(sb);
+    var n = load64(sb + 8);
+    var back: SngSocialNetwork;
+    k = 0;
+    var refused = 0;
+    var tries = 0;
+    while (tries < 40) {
+        var h2 = _sng_alloc_live_blocks();
+        _sng_alloc_fail_after(k);
+        var r2 = sng_network_from_json(text, n, &back, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (r2 == SNG_ERR_NONE) {
+            tries = 40;
+        } else {
+            if (r2 != SNG_ERR_OUT_OF_MEMORY || back.node_count != 0 || _sng_alloc_live_blocks() != h2) { clean = 0; }
+            refused = refused + 1;
+        }
+        k = k + 1;
+        tries = tries + 1;
+    }
+    assert(clean == 1 && refused > 5, "a read refused at each allocation, then granted");
+    assert_eq(sng_network_eq(&back, &net), 1, "read back equal");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    sng_network_drop(&back);
+    sng_network_drop(&copy);
+    sng_network_drop(&net);
+    assert_eq(_sng_alloc_live_blocks(), live, "every block given back");
+    return 0;
+}
+
+# The port's own (ADR-008): no heap growth. After a warm-up, 10^3 rounds of building a 50-node network, writing it,
+# reading it back, checking and dropping both move neither the bump heap, the freelist's arena, the live blocks nor
+# the pool.
+fn test_soak() {
+    test_group("soak");
+    var sb = str_builder_new();
+    var net: SngSocialNetwork;
+    var back: SngSocialNetwork;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        store64(sb + 8, 0);
+        var e = sng_network_new(&net, 50);
+        var i = 0;
+        while (e == SNG_ERR_NONE && i < 50) {
+            e = sng_network_add_edge(&net, i, (i * 7 + 3) % 50, 0.5);
+            if (e == SNG_ERR_NONE) { e = sng_network_add_edge(&net, i, (i + 1) % 50, 1.0); }
+            i = i + 1;
+        }
+        if (e == SNG_ERR_NONE) { e = sng_network_to_json(&net, sb); }
+        if (e == SNG_ERR_NONE) { e = sng_network_from_json(load64(sb), load64(sb + 8), &back); }
+        if (e != SNG_ERR_NONE || sng_network_eq(&net, &back) != 1 || sng_network_edge_count(&back) != 100) {
+            same = 0;
+        }
+        sng_network_drop(&net);
+        sng_network_drop(&back);
+        round = round + 1;
+    }
+    assert(same == 1, "the same network every round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_empty_network();
+    test_add_edge();
+    test_add_edge_rejects_non_finite_weight();
+    test_degree_distribution();
+    test_dunbar_layers();
+    test_network_serde_roundtrip();
+    test_network_deserialize_rejects_malformed();
+    test_add_edge_out_of_bounds();
+    test_self_loop_edge_count();
+    test_degree_distribution_empty();
+    test_degree_out_of_bounds();
+    test_zero_node_network();
+    test_density_complete_graph();
+    test_density_empty();
+    test_density_single_node();
+    test_usize_bits();
+    test_malformed();
+    test_adjacency_api();
+    test_null_arguments();
+    test_eq_and_clone();
+    test_distribution_buffer();
+    test_json_forms();
+    test_refused_allocations();
+    test_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

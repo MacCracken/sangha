@@ -150,31 +150,43 @@ fn _sng_adj_reserve(a: *SngAdjacency, node, extra): i64 {
     return SNG_ERR_NONE;
 }
 
-# Appends (nbr, w) to node's list, after reserving its room. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with the list as
-# it was.
-#must_use
-fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
-    var e = _sng_adj_reserve(a, node, 1);
-    if (e != SNG_ERR_NONE) { return e; }
-    var rec = a.table + node * 24;
+# Writes (nbr, w) after the last entry of the list at record rec, which has room.
+fn _sng_adj_put(rec, nbr, w: f64): i64 {
     var len = load64(rec + 8);
     var at = load64(rec) + len * 16;
     store64(at, nbr);
     store64(at + 8, load64(&w));
     store64(rec + 8, len + 1);
+    return 0;
+}
+
+# Appends (nbr, w) to node's list, reserving room only when the list is full. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY
+# with the list as it was.
+#must_use
+fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
+    var rec = a.table + node * 24;
+    if (load64(rec + 8) >= load64(rec + 16)) {
+        var e = _sng_adj_reserve(a, node, 1);
+        if (e != SNG_ERR_NONE) { return e; }
+    }
+    _sng_adj_put(rec, nbr, w);
     return SNG_ERR_NONE;
 }
 
-# `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is reserved in
-# both lists before either is written, so on SNG_ERR_OUT_OF_MEMORY both are as they were.
+# `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is made in both
+# lists (a reserve only for a full one) before either is written, so on SNG_ERR_OUT_OF_MEMORY both hold what they
+# held. Writing in place after the reservations took a 5,000-edge build from 493 to 313 µs (M3a's review).
 #must_use
 fn _sng_adj_push_pair(a: *SngAdjacency, x, y, w: f64): i64 {
-    var e = _sng_adj_reserve(a, x, 1);
-    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_reserve(a, y, 1); }
+    var rx = a.table + x * 24;
+    var ry = a.table + y * 24;
+    var e = SNG_ERR_NONE;
+    if (load64(rx + 8) >= load64(rx + 16)) { e = _sng_adj_reserve(a, x, 1); }
+    if (e == SNG_ERR_NONE && x != y && load64(ry + 8) >= load64(ry + 16)) { e = _sng_adj_reserve(a, y, 1); }
     if (e != SNG_ERR_NONE) { return e; }
-    e = _sng_adj_push(a, x, y, w);
-    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_push(a, y, x, w); }
-    return e;
+    _sng_adj_put(rx, y, w);
+    if (x != y) { _sng_adj_put(ry, x, w); }
+    return SNG_ERR_NONE;
 }
 
 # Removes every entry of node's list whose neighbour is nbr, keeping the others in order (Rust's
@@ -250,5 +262,77 @@ fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64
         }
         k = k + 1;
     }
+    return SNG_ERR_NONE;
+}
+
+# ── the public adjacency (M3a; ADR-005 row 4, amended) ──────────────────────────────────
+# 1.1.0's `Vec<Vec<(usize, f64)>>` is public: `SocialNetwork.edges` and `TrustNetwork.relations` are public fields, and
+# the contagion functions take one. Cyrius takes no field's address, so `sng_network_edges` gives the network's, and
+# these read and extend it, or build one of a caller's own. Each index is a usize's bits (ADR-005 row 5, amended at
+# M3a): a node index past the lists, −1 (usize::MAX) among them, is 1.1.0's InvalidNetwork `node index {i} out of
+# bounds for {n} nodes`. `sng_adjacency_push` appends whatever it is given, as `Vec::push` does: a neighbour past the
+# lists, or a weight that is not finite, makes a malformed network, which every network function refuses.
+
+# Fills out with n empty lists (`vec![Vec::new(); n]`): SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the table can't be
+# had, n being 2⁶³ or more among them (Rust's `capacity overflow`), or SNG_ERR_COMPUTATION_ERROR for a null out. out is
+# left empty on failure.
+#must_use
+fn sng_adjacency_new(out: *SngAdjacency, n, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_new needs an adjacency"); }
+    if (n < 0) {
+        out.n = 0;
+        out.table = 0;
+        return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY);
+    }
+    return _sng_adj_new(out, n, err);
+}
+
+# Frees every list and the table; a is then the empty adjacency. Safe twice, and on a null a.
+fn sng_adjacency_drop(a: *SngAdjacency): i64 {
+    if (a == 0) { return 0; }
+    return _sng_adj_drop(a);
+}
+
+# The number of lists (`edges.len()`); 0 for a null a.
+#must_use
+fn sng_adjacency_nodes(a: *SngAdjacency): i64 {
+    if (a == 0) { return 0; }
+    return a.n;
+}
+
+# The length of node's list (`edges[node].len()`): Ok(len), or Err(SNG_ERR_INVALID_NETWORK) for a node past the lists,
+# or Err(SNG_ERR_COMPUTATION_ERROR) for a null a.
+#must_use
+fn sng_adjacency_len(a: *SngAdjacency, node, err: *SngError = 0): Result {
+    if (a == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_len needs an adjacency")); }
+    if (node < 0 || node >= a.n) { return Err(_sng_node_out_of_bounds(node, a.n, err)); }
+    return Ok(_sng_adj_len(a, node));
+}
+
+# Entry k of node's list (`edges[node][k]`): (SNG_ERR_NONE, the neighbour, the weight), or (the code, 0, 0.0):
+# SNG_ERR_INVALID_NETWORK for a node past the lists, SNG_ERR_COMPUTATION_ERROR for a k past the list (Rust panics) or
+# a null a.
+#must_use
+fn sng_adjacency_entry(a: *SngAdjacency, node, k, err: *SngError = 0): (i64, i64, f64) {
+    if (a == 0) {
+        return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_entry needs an adjacency"), 0, 0.0);
+    }
+    if (node < 0 || node >= a.n) { return (_sng_node_out_of_bounds(node, a.n, err), 0, 0.0); }
+    if (k < 0 || k >= _sng_adj_len(a, node)) {
+        return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "an entry index past the node's list"), 0, 0.0);
+    }
+    var w: f64 = _sng_adj_weight(a, node, k);
+    return (SNG_ERR_NONE, _sng_adj_nbr(a, node, k), w);
+}
+
+# Appends (nbr, w) to node's list (`edges[node].push((nbr, w))`), whatever nbr and w are. SNG_ERR_NONE, or (the list
+# as it was) SNG_ERR_INVALID_NETWORK for a node past the lists, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
+# for a null a.
+#must_use
+fn sng_adjacency_push(a: *SngAdjacency, node, nbr, w: f64, err: *SngError = 0): i64 {
+    if (a == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_adjacency_push needs an adjacency"); }
+    if (node < 0 || node >= a.n) { return _sng_node_out_of_bounds(node, a.n, err); }
+    var e = _sng_adj_push(a, node, nbr, w);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
     return SNG_ERR_NONE;
 }

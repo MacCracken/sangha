@@ -52,7 +52,15 @@ Modules (in tests/golden/modules.txt order):
   equilibrium's players and payoffs, over 1.1.0's games, every payoff at the special values, signed-zero and NaN
   ties and seeded games), PayoffMatrix's and NashEquilibrium's JSON written and read (fixed-length arrays and tuples
   exactly); and class T: `iterated_prisoners_dilemma` between 1.1.0's three strategies and stateful test strategies
-  (grim trigger, Pavlov, cycled patterns), both scores and every round's moves.
+  (grim trigger, Pavlov, cycled patterns), both scores and every round's moves;
+- network: src/network.rs (M3a), class A unless named: `SocialNetwork::new`, its methods `validate`, `edge_count`,
+  `average_degree` (B), `degree` (a `v:` list of nodes, one result each) and `add_edge` (the result, then the whole
+  network after), `density` (B), `degree_distribution`, the derived `PartialEq`, its JSON written and read (serde's
+  derive of `Raw`, then `validate()`, then `end()`), and `new` followed by `add_edge` sequences with every result
+  kept (`SocialNetwork::add_edge*`: bhava's shape among them). A network is `i:node_count v:lists`, then each list as
+  `v:len` and its entries' `i:neighbour f:weight`, a usize as the i64 with its bits (ADR-005 row 5). The networks:
+  1.1.0's tests', complete graphs, stars, paths, rings, self-loops and parallel edges, weights at the special values,
+  malformed ones (shape, bounds, weights, usizes past 2^63) and 120 seeded ones.
 """
 import decimal
 import math
@@ -620,11 +628,14 @@ def gen_error():
                 r = req if math.isfinite(x) else "finite"
                 outs = [] if ok(x) else err(error_message(t, "must_be_at", name="opinions", index=idx, req=r, value=x))
                 m.row(fn + "_at", "A", [g.f(x), g.s("opinions"), g.i(idx)], outs)
-    for index, count in ((9, 3), (0, 0), (1000000, 50), ((1 << 63) - 1, 1), (5, 5)):
-        m.row("node_out_of_bounds", "A", [g.i(index), g.i(count)],
+    # A usize is an i64 carrying its bits (ADR-005 row 5, amended at M3a), so past 2^63 - 1 the token is negative
+    # and the message prints the usize.
+    for index, count in ((9, 3), (0, 0), (1000000, 50), ((1 << 63) - 1, 1), (5, 5), (M64, 3), (1 << 63, 5),
+                         (7, M64), (M64, M64), ((1 << 63) + 9, (1 << 63) + 1)):
+        m.row("node_out_of_bounds", "A", [g.i(i64(index)), g.i(i64(count))],
               [g.err("InvalidNetwork"), g.s(error_message(t, "node_bounds", index=index, count=count))])
-    for n in (0, 1, 1048576, (1 << 63) - 1):
-        m.row("allocation_failed", "A", [g.i(n)],
+    for n in (0, 1, 1048576, (1 << 63) - 1, 1 << 63, M64, 10 ** 19):
+        m.row("allocation_failed", "A", [g.i(i64(n))],
               [g.err("ComputationError"), g.s(error_message(t, "allocation", index=n))])
     for variant, prefix in ERROR_PREFIX.items():
         for payload in ("test", "", "x must be finite, got NaN", "node index 9 out of bounds for 3 nodes"):
@@ -1918,10 +1929,478 @@ def gen_game_theory():
               [g.f(s1), g.f(s2), g.v(len(moves))] + [g.i(x) for x in moves], text=f"{a} against {b}, 2000 rounds")
     return m
 
+# ── network (rust-old/src/network.rs, M3a): the type, its methods, density, degree_distribution and its JSON ──
+
+# Each must occur once in network.rs's library text (comments removed, whitespace collapsed): the shapes transcribed
+# below.
+NET_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Serialize)] #[non_exhaustive] pub struct SocialNetwork { pub node_count: usize, "
+    "pub edges: Vec<Vec<(usize, f64)>>, }",
+    "#[derive(Deserialize)] struct Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>>, } "
+    "let raw = Raw::deserialize(deserializer)?; let net = SocialNetwork { node_count: raw.node_count, "
+    "edges: raw.edges, }; net.validate().map_err(serde::de::Error::custom)?; Ok(net)",
+    'SanghaError::InvalidNetwork(format!("edges length {len} != node_count {node_count}"))',
+    "if self.edges.len() == self.node_count { Ok(()) } else { Err(shape_mismatch(self.edges.len(), self.node_count)) }",
+    "self.check_shape()?; for (i, neighbors) in self.edges.iter().enumerate() { for &(j, w) in neighbors { "
+    "if j >= self.node_count { return Err(node_out_of_bounds(j, self.node_count)); } "
+    'validate_finite_at(w, "edge weight of node", i)?; } } Ok(())',
+    "if a >= self.node_count || b >= self.node_count { return Err(node_out_of_bounds(a.max(b), self.node_count)); } "
+    'self.check_shape()?; validate_finite(weight, "weight")?; self.edges[a].push((b, weight)); if a != b { '
+    "self.edges[b].push((a, weight)); } Ok(())",
+    "if node >= self.node_count { return Err(node_out_of_bounds(node, self.node_count)); } self.check_shape()?; "
+    "Ok(self.edges[node].len())",
+    "if self.node_count == 0 { return 0.0; } let total: usize = self.edges.iter().map(Vec::len).sum(); "
+    "total as f64 / self.node_count as f64",
+    "self_loops += neighbors.iter().filter(|&&(nb, _)| nb == node).count(); neighbors.len() }) .sum(); "
+    "(total + self_loops) / 2",
+    "let n = network.node_count; if n < 2 { return 0.0; } let e = network.edge_count() as f64; "
+    "2.0 * e / (n as f64 * (n as f64 - 1.0))",
+    "for edges in &network.edges { let deg = edges.len(); if deg >= dist.len() { dist.resize(deg + 1, 0); } "
+    "dist[deg] += 1; }",
+)
+NET_SHAPE = "edges length {len} != node_count {node_count}"
+U64_MAX = (1 << 64) - 1
+
+
+class Net:
+    """1.1.0's SocialNetwork: node_count, a usize (0 to 2^64 − 1), and edges, lists of (neighbour, weight) entries,
+    the neighbour a usize too."""
+
+    __slots__ = ("node_count", "edges")
+
+    def __init__(self, node_count, edges):
+        self.node_count = node_count
+        self.edges = edges
+
+    def copy(self):
+        return Net(self.node_count, [list(lst) for lst in self.edges])
+
+
+def net_new(n):
+    return Net(n, [[] for _ in range(n)])
+
+
+def net_toks(net):
+    """`i:node_count v:lists`, then each list as `v:len` followed by its entries' `i:neighbour f:weight`; a usize as
+    the i64 with its bits."""
+    toks = [g.i(i64(net.node_count)), g.v(len(net.edges))]
+    for lst in net.edges:
+        toks.append(g.v(len(lst)))
+        for j, w in lst:
+            toks += [g.i(i64(j)), g.f(w)]
+    return toks
+
+
+def net_label(net):
+    entries = sum(len(lst) for lst in net.edges)
+    shape = "" if len(net.edges) == net.node_count else f", {len(net.edges)} lists"
+    return f"net({net.node_count} nodes{shape}, {entries} entries)"
+
+
+def net_oob(t, j, n):
+    fail(error_message(t, "node_bounds", index=j, count=n), "InvalidNetwork")
+
+
+def net_check_shape(t, net):
+    if len(net.edges) != net.node_count:
+        fail(error_message(t, "shape", index=len(net.edges), count=net.node_count), "InvalidNetwork")
+
+
+def net_validate(t, net):
+    net_check_shape(t, net)
+    for i, lst in enumerate(net.edges):
+        for j, w in lst:
+            if j >= net.node_count:
+                net_oob(t, j, net.node_count)
+            v_range_at(w, "edge weight of node", i, math.isfinite, "finite", t)
+
+
+def net_add_edge(t, net, a, b, w):
+    """In place; on a Fail the network is as it was."""
+    if a >= net.node_count or b >= net.node_count:
+        net_oob(t, max(a, b), net.node_count)
+    net_check_shape(t, net)
+    v_finite(w, "weight", t)
+    net.edges[a].append((b, w))
+    if a != b:
+        net.edges[b].append((a, w))
+
+
+def net_degree(t, net, node):
+    if node >= net.node_count:
+        net_oob(t, node, net.node_count)
+    net_check_shape(t, net)
+    return len(net.edges[node])
+
+
+def net_average_degree(net):
+    if net.node_count == 0:
+        return 0.0
+    return float(sum(len(lst) for lst in net.edges)) / float(net.node_count)
+
+
+def net_edge_count(net):
+    loops = sum(1 for i, lst in enumerate(net.edges) for j, _ in lst if j == i)
+    return (sum(len(lst) for lst in net.edges) + loops) // 2
+
+
+def net_density(net):
+    n = net.node_count
+    if n < 2:
+        return 0.0
+    e = float(net_edge_count(net))
+    return 2.0 * e / (float(n) * (float(n) - 1.0))
+
+
+def net_distribution(net):
+    dist = []
+    for lst in net.edges:
+        d = len(lst)
+        if d >= len(dist):
+            dist += [0] * (d + 1 - len(dist))
+        dist[d] += 1
+    return dist
+
+
+def net_eq(a, b):
+    """The derived PartialEq: the weights as f64s (0.0 == -0.0, a NaN equals nothing), element by element (Python's
+    list == would take a NaN object as equal to itself)."""
+    if a.node_count != b.node_count or len(a.edges) != len(b.edges):
+        return False
+    for la, lb in zip(a.edges, b.edges):
+        if len(la) != len(lb):
+            return False
+        for (ja, wa), (jb, wb) in zip(la, lb):
+            if ja != jb or not wa == wb:
+                return False
+    return True
+
+
+def net_to_json(net):
+    lists = ",".join("[" + ",".join(f"[{j},{json_f64(w)}]" for j, w in lst) + "]" for lst in net.edges)
+    return f'{{"node_count":{net.node_count},"edges":[{lists}]}}'
+
+
+def serde_value_end(raw):
+    """The byte index just past the JSON value raw starts with (after whitespace), where serde_json's parser ends it:
+    Python's `raw_decode` from the first non-whitespace character, its character index mapped back to bytes. Refuse
+    when no complete value is there."""
+    import json as pyjson
+    text = raw.decode("utf-8", "surrogateescape")
+    k = len(text) - len(text.lstrip(" \t\n\r"))
+
+    def constant(_):
+        raise Refuse()
+    dec = pyjson.JSONDecoder(parse_constant=constant, parse_int=lambda s: ("num", s),
+                             parse_float=lambda s: ("num", s))
+    try:
+        _, end = dec.raw_decode(text, k)
+    except (ValueError, RecursionError):
+        raise Refuse()
+    return len(text[:end].encode("utf-8", "surrogateescape"))
+
+
+def is_seq(v):
+    return isinstance(v, list) and v[:1] != ["obj"]
+
+
+def read_usize_node(v):
+    if not is_num(v):
+        raise Refuse()
+    kind, n = serde_number(v)
+    if kind != "u64":
+        raise Refuse()
+    return n
+
+
+def read_network(t, raw):
+    """SocialNetwork's Deserialize under serde_json's `from_str`: `Raw` by serde's derive (map or sequence form, each
+    entry a 2-tuple, a usize and an f64), then `validate()` (its error through `Error::custom`, whose Display is the
+    message alone), then `end()`: only whitespace may follow."""
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["node_count", "edges"])
+    nc = read_usize_node(got["node_count"])
+    if not is_seq(got["edges"]):
+        raise Refuse()
+    lists = []
+    for lv in got["edges"]:
+        if not is_seq(lv):
+            raise Refuse()
+        lst = []
+        for ev in lv:
+            if not (is_seq(ev) and len(ev) == 2):
+                raise Refuse()
+            lst.append((read_usize_node(ev[0]), read_f64_node(ev[1])))
+        lists.append(lst)
+    net = Net(nc, lists)
+    net_validate(t, net)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return net
+
+
+def net_rows(m, t, net, rng, label):
+    """The rows of one network: its methods, density and the distribution; degree at the edges of its range and
+    add_edge on a copy (the common cases, then two of the refusals in rotation); the JSON written, and read back as
+    written and in one other form; equality with a copy and one changed copy (in rotation)."""
+    lab = net_label(net)
+    tk = net_toks(net)
+
+    def row(fn, cls, extra_ins, compute, args=""):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        text = f"{fn}({lab}{', ' + args if args else ''}) -> {g.human_list(outs)}"
+        if any(o.wire.startswith("v:") for o in outs) and len(outs) > 12:
+            text = f"{fn}({lab}{', ' + args if args else ''}) -> [{len(outs)} tokens] [{label}]"
+        m.row(fn, cls, tk + extra_ins, outs, text=text)
+    row("SocialNetwork::validate", "A", [], lambda: net_validate(t, net) or [])
+    row("SocialNetwork::edge_count", "A", [], lambda: [g.i(net_edge_count(net))])
+    row("SocialNetwork::average_degree", "B", [], lambda: [g.f(net_average_degree(net))])
+    row("density", "B", [], lambda: [g.f(net_density(net))])
+    row("degree_distribution", "A", [], lambda: (lambda d: [g.v(len(d))] + [g.i(x) for x in d])(net_distribution(net)))
+    nc = net.node_count
+    nodes = [0, nc, rng.choice([U64_MAX, 1 << 63, (nc + 1) & U64_MAX])]
+    if 0 < nc < (1 << 63):
+        nodes += [nc - 1, rng.int(0, nc - 1)]
+    nodes = list(dict.fromkeys(nodes))
+
+    def degrees():
+        outs = []
+        for node in nodes:
+            try:
+                outs.append(g.i(net_degree(t, net, node)))
+            except Fail as f:
+                outs += f.toks
+        return outs
+    row("SocialNetwork::degree", "A", [g.v(len(nodes))] + [g.i(i64(x)) for x in nodes], degrees,
+        args=", ".join(str(x) for x in nodes))
+    small = nc if nc < 64 else 64
+    refusals = [(nc, 0, 1.0), (0, U64_MAX, 0.5), (U64_MAX, 3, 0.5), (1, 1, -0.0), (0, 1, NAN), (0, 1, INF),
+                ((nc + 5) & U64_MAX, (nc + 2) & U64_MAX, NAN)]
+    ops = [(0, max(small - 1, 0), 1.0), rng.choice(refusals), rng.choice(refusals)]
+    if small > 0:
+        a = rng.int(0, small - 1)
+        ops += [(a, a, 2.5), (a, rng.int(0, small - 1), rng.choice([0.25, -1.5, SUB, MAX, -MAX, 1e-300]))]
+    if sum(len(lst) for lst in net.edges) > 120:
+        ops = ops[:2]                                       # a large network: its rows are long
+    for a, b, w in ops:
+        def add(a=a, b=b, w=w):
+            c = net.copy()
+            net_add_edge(t, c, a, b, w)
+            return net_toks(c)
+
+        def add_or_keep(a=a, b=b, w=w):
+            try:
+                return add()
+            except Fail as f:
+                return f.toks + net_toks(net)
+        row("SocialNetwork::add_edge", "A", [g.i(i64(a)), g.i(i64(b)), g.f(w)], add_or_keep,
+            args=f"{a}, {b}, {g.f(w).human}")
+    text = net_to_json(net)
+    row("SocialNetwork::to_json", "A", [], lambda: [g.s(text)])
+    # Read back, unless it holds a usize of 2^63 or more (ADR-005 row 5: the documents below carry those).
+    big = nc >= 1 << 63 or any(j >= 1 << 63 for lst in net.edges for j, _ in lst)
+    other = rng.choice([text.replace(",", ", ").replace(":", ": "), f"[{nc},{text[text.index('['):-1]}]",
+                        " \n" + text + "\t"])
+    for doc in (text, other) if not big else ():
+        raw = doc.encode()
+        try:
+            outs = net_toks(read_network(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("SocialNetwork::from_json", "A", [g.sb(raw)], outs,
+              text=f"SocialNetwork::from_json({len(raw)} bytes of {lab}) -> {outs[0].human} [{label}]")
+    # Equality: with a copy, and with one change in rotation: -0 for +0 (or back) in one weight, one weight or
+    # neighbour changed, node_count changed.
+    others = [net.copy()]
+    entries = [(i, k) for i, lst in enumerate(net.edges) for k in range(len(lst))]
+    changes = ["count"]
+    if entries:
+        i, k = entries[rng.int(0, len(entries) - 1)]
+        j, w = net.edges[i][k]
+        changes += ["zero", "weight", "neighbour"]
+    c = net.copy()
+    change = rng.choice(changes)
+    if change == "count":
+        c.node_count = (c.node_count + 1) & U64_MAX
+    elif change == "zero":
+        c.edges[i][k] = (j, -w if w == 0 else w)
+    elif change == "weight":
+        c.edges[i][k] = (j, math.nextafter(w, INF) if math.isfinite(w) else 0.0)
+    else:
+        c.edges[i][k] = ((j + 1) & U64_MAX, w)
+    others.append(c)
+    for o in others:
+        m.row("SocialNetwork::eq", "A", tk + net_toks(o), [g.b(net_eq(net, o))],
+              text=f"SocialNetwork::eq({lab}, {net_label(o)}) -> {int(net_eq(net, o))} [{label}]")
+
+
+def net_build(t, n, ops):
+    """`SocialNetwork::new(n)` then `add_edge` for each op, every result kept (bhava ignores them): the results'
+    tokens (`i:0` for Ok), then the network."""
+    net = net_new(n)
+    outs = []
+    for a, b, w in ops:
+        try:
+            net_add_edge(t, net, a, b, w)
+            outs.append(g.i(0))
+        except Fail as f:
+            outs += f.toks
+    return outs + net_toks(net), net
+
+
+def gen_network():
+    m = g.Module("network")
+    t = dict(error_templates())
+    for snippet in NET_SNIPPETS:
+        rustsrc.require("network", snippet)
+    t["shape"] = NET_SHAPE
+    rng = Rng(0x6E657477)                     # "netw"
+    for n in (0, 1, 2, 3, 5, 10, 64, 100):
+        m.row("SocialNetwork::new", "A", [g.i(n)], net_toks(net_new(n)), text=f"SocialNetwork::new({n})")
+    nets = []
+
+    def built(label, n, edges):
+        net = net_new(n)
+        for a, b, w in edges:
+            net_add_edge(t, net, a, b, w)
+        nets.append((label, net))
+        return net
+
+    def complete(n):
+        return [(i, j, 1.0) for i in range(n) for j in range(i + 1, n)]
+    # 1.1.0's tests' networks.
+    built("empty 10", 10, [])
+    built("empty 0", 0, [])
+    built("single", 1, [])
+    built("test_add_edge", 5, [(0, 1, 1.0)])
+    built("test_degree_distribution", 4, [(0, 1, 1.0), (0, 2, 1.0)])
+    built("test_network_serde_roundtrip", 3, [(0, 1, 0.5), (2, 2, -1.5)])
+    built("test_self_loop_edge_count", 3, [(0, 0, 1.0), (0, 1, 1.0)])
+    for n in range(2, 8):
+        built(f"complete {n}", n, complete(n))
+    built("star", 6, [(0, i, 1.0) for i in range(1, 6)])
+    built("path", 5, [(i, i + 1, 1.0) for i in range(4)])
+    built("ring", 6, [(i, (i + 1) % 6, 1.0) for i in range(6)])
+    built("noisy triangle", 4, [(0, 1, 1.0), (0, 2, 1.0), (1, 2, 1.0), (0, 3, 1.0), (0, 0, 1.0), (0, 1, 1.0),
+                                (1, 2, 1.0)])
+    finite = [x for x in SPECIAL if math.isfinite(x)]
+    built("special weights", len(finite) + 1, [(i, i + 1, w) for i, w in enumerate(finite)])
+    built("hub of 100", 101, [(0, i, 1.0) for i in range(1, 101)])
+    # Malformed by hand (1.1.0's public fields), each a shape, bound or weight refusal, and their order.
+    hand = [
+        ("too few lists", Net(3, [[(1, 1.0)], [(0, 1.0)]])),
+        ("too many lists", Net(2, [[], [], []])),
+        ("lists for no nodes", Net(0, [[]])),
+        ("usize::MAX nodes", Net(U64_MAX, [[(1, 1.0)], [(0, 1.0)]])),
+        ("2^63 nodes", Net(1 << 63, [])),
+        ("dangling n", Net(3, [[(1, 1.0)], [(0, 1.0), (3, 1.0)], []])),
+        ("dangling usize::MAX", Net(2, [[(U64_MAX, 0.5)], []])),
+        ("dangling 2^63", Net(2, [[], [(1 << 63, 0.5)]])),
+        ("NaN weight", Net(3, [[(1, 1.0)], [(0, NAN)], []])),
+        ("inf weight", Net(2, [[(1, INF)], [(0, 1.0)]])),
+        ("-inf then dangling", Net(3, [[(1, -INF)], [(9, 1.0)], []])),
+        ("dangling then NaN", Net(3, [[(9, NAN)], [(0, NAN)], []])),
+        ("one-way", Net(3, [[(1, 1.0), (2, 2.0)], [], []])),
+        ("self-loops only", Net(3, [[(0, 1.0)], [(1, 1.0), (1, 1.0)], [(2, 1.0)]])),
+    ]
+    nets += hand
+    # Seeded networks: n up to 40, edges added through add_edge (self-loops and parallel edges among them), and a
+    # fifth hand-edited after (a raw push, or node_count changed).
+    weights = [1.0, 0.5, -1.5, 0.25, 0.0, -0.0, 2.0, 1e-300, MAX, SUB, 0.1]
+    for k in range(120):
+        n = rng.int(0, 24)
+        ops = []
+        for _ in range(rng.int(0, 2 * n)):
+            a = rng.int(0, n - 1)
+            b = a if rng.int(0, 9) == 0 else rng.int(0, n - 1)
+            w = rng.choice(weights) if rng.int(0, 3) else rng.binade(-20, 20) * (1 if rng.int(0, 1) else -1)
+            ops.append((a, b, w))
+        net = built(f"seeded {k}", n, ops) if n else built(f"seeded {k}", 0, [])
+        if rng.int(0, 4) == 0:
+            c = net.copy()
+            if rng.int(0, 1) and c.edges:
+                c.edges[rng.int(0, len(c.edges) - 1)].append((rng.int(0, n + 2), rng.choice([1.0, NAN, INF])))
+            else:
+                c.node_count = rng.choice([n + 1, max(n - 1, 0), U64_MAX])
+            nets.append((f"seeded {k}, edited", c))
+    for label, net in nets:
+        net_rows(m, t, net, rng, label)
+    # new + add_edge sequences, every result kept: bhava's shape (`SocialNetwork::new(edges.len())`, then add_edge for
+    # each entry with i <= j, its errors ignored), and sequences of valid and refused ops.
+    seqs = []
+    for k in range(40):
+        n = rng.int(0, 12)
+        edges = [[(rng.int(0, n + 1), rng.choice([0.5, 1.0, -0.25, NAN, 0.0])) for _ in range(rng.int(0, 4))]
+                 for _ in range(n)]
+        seqs.append((f"bhava {k}", n, [(i, j, w) for i, lst in enumerate(edges) for j, w in lst if i <= j]))
+    seqs.append(("bhava doc", 3, [(0, 1, 1.0), (0, 2, 1.0), (1, 2, 1.0)]))
+    for k in range(40):
+        n = rng.int(0, 20)
+        ops = [(rng.choice([rng.int(0, n), U64_MAX, n + 3]) if rng.int(0, 5) == 0 else rng.int(0, max(n - 1, 0)),
+                rng.int(0, max(n - 1, 0)), rng.choice([1.0, 0.5, NAN, -INF, -0.0, 3.0]))
+               for _ in range(rng.int(0, 30))]
+        seqs.append((f"sequence {k}", n, ops))
+    for label, n, ops in seqs:
+        outs, net = net_build(t, n, ops)
+        ins = [g.i(n), g.v(len(ops))] + [x for a, b, w in ops for x in (g.i(i64(a)), g.i(i64(b)), g.f(w))]
+        m.row("SocialNetwork::add_edge*", "A", ins, outs,
+              text=f"SocialNetwork::new({n}) + {len(ops)} add_edge -> {net_label(net)} [{label}]")
+    # Documents: the forms serde accepts, what serde_json refuses, the validation's refusals, the order of
+    # validation and trailing text (`end()` after `Deserialize`), and Rust's usizes past 2^63 (ADR-005 row 5).
+    ok = '{"node_count":1,"edges":[[[0,1.0]]]}'
+    docs = [
+        '{"node_count":0,"edges":[]}', ' {"node_count":0,"edges":[]} ', '{"edges":[],"node_count":0}',
+        '[0,[]]', '[1,[[]]]', '[2,[[[1,0.5]],[[0,0.5]]]]', ' [ 2 , [ [ [ 1 , 0.5 ] ] , [ ] ] ] ',
+        '{"node_count":1,"edges":[[]],"extra":1}', '{"node_count":1,"x":{"y":[[[]]],"z":"]"},"edges":[[]]}',
+        '{"node_count":1}', '{"edges":[]}', '{}', '[]', '[1]', '[1,[[]],2]', '[1,[[]]]x',
+        '{"node_count":1,"edges":[[]],"node_count":1}', '{"node_count":-1,"edges":[]}',
+        '{"node_count":1.0,"edges":[[]]}', '{"node_count":1e0,"edges":[[]]}', '{"node_count":"1","edges":[[]]}',
+        '{"node_count":null,"edges":[]}', '{"node_count":1,"edges":null}', '{"node_count":1,"edges":{}}',
+        '{"node_count":1,"edges":[{}]}', '{"node_count":1,"edges":[[[0]]]}', '{"node_count":1,"edges":[[[0,1,2]]]}',
+        '{"node_count":1,"edges":[[{"0":1}]]}', '{"node_count":1,"edges":[[[0,null]]]}',
+        '{"node_count":1,"edges":[[[0,"1"]]]}', '{"node_count":1,"edges":[[[-0,1]]]}',
+        '{"node_count":1,"edges":[[[0.0,1]]]}', '{"node_count":1,"edges":[[[0,1e400]]]}',
+        '{"node_count":1,"edges":[[[0,-1e400]]]}', '{"node_count":1,"edges":[[[0,1e-400]]]}',
+        '{"node_count":1,"edges":[[[0,18446744073709551616]]]}', '{"node_count":1,"edges":[[[0,-0]]]}',
+        '{"node_count":1,"edges":[[[0,-9223372036854775809]]]}', '{"node_count":1,"edges":[[[0,4.9e-324]]]}',
+        '{"node_count":3,"edges":[[],[]]}', '{"node_count":2,"edges":[[[5,1.0]],[]]}',
+        '{"node_count":2,"edges":[[],[],[]]}', '{"node_count":2,"edges":[[[1,1.0]],[[2,1.0]]]}',
+        '{"node_count":3,"edges":[[],[]]} x', '{"node_count":3,"edges":[[],[]]}}', '{"node_count":3,"edges":[]} {',
+        '{"node_count":2,"edges":[[[5,1.0]],[]]}]', '{"node_count":3,"edges":[]}\x00',
+        '{"node_count":0,"edges":[]} x', '{"node_count":0,"edges":[]}}', '{"node_count":0,"edges":[]}\n\t\r ',
+        '{"node_count":0,"edges":[]}\x00', '{"node_count":0,"edges":[]', '', '   ', 'null', '3', '"x"', 'true',
+        '{"node_count":0,"edges":[],"x":tru}', '{"node_count":0,"edges":[],}', '{"node_count":0,"edges":[1,]}',
+        '{"node_count":0 "edges":[]}', "{'node_count':0,'edges':[]}", '{"node_count":0,"edges":[]}\xc3\xa9',
+        ok, ok + ok, ok[:-1] + ',"s":"]}\\"]"}', ok[:-1] + ',"s":"\\u0041\\n"}', ok[:-1] + ',"s":"\\ud800"}',
+        ok[:-1] + ',"s":"\\ud83d\\ude00"}', ok[:-1] + ',"s":"\\x"}', ok[:-1] + ',"s":"a\tb"}',
+        '{"node_count":0,"edges":[],"x":' + "[" * 200 + "]" * 200 + "}",
+        '{"node_count":0,"edges":[],"x":' + "[" * 120 + "]" * 120 + "}",
+        '{"node_count":9223372036854775807,"edges":[]}', '{"node_count":9223372036854775808,"edges":[]}',
+        '{"node_count":18446744073709551615,"edges":[]}', '{"node_count":18446744073709551616,"edges":[]}',
+        '{"node_count":1,"edges":[[[18446744073709551615,1.0]]]}',
+        '{"node_count":1,"edges":[[[9223372036854775808,1]]]}', '{"node_count":1,"edges":[[[9223372036854775807,1]]]}',
+    ]
+    for d in docs:
+        raw = d.encode("latin-1") if any(0x80 <= ord(c) <= 0xFF for c in d) else d.encode()
+        try:
+            outs = net_toks(read_network(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("SocialNetwork::from_json", "A", [g.sb(raw)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
-              "game_theory": gen_game_theory}
+              "game_theory": gen_game_theory, "network": gen_network}
 
 
 def render_all():

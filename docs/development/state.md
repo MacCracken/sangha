@@ -47,13 +47,14 @@ all"); ADR-004 records them.
 | M2b part 2 — game_theory | ✅ `src/game_theory.cyr`: `SngStrategy` (with `SNG_STRATEGY_NONE`), `SngPayoffMatrix` with `new` and `prisoners_dilemma`, `SngNashEquilibrium` with `new`, `find_nash_equilibria` (a caller array of up to `SNG_NASH_MAX`), the iterated prisoner's dilemma with strategies as function pointers and contexts (`fn(opponent_last, ctx)`, the context defaulting to 0 so 1.1.0's three are also plain functions), the three types' serde JSON; serde's tuples and fixed arrays in the JSON layer (ADR-005 rows 2, 3, 7, 11 and ADR-007 amended). Golden `game_theory` 2,477 rows (A; T for the IPD, every round's moves; both models), ok on four targets; 16 tests and 1 integration (`tests/game_theory.tcyr`, 70 assertions); the `find_nash_equilibria` twin at 3.4× Rust after reading the payoffs once (254 → 70 ns) |
 | **M2 — Scalar models** | ✅ **done 2026-12-02**: population, influence, group, opinion, inequality, game_theory; all 109 unit and 5 integration tests of its modules |
 | M2's milestone-end review | ✅ the validation fast path in every fallible function (the twins 5–53 % faster; CLAUDE.md gains the rule); null-pointer refusals in `sng_sir_step`, `sng_sir_state_new` (which gains `err`) and `sng_error_message`; a no-heap-growth soak for Gini; the ten twins re-measured at load 1.4–2.7: 1.3–9.1× Rust |
-| M3–M7 | ⏳ next: M3 (network) |
+| M3a — network: the type, its methods, density, the distribution, its JSON | ✅ `src/network.cyr`: `SngSocialNetwork` (`node_count` and an `SngAdjacency` in place), the first handle type: `new`, `drop`, `edges`, `validate`, `add_edge`, `degree`, `average_degree`, `edge_count`, `eq`, `clone`, its serde JSON (the first validating struct reader: the leading value's end found by its brackets, validated, then the trailing text); `sng_density`; `sng_degree_distribution` (a caller buffer, a null `out` asking the length). The public adjacency (`sng_adjacency_*`). A usize's bits: node indices and counts compared and printed unsigned, so −1 is usize::MAX with 1.1.0's message (error forms 4 and 5; form 10, the shape mismatch). ADR-005 rows 3, 4, 5, 15 and null pointers, ADR-007 and ADR-008 amended. Golden `network` 2,952 rows (A; B for `average_degree` and `density`; both models), ok on four targets, 6 accepted (row 5: 4; row 14: 2); `error` gains 8 rows past 2⁶³. 15 of network.rs's 62 tests (`tests/network.tcyr`, 188 assertions: refused allocations at every step, a 10³-round build/JSON/drop soak). The review: `add_edge`'s pushes write in place (a 5,000-edge build 493 → 313 µs), `edge_count` steps a pointer (−14 %), the network reader's arena starts at 48 bytes a byte so it parses once (608 → 381 µs); a bayan addendum drafted (175–285 ns a value) |
+| M3b–M7 | ⏳ next: M3b (the seeded generators) |
 
 ## Source
 
 `src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs's type, methods, density, distribution and JSON (M3a), its generators and its paths to come (M3b, M3c). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
@@ -66,7 +67,7 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 | `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | ✅ M2b part 1 (23 tests) |
 | `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | ✅ M2b part 1 (18 tests, and 1 integration) |
 | `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | ✅ M2b part 2 (16 tests, and 1 integration) |
-| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | M3 |
+| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | 🟡 M3a (15 tests); M3b the generators (19), M3c clustering, paths, betweenness (28, and 2 integration) |
 | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | M4a |
 | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | M4b |
 | `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | M5a |
@@ -80,21 +81,25 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
 - Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
-  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43) and `tests/game_theory.tcyr` (70),
-  carrying 132 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; the JSON
-  readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1, game_theory's three from part 2);
-  10 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
-  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln) and 23 Cyrius-only benchmarks (the IPD from M2b
-  part 2) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
+  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
+  `tests/network.tcyr` (188), carrying 147 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
+  game_theory's three from part 2, the network's from M3a);
+  11 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
+  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; `density_100` 3.4× on the β = 0 lattice
+  until M3b) and 27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
+  its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 50,298 rows in 12 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301,
+- Golden corpus: 53,258 rows in 13 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
   `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477). The parity harness (`tests/parity.tcyr`) replays them: 50,292 ok, 0 failed, 0 pending, 6 accepted (ADR-005 row 5: a usize of 2⁶³ or more; row 14: an ignored member's depth, repeated key or lone
-  surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 103,941 float outputs of
-  45 functions against their exact answers; 80,088 correctly rounded (every `game_theory` output among them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
+  2,477, `network` 2,952). The parity harness (`tests/parity.tcyr`) replays them: 53,246 ok, 0 failed, 0 pending, 12
+  accepted (ADR-005 row 5: a usize of 2⁶³ or more, in a usize document or a network's; row 14: an ignored member's
+  depth, repeated key or lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 128,340 float outputs of
+  50 functions against their exact answers; 104,487 correctly rounded (every `game_theory` and `network` output among
+  them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
   population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
   trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and
   the rate collapses to 0; the decimal weights 0.4 and 0.3 (1.2 ulp); Deffuant's threshold test on a rounded
@@ -119,4 +124,6 @@ Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the por
 `UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 12 rows open; 12 notes: L12's
 in `src/inequality.cyr` (M2b part 1); L3's in `src/sort.cyr` and L4's in `src/adjacency.cyr` (M1 part 4); L2's in
 `src/math.cyr`; L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b); L10's, L7's, L11's and L4's in
-`src/json.cyr` (M1 parts 3a, 3b); L5's and L4's in `src/pool.cyr` (M1 part 3b).
+`src/json.cyr` (M1 parts 3a, 3b); L5's and L4's in `src/pool.cyr` (M1 part 3b). M3a drafted an addendum to bayan's
+open parse-speed issue (number-dense documents at 175–285 ns a value), with no stand-in in `src/`: the network reader
+only sizes its arena to parse once.
