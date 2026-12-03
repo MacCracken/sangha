@@ -49,7 +49,9 @@ Always run with `-I -B`: `-I` keeps the working directory off the import path, a
   `--tamper <f>` must fail.
 
 gen.py also writes **`src/constants.cyr`** (port plan §4 step 6): every constant row's value under its Cyrius name,
-f64s as positional decimals.
+f64s as positional decimals. And (M4's milestone-end review) **`src/collective_data.cyr`**: `jury_theorem`'s running
+log-factorials 0 … 1024, Σ ln i from +0 in 1.1.0's order with MPFR's correctly rounded ln, as hex words; validate.py
+recomputes every word through its own binding.
 
 ## Format 1
 

@@ -13,6 +13,7 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
+include "src/collective_data.cyr"
 include "src/collective.cyr"
 
 # |a − b| < tol.
@@ -824,6 +825,34 @@ fn test_wisdom_jury_messages() {
     return 0;
 }
 
+# The port's own (M4's review): src/collective_data.cyr's log-factorials are 1.1.0's loop's, word for word, and the
+# jury reads them up to 1,024 and builds them past it.
+fn test_jury_table() {
+    test_group("jury_table");
+    var acc: f64 = 0.0;
+    var same = 1;
+    if (_SNG_JURY_LN_FACT[0] != 0) { same = 0; }
+    var i = 1;
+    while (i < _SNG_JURY_LN_FACT_LEN) {
+        var fi: f64 = f64_from(i);
+        var li: f64 = _sng_ln(fi);
+        acc = acc + li;
+        if (_SNG_JURY_LN_FACT[i] != load64(&acc)) { same = 0; }
+        i = i + 1;
+    }
+    assert(same == 1, "every word is the running sum");
+    var held = _sng_scratch_bytes();
+    var t1, v1 = sng_jury_theorem(0.5000000000000001, 1024);
+    assert(is_ok(t1) == 1 && _sng_scratch_bytes() == held, "1,024 jurors: the table, no scratch");
+    var t2, v2 = sng_jury_theorem(0.5000000000000001, 1025);
+    var a: f64 = v1;
+    var b: f64 = v2;
+    assert(is_ok(t2) == 1 && a > 0.48 && a < 0.5 && b > a && b < 0.51,
+      "1,025: the loop; the odd jury above the even one (1.1.0's sum puts it a hair under 0.5)");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
 # The port's own: AggregationMethod's JSON forms, and what serde refuses.
 fn test_aggregation_method_json_forms() {
     test_group("aggregation_method_json_forms");
@@ -1192,6 +1221,7 @@ fn main() {
     test_jury_theorem_increases_with_size();
     test_messages();
     test_wisdom_jury_messages();
+    test_jury_table();
     test_aggregation_method_json_forms();
     test_slices_and_nulls();
     test_json_forms();

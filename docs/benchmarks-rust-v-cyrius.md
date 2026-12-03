@@ -82,6 +82,9 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 
     The commons' round steps a pointer and decides 1.1.0's per-payoff overflow check with one product, before it
     writes.
+  - ◊ The M4 twins, all eleven together at M4's milestone-end review (2026-12-03): the lowest of three pinned runs at
+    load 3.6–4.1. The jury now reads its log-factorials from a generated table (ADR-006 amended): 8.66 → 2.97 µs
+    interleaved. The other ten are within 7 % of their parts' readings.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -104,19 +107,19 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |
 | `influence/bass_diffusion` | 4.95 ns | B | 27 ns | 5.5× |
 | `group/social_loafing` | 8.06 ns | B | 73 ns | 9.1× |
-| `collective/borda_count_50v_5c` | 818 ns | B | 3.36 µs ¶ | 4.1× |
-| `collective/jury_theorem_101` | 889 ns | B | 8.33 µs ‖ | 9.4× |
-| `collective/condorcet_50v_10c` | 2.17 µs | B | 10.8 µs ¶ | 5.0× |
-| `collective/wisdom_median_1001` | 2.47 µs | B | 12.0 µs ‖ | 4.9× |
-| `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.1 µs ‖ | 7.8× |
+| `collective/borda_count_50v_5c` | 818 ns | B | 3.22 µs ◊ | 3.9× |
+| `collective/jury_theorem_101` | 889 ns | B | 2.96 µs ◊ | 3.3× |
+| `collective/condorcet_50v_10c` | 2.17 µs | B | 10.0 µs ◊ | 4.6× |
+| `collective/wisdom_median_1001` | 2.47 µs | B | 12.2 µs ◊ | 4.9× |
+| `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.7 µs ◊ | 7.9× |
 | `coalition/shapley_value_10p` | 15.8 µs | B | — | — |
 | `coalition/is_core_stable_10p` | 988 ns | B | — | — |
-| `coordination/public_goods_100` | 172 ns | B | 792 ns ♦ | 4.6× |
-| `coordination/auction_100` | 179 ns | B | 557 ns ♦ | 3.1× |
-| `coordination/tragedy_100` | 385 ns | B | 774 ns ♣ | 2.0× |
-| `coordination/folk_theorem` | 8.26 ns | B | 18 ns ♣ | 2.2× |
-| `coordination/repeated_discount` | 11.4 ns | B | 174 ns ♣ | 15× |
-| `coordination/repeated_discount_near_one` | 27.2 ns | A | 272 ns ♣ | 10× |
+| `coordination/public_goods_100` | 172 ns | B | 775 ns ◊ | 4.5× |
+| `coordination/auction_100` | 179 ns | B | 526 ns ◊ | 2.9× |
+| `coordination/tragedy_100` | 385 ns | B | 769 ns ◊ | 2.0× |
+| `coordination/folk_theorem` | 8.26 ns | B | 18 ns ◊ | 2.2× |
+| `coordination/repeated_discount` | 11.4 ns | B | 169 ns ◊ | 15× |
+| `coordination/repeated_discount_near_one` | 27.2 ns | A | 264 ns ◊ | 9.7× |
 | `contagion/hatfield_100` | 788 ns | A | — | — |
 | `contagion/sis_step` | 9.23 ns | A | — | — |
 | `contagion/mood_propagation_100` | 439 ns | A | — | — |

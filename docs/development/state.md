@@ -58,14 +58,15 @@ all"); ADR-004 records them.
 | **M4a — Collective choice** | ✅ **done 2026-12-03**: collective.rs whole, its 45 tests and both integration tests; 1,698 golden rows; five twins 4.1–9.4× Rust |
 | M4b part 1 — coordination: the public goods game and the auctions | ✅ `src/coordination.cyr`: `SngPublicGoodsGame` (`_new`, `_validate`, its validating JSON), `SngPublicGoodsOutcome` (owned payoffs; `_new`, `_drop`, `_clone`, `_eq`, JSON), `SngAuctionType`, `SngAuctionResult` (JSON), `sng_public_goods_round`, `sng_free_rider_equilibrium` and `sng_social_optimum` (a caller buffer, a null `out` asking the length, 1.1.0's `cannot allocate` first), `sng_sealed_bid_auction`, `sng_mechanism_efficiency` (ADR-005, ADR-007 amended); error form 12, a typed template with f64s. Golden `coordination` 780 rows (A, B; both models), ok on four targets, 3 accepted (row 5). 31 tests and 1 integration (`tests/coordination.tcyr`, 164 assertions). The review: stepped pointers and one test for a contribution's two checks (the round 1.00 → 0.77 µs). A finding: the payoffs within 2.9 ulp (roadmap). M4b split in two: the commons, the discount and the folk theorem are part 2 |
 | M4b part 2 — coordination: the commons, the discount, the folk theorem | ✅ `SngTragedyOfCommons` (`_new`, `_validate`, its validating JSON), `sng_tragedy_of_commons_round` (a caller buffer written only on success; 1.1.0's payoff overflow decided by the greatest extraction's product, rounding being monotone), `sng_commons_nash_equilibrium`, `sng_commons_social_optimum`, `sng_repeated_game_discount` (class C: 1.1.0's three branches, correctly rounded `powi`, `exp_m1`, `ln_1p`), `sng_folk_theorem_threshold` (ADR-005, ADR-007 amended). Golden `coordination` +756 rows (A, B, C gated at 0 ulp; both models), ok on four targets. coordination.rs's last 29 tests and its integration test (`tests/coordination.tcyr`, 695 assertions). A finding: the commons' unit margin cancels, payoffs up to 110 ulp (roadmap); the discount is within 1.1 ulp |
-| **M4 — Collective choice & coordination** | ✅ **done 2026-12-03** (the milestone-end review next): collective.rs and coordination.rs whole, their 105 tests and 4 integration tests; 3,234 golden rows; eleven twins, 2.0–15× Rust (the discount's correctly rounded `powi` the most) |
-| M4 review–M7 | ⏳ next: M4's milestone-end review, then M5a (coalition) |
+| M4's milestone-end review | ✅ the candidate taken: `jury_theorem`'s log-factorials up to 1,024 are a generated table, `src/collective_data.cyr` (gen.py from MPFR, every word recomputed by validate.py, a seeded one-bit error caught by both), the same bits as 1.1.0's loop: `jury_theorem_101` 8.66 → 2.97 µs (ADR-006 amended). A re-read of the JSON reserves, scratch sizes and divisions found nothing. The eleven twins together at load 3.6–4.1: 2.0–15× Rust |
+| **M4 — Collective choice & coordination** | ✅ **done 2026-12-03**: collective.rs and coordination.rs whole, their 105 tests and 4 integration tests; 3,234 golden rows; eleven twins, 2.0–15× Rust (the discount's correctly rounded `powi` the most) |
+| M5a–M7 | ⏳ next: M5a (coalition) |
 
 ## Source
 
 `src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
+and the total-order sort; `src/constants.cyr` (M0 part 2b) and `src/collective_data.cyr` (M4's review) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
 `src/coordination.cyr` ports coordination.rs whole: the public goods game and auctions (M4b part 1), the commons,
 the discount and the folk theorem (part 2). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
@@ -95,7 +96,7 @@ the discount and the folk theorem (part 2). `[lib]` bundles them as `dist/sangha
 - Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
-  `tests/network.tcyr` (475), `tests/collective.tcyr` (265), `tests/coordination.tcyr` (695), carrying 305 of the 425
+  `tests/network.tcyr` (475), `tests/collective.tcyr` (269), `tests/coordination.tcyr` (695), carrying 305 of the 425
   Rust tests
   (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
@@ -104,11 +105,11 @@ the discount and the folk theorem (part 2). `[lib]` bundles them as `dist/sangha
   29 Rust twins of the 39 (1.3–15× Rust; M2's review at load 1.4–2.7: `find_nash_equilibria` 1.3×,
   `deffuant_interaction` 2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.3× at load 3.0–3.6,
   M3's review: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.8×, `betweenness_centrality_50` 3.5×,
-  `clustering_coefficient` 4.3×; M4a at load 4: `borda_count_50v_5c` 4.1×, `condorcet_50v_10c` 5.0×,
-  `wisdom_median_1001` 4.9×, `wisdom_trimmed_mean_1001` 7.8×, `jury_theorem_101` 9.4× with its correctly rounded
-  `ln` and `exp`; M4b part 1 at load 3.6: `public_goods_100` 4.6×, `auction_100` 3.1×; part 2 at load 4.9:
-  `tragedy_100` 2.0×, `folk_theorem` 2.2×, `repeated_discount` 15× and `repeated_discount_near_one` 10× with their
-  correctly rounded `powi`, `ln_1p` and `exp_m1`) and
+  `clustering_coefficient` 4.3×; M4's eleven at its review, load 3.6–4.1: `borda_count_50v_5c` 3.9×, `condorcet_50v_10c`
+  4.6×, `wisdom_median_1001` 4.9×, `wisdom_trimmed_mean_1001` 7.9×, `jury_theorem_101` 3.3× with its log-factorial
+  table; `public_goods_100` 4.5×, `auction_100` 2.9×, `tragedy_100` 2.0×,
+  `folk_theorem` 2.2×, `repeated_discount` 15× and `repeated_discount_near_one` 9.7× with their correctly rounded
+  `powi`, `ln_1p` and `exp_m1`) and
   27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
   its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as

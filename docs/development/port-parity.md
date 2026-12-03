@@ -1930,3 +1930,59 @@ The fuzz harness runs the commons' reader.
 - coverage is 125 of 125 public functions;
 - surface parity, the ledgers (305 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 28. M4's milestone-end review (2026-12-03)
+
+**The jury's log-factorials, taken.** M4a part 2 left one candidate. `jury_theorem` builds 1.1.0's running
+log-factorials, n correctly rounded `ln` calls whose sums are the same on every call. The review measured a table
+variant against the current code: interleaved, pinned to one core, three rounds within 1 % at load 2.7.
+
+| `jury_theorem(0.7, 101)` | The loop | A table |
+|---|---|---|
+| Time | 8.66 µs | 2.97 µs |
+
+Both gave the same bits for every jury from 1 to 1,024 at p = 0.7 and at the double just above 0.5. Only the 51
+`exp` calls remain, at 46 ns each, so the table is now `src/collective_data.cyr`:
+- word k is `ln_fact[k]`, Σ ln i over i ≤ k from +0 in 1.1.0's order, for k up to 1,024 (8 KB);
+- gen.py writes it from MPFR, and `--check` keeps it byte-identical;
+- validate.py recomputes every word through its own binding, and a seeded one-bit error fails both;
+- a larger jury builds the sums in pool scratch, as before, so the corpus's rows at 2,001 and 5,000 still run the
+  loop.
+
+All 593 jury rows are unchanged at 0 ulp (ADR-006 amended). A new test in `tests/collective.tcyr` (269 assertions)
+recomputes the table and calls the jury at 1,024 (the table, with no scratch claimed) and at 1,025 (the loop). The
+slab at M3's review was the other outcome: a precomputed form is taken only when it measures a clear win.
+
+**The review's read.** A re-read of M4's two modules found nothing:
+- every JSON writer's reserve against its longest text: a ballot's 14 bytes of keys and brackets plus 21 per index,
+  a result's 43 plus 33 per score, the games' 64 and 77 plus two f64s, an auction result's 40 plus one;
+- the scratch sizes: the wisdom copy's n words, the jury's n + 1, Condorcet's m², checked through `mulh64`;
+- the integer divisions, all by constants, and the index recoveries as shifts;
+- the soaks of both test files, which leave the heap and the pool unmoved.
+
+**The twins, together**, the lowest of three pinned runs at load 3.6–4.1. The ten without the table are each
+within 7 % of their parts' readings:
+
+| Twin | Cyrius | Rust | Ratio |
+|---|---|---|---|
+| `tragedy_100` | 769 ns | 385 ns | 2.0× |
+| `folk_theorem` | 18 ns | 8.26 ns | 2.2× |
+| `auction_100` | 526 ns | 179 ns | 2.9× |
+| `jury_theorem_101` | 2.96 µs | 889 ns | 3.3× |
+| `borda_count_50v_5c` | 3.22 µs | 818 ns | 3.9× |
+| `public_goods_100` | 775 ns | 172 ns | 4.5× |
+| `condorcet_50v_10c` | 10.0 µs | 2.17 µs | 4.6× |
+| `wisdom_median_1001` | 12.2 µs | 2.47 µs | 4.9× |
+| `wisdom_trimmed_mean_1001` | 35.7 µs | 4.51 µs | 7.9× |
+| `repeated_discount_near_one` | 264 ns | 27.2 ns | 9.7× |
+| `repeated_discount` | 169 ns | 11.4 ns | 15× |
+
+The two discounts are their correctly rounded `powi` (133 ns), and `ln_1p` and `exp_m1` for the second. The trimmed
+mean sorts what it keeps, where 1.1.0 selects twice (P12a).
+
+**Gates:** all steps exit 0 in 419 s, at load 4–5, on the first run:
+- the seventeen test files pass on four targets, with one parity summary line on all four (57,414 ok, 18 accepted);
+- validate.py's check of the table passes, and its line now shows in the gates' log;
+- coverage is 125 of 125 public functions;
+- surface parity, the ledgers (305 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

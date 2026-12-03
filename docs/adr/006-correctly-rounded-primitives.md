@@ -66,6 +66,16 @@ comparison gives on every target; `_sng_is_nan` and `_sng_is_finite` remain bit 
   `_sng_sqrt`, each over its primitive (`powi(x, n)` is `_sng_cr_pow(x, n)`). The parity harness gates their 16,835
   class-C rows at 0 ulp.
 
+**Amended 2026-12-03 (M4's milestone-end review): a table of correctly rounded results.** `jury_theorem` spends most
+of its time on its running log-factorials, n correctly rounded `ln` calls whose sum is the same for every call. So
+`src/collective_data.cyr` holds the first 1,025, `ln_fact[k]` = Σ ln i over i ≤ k, summed from +0 in 1.1.0's order
+with correctly rounded `ln`. `gen.py` writes it from MPFR (`--check` keeps it byte-identical). `validate.py` recomputes
+every word through its own binding, and a seeded one-bit error fails both. A jury of up to 1,024 reads the table, and
+a larger one builds the sums in pool scratch, as before. The bits are the same either way, so every class-C row is
+unchanged at 0 ulp. `jury_theorem_101` went from 8.66 to 2.97 µs interleaved: only its 51 `exp` calls remain. The
+table costs 8 KB. The candidate was recorded at M4a part 2, and the slab at M3's review shows the other outcome, so
+a precomputed form is adopted only when it measures a clear win.
+
 ## Consequences
 
 **Positive**:

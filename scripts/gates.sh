@@ -54,7 +54,7 @@ skip() { echo "=== SKIP: $*"; }
 # ── 1. The reference: the golden corpus against its accurate models (Python + MPFR; ADR-004; no Rust is run) ─────
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/mpfr.py
 PAT='current|STALE|not what|Error|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
-PAT='modules|disagree|FAILED|no model|correction|Error|Traceback' run python3 -I -B scripts/oracle/validate.py .
+PAT='modules|disagree|FAILED|no model|correction|Error|Traceback|collective_data' run python3 -I -B scripts/oracle/validate.py .
 # src/fmtf.cyr is impetus's printer at its pinned hash, renamed (and, with ../rasayan, rasayan's copy renamed).
 if [ -f ../rasayan/src/fmtf.cyr ]; then
     PAT='current|stale|DIFFERS|identical|SKIP|pinned' run python3 -I -B scripts/vendor_fmtf.py --check-rasayan

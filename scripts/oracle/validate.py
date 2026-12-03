@@ -2487,6 +2487,26 @@ def check_module(name, consts):
     return bad + (len(errs) if bad == 0 else 0), len(rows), errs
 
 
+def check_collective_data():
+    """src/collective_data.cyr's log-factorials, recomputed: word k must be the bits of 1.1.0's `ln_fact[k]`, the
+    running sum of MPFR's ln i from +0 (itertools.accumulate), for every k the table holds."""
+    text = (ROOT / "src" / "collective_data.cyr").read_text()
+    m = re.search(r"var _SNG_JURY_LN_FACT: i64\[(\d+)\] = \{([^}]*)\};", text)
+    n = re.search(r"const _SNG_JURY_LN_FACT_LEN = (\d+);", text)
+    if m is None or n is None:
+        return ["src/collective_data.cyr: no _SNG_JURY_LN_FACT table or length"]
+    words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]{16})", m.group(2))]
+    size = int(m.group(1))
+    errs = []
+    if len(words) != size or int(n.group(1)) != size or size < 2:
+        errs.append(f"src/collective_data.cyr: {len(words)} words for a table of {size}, length {n.group(1)}")
+    want = list(itertools.accumulate((MP.log(float(i)) for i in range(1, size)), initial=0.0))
+    for k, (w, x) in enumerate(zip(words, want)):
+        if w != to_bits(x) % TWO64:
+            errs.append(f"src/collective_data.cyr: word {k} is {w:016X}, the running sum gives {to_bits(x):016X}")
+    return errs
+
+
 def main():
     corrections = sorted(p.name for p in GOLDEN.glob("*.cr.tsv"))
     if corrections:
@@ -2508,6 +2528,11 @@ def main():
         for e in errs:
             print("validate: " + e)
         print(f"validate: {name}: {n} rows, {'all agree' if not bad else f'{bad} disagree'}")
+    data_errs = check_collective_data()
+    for e in data_errs:
+        print("validate: " + e)
+    print(f"validate: src/collective_data.cyr: {'every word agrees' if not data_errs else 'FAILED'}")
+    total_bad += len(data_errs)
     print(f"validate: {len(names)} modules, {total_rows} rows, {'all agree' if not total_bad else 'FAILED'}"
           f" (MPFR {MP.version})")
     return 1 if total_bad else 0

@@ -380,6 +380,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M4's milestone-end review: `jury_theorem`'s running log-factorials up to 1,024 are a generated table,
+  `src/collective_data.cyr`, with the same bits as 1.1.0's loop (ADR-006 amended). gen.py writes it from MPFR,
+  validate.py recomputes every word, and every golden row is unchanged. `jury_theorem_101` went from 8.66 to 2.97 µs
+  interleaved, 9.4× Rust to 3.3×.
 - M4b part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
   - the contribution and bid loops step a pointer;
   - a contribution's two checks are one test, 0 ≤ c ≤ hi. hi is the excess limit, or `f64::MAX` when the limit

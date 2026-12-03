@@ -16,7 +16,8 @@
 # The wisdom of crowds selects and sorts the total-order keys of a copy from the pool (`src/sort.cyr`); the trimmed mean
 # sums what it keeps in ascending total order, where 1.1.0's order is the one its selection leaves (ADR-005 row 9).
 # The jury theorem is 1.1.0's log-space sum, transcribed: the running log-factorials, then one `exp` per term, with
-# correctly rounded `ln` and `exp` (ADR-006, class C).
+# correctly rounded `ln` and `exp` (ADR-006, class C). The log-factorials up to 1,024 are a generated table with the
+# same bits (src/collective_data.cyr).
 
 # `None` for a winner: a tie, or no Condorcet winner.
 const SNG_NO_WINNER = -1;
@@ -725,7 +726,8 @@ fn sng_wisdom_of_crowds(estimates, n, method, err: *SngError = 0): Result {
 # probability p, is right: Σ C(n, k) pᵏ (1 − p)ⁿ⁻ᵏ over k from ⌊n/2⌋ + 1 to n (an even jury's tie counts as wrong),
 # summed in log space as 1.1.0 does, then capped at 1. jury_size is a usize (ADR-005 row 5). Ok(the probability's
 # bits), or Err(ComputationError), in 1.1.0's order, for a p that is not finite or not in (0.5, 1), a jury_size of 0,
-# then `jury_size {n} is too large` when the n + 1 log-factorials (a scratch from the pool) can't be had.
+# then `jury_size {n} is too large` when the n + 1 log-factorials can't be had: a jury of up to 1,024 reads them from
+# src/collective_data.cyr's table, a larger one builds them in pool scratch.
 #must_use
 fn sng_jury_theorem(p: f64, jury_size, err: *SngError = 0): Result {
     if (!(p > 0.5 && p < 1.0 && jury_size != 0)) {
@@ -738,26 +740,29 @@ fn sng_jury_theorem(p: f64, jury_size, err: *SngError = 0): Result {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "jury_size must be > 0"));
     }
     var n = jury_size;
-    # `try_reserve_exact(n.saturating_add(1))` of f64s: refused when (n + 1) · 8 passes isize::MAX (always for a usize
-    # of 2⁶³ or more, negative here), or by the pool.
-    var fact = 0;
+    # 1.1.0's log-factorials: src/collective_data.cyr's table, the same bits, for a jury it holds (M4's review);
+    # past it, `try_reserve_exact(n.saturating_add(1))` of f64s from the pool, refused when (n + 1) · 8 passes
+    # isize::MAX (always for a usize of 2⁶³ or more, negative here) or when the pool can't have them, then 1.1.0's loop.
+    var fact = &_SNG_JURY_LN_FACT;
     var slot = 0 - 1;
-    if (n > 0) {
-        var bytes = _sng_sz_mul(n + 1, 8);
+    if (n < 0 || n >= _SNG_JURY_LN_FACT_LEN) {
+        fact = 0;
+        var bytes = 0;
+        if (n > 0) { bytes = _sng_sz_mul(n + 1, 8); }
         if (bytes > 0) { fact, slot = _sng_scratch_take(bytes); }
-    }
-    if (fact == 0) {
-        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "jury_size {} is too large", n, 0));
-    }
-    store64(fact, 0);
-    var acc: f64 = 0.0;
-    var i = 1;
-    while (i <= n) {
-        var fi: f64 = f64_from(i);
-        var li: f64 = _sng_ln(fi);
-        acc = acc + li;
-        store64(fact + i * 8, load64(&acc));
-        i = i + 1;
+        if (fact == 0) {
+            return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "jury_size {} is too large", n, 0));
+        }
+        store64(fact, 0);
+        var acc: f64 = 0.0;
+        var i = 1;
+        while (i <= n) {
+            var fi: f64 = f64_from(i);
+            var li: f64 = _sng_ln(fi);
+            acc = acc + li;
+            store64(fact + i * 8, load64(&acc));
+            i = i + 1;
+        }
     }
     var ln_p: f64 = _sng_ln(p);
     var q: f64 = 1.0 - p;
