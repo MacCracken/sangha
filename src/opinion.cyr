@@ -1,0 +1,159 @@
+# opinion.cyr — sangha 1.1.0's src/opinion.rs (M2b part 1): the `Opinion` newtype, Deffuant's bounded confidence,
+# the echo chamber index and consensus.
+#
+# Each function checks its arguments in 1.1.0's order with 1.1.0's messages and computes in its operation order (P11):
+# the echo chamber's sum starts at +0.0 (`let mut sum = 0.0`) and its squared deviations at −0.0 (`.sum::<f64>()`);
+# `has_consensus` takes math.rs's `mean`. A slice is (pointer, length), its length checked first (ADR-005 row 5).
+#
+# `Opinion(pub f64)` is an f64 here (port plan §6): `sng_opinion_new` clamps one into [0, 1], and its JSON is a bare
+# number. Its reader validates as 1.1.0's `Deserialize` does, in serde_json's order: the number, then its range, then
+# the trailing text. A number outside [0, 1] refuses with the validation's own code and record, whose message is
+# serde_json's error text (`computation error: opinion must be in [0, 1], got 1.5`; ADR-005 row 15).
+
+# `Opinion::new(value)`: value clamped to [0, 1], NaN to 0.0 (`clamp01`).
+#must_use
+fn sng_opinion_new(value: f64): f64 {
+    var r: f64 = _sng_clamp01(value);
+    return r;
+}
+
+# Appends the opinion as serde writes the newtype: a bare number (`0.7`; `null` when not finite, as serde_json writes
+# one). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY (nothing written), or SNG_ERR_COMPUTATION_ERROR for a null builder.
+#must_use
+fn sng_opinion_to_json(opinion: f64, sb, err: *SngError = 0): i64 {
+    if (sb == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_opinion_to_json needs a builder"); }
+    var e = _sng_json_w_f64(sb, opinion);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an Opinion document, text[0, n), into the f64 at out, as 1.1.0's `Deserialize` reads one: any JSON number in
+# f64's range, then `validate_unit(value, "opinion")`, then nothing but whitespace after it. SNG_ERR_NONE, or (out
+# untouched):
+# - SNG_ERR_COMPUTATION_ERROR with `opinion must be in [0, 1], got {value}` for a number outside [0, 1], even with
+#   malformed text after it (serde_json validates before it checks the rest);
+# - SNG_ERR_DESERIALIZE for what serde_json refuses itself: no number, a malformed one, one out of f64's range, or
+#   text after a valid one;
+# - SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_opinion_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_opinion_from_json needs an opinion and a text");
+    }
+    var end = _sng_json_number_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var doc[_SNG_JSON_DOC_SIZE];
+    var w = 0;
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&doc), &w); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var value: f64 = 0.0;
+    store64(&value, w);
+    e = _sng_validate_unit(value, "opinion", err);
+    if (e != SNG_ERR_NONE) { return e; }
+    var k = end;
+    while (k < n) {
+        if (_sng_json_ws(load8(text + k)) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+        k = k + 1;
+    }
+    store64(out, w);
+    return SNG_ERR_NONE;
+}
+
+# `deffuant_interaction(opinion1, opinion2, threshold, mu)`: Deffuant et al.'s bounded confidence step. Two agents
+# whose opinions differ by less than threshold each move mu · delta toward the other (delta = opinion2 − opinion1);
+# otherwise neither moves. (SNG_ERR_NONE, the new opinion1, the new opinion2), or (the code, 0.0, 0.0) when an opinion
+# or mu is non-finite, threshold is negative or non-finite, mu is outside [0, 0.5] (`mu must be in [0, 0.5], got
+# {mu}`), or the difference overflows.
+#must_use
+fn sng_deffuant_interaction(opinion1: f64, opinion2: f64, threshold: f64, mu: f64,
+  err: *SngError = 0): (i64, f64, f64) {
+    var c = _sng_validate_finite(opinion1, "opinion1", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(opinion2, "opinion2", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(threshold, "threshold", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(mu, "mu", err); }
+    if (c == SNG_ERR_NONE && (mu < 0.0 || mu > 0.5)) {
+        c = _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, "mu", 0, "in [0, 0.5]", load64(&mu));
+    }
+    var delta: f64 = 0.0;
+    if (c == SNG_ERR_NONE) {
+        delta = opinion2 - opinion1;
+        c = _sng_finite_result(delta, "opinion difference", err);
+    }
+    if (c != SNG_ERR_NONE) { return (c, 0.0, 0.0); }
+    var a: f64 = opinion1;
+    var b: f64 = opinion2;
+    var ad: f64 = f64_abs(delta);
+    if (ad < threshold) {
+        var md: f64 = mu * delta;
+        a = opinion1 + md;
+        b = opinion2 - md;
+    }
+    return (SNG_ERR_NONE, a, b);
+}
+
+# `echo_chamber_index(opinions)`: the population variance of the n opinions at `opinions`, over 0.25 (an even split
+# at 0 and 1), capped at 1: 0 for consensus, 1 for complete polarization. Errs for an empty slice ("need at least one
+# opinion") or an opinion that is non-finite or outside [0, 1] (`opinions[{i}] must be in [0, 1], got {v}`).
+#must_use
+fn sng_echo_chamber_index(opinions, n, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(opinions, n, "opinions.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "need at least one opinion")); }
+    var sum: f64 = 0.0;
+    var k = 0;
+    while (k < n) {
+        var o: f64 = load64(opinions + k * 8);
+        c = _sng_validate_unit_at(o, "opinions", k, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        sum = sum + o;
+        k = k + 1;
+    }
+    var nf: f64 = f64_from(n);
+    var mean: f64 = sum / nf;
+    var sq: f64 = -0.0;
+    k = 0;
+    while (k < n) {
+        var x: f64 = load64(opinions + k * 8);
+        var d: f64 = x - mean;
+        var d2: f64 = d * d;
+        sq = sq + d2;
+        k = k + 1;
+    }
+    var variance: f64 = sq / nf;
+    var q: f64 = variance / 0.25;
+    var r: f64 = _sng_min(q, 1.0);
+    return Ok(load64(&r));
+}
+
+# `has_consensus(opinions, epsilon)`: Ok(1) when every one of the n opinions is within epsilon of their mean
+# (strictly), Ok(1) for none, else Ok(0). Errs when epsilon isn't positive and finite, or an opinion is non-finite
+# (`opinions[{i}] must be finite, got {v}`).
+#must_use
+fn sng_has_consensus(opinions, n, epsilon: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(opinions, n, "opinions.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(epsilon, "epsilon", err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Ok(1); }
+    var k = 0;
+    while (k < n) {
+        var o: f64 = load64(opinions + k * 8);
+        c = _sng_validate_finite_at(o, "opinions", k, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        k = k + 1;
+    }
+    var mean: f64 = _sng_mean(opinions, n);
+    k = 0;
+    while (k < n) {
+        var x: f64 = load64(opinions + k * 8);
+        var d: f64 = x - mean;
+        var ad: f64 = f64_abs(d);
+        if (ad < epsilon) {
+            k = k + 1;
+        } else {
+            return Ok(0);
+        }
+    }
+    return Ok(1);
+}

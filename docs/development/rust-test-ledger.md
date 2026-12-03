@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 73 ported; 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 115 ported; 17 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -17,15 +17,15 @@
 | `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
 | `src/group.rs` | 16 | 16 | 0 | — |
-| `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |
+| `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
 | `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
-| `src/opinion.rs` | 23 | 0 | 0 | 23 (M2b) |
+| `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 3 | 0 | 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **73** | **0** | |
+| `tests/integration.rs` | 14 | 4 | 0 | 1 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **115** | **0** | |
 
 ## Where each is ported
 
@@ -58,6 +58,24 @@
 | `src/group.rs` `test_tuckman_ordering` | `tests/group.tcyr` `test_tuckman_ordering` |
 | `src/group.rs` `test_tuckman_serde_roundtrip` | `tests/group.tcyr` `test_tuckman_serde_roundtrip` |
 | `src/group.rs` `test_tuckman_serde_roundtrip_all_variants` | `tests/group.tcyr` `test_tuckman_serde_roundtrip_all_variants` |
+| `src/inequality.rs` `test_gini_all_zeros` | `tests/inequality.tcyr` `test_gini_all_zeros` |
+| `src/inequality.rs` `test_gini_empty` | `tests/inequality.tcyr` `test_gini_empty` |
+| `src/inequality.rs` `test_gini_equal_incomes_never_negative` | `tests/inequality.tcyr` `test_gini_equal_incomes_never_negative` |
+| `src/inequality.rs` `test_gini_high_inequality` | `tests/inequality.tcyr` `test_gini_high_inequality` |
+| `src/inequality.rs` `test_gini_moderate` | `tests/inequality.tcyr` `test_gini_moderate` |
+| `src/inequality.rs` `test_gini_nan_error` | `tests/inequality.tcyr` `test_gini_nan_error` |
+| `src/inequality.rs` `test_gini_negative_income_error` | `tests/inequality.tcyr` `test_gini_negative_income_error` |
+| `src/inequality.rs` `test_gini_perfect_equality` | `tests/inequality.tcyr` `test_gini_perfect_equality` |
+| `src/inequality.rs` `test_gini_reference_values` | `tests/inequality.tcyr` `test_gini_reference_values` |
+| `src/inequality.rs` `test_gini_scale_invariant_at_extremes` | `tests/inequality.tcyr` `test_gini_scale_invariant_at_extremes` |
+| `src/inequality.rs` `test_gini_single` | `tests/inequality.tcyr` `test_gini_single` |
+| `src/inequality.rs` `test_lorenz_curve_all_zero_is_equality_line` | `tests/inequality.tcyr` `test_lorenz_curve_all_zero_is_equality_line` |
+| `src/inequality.rs` `test_lorenz_curve_empty_error` | `tests/inequality.tcyr` `test_lorenz_curve_empty_error` |
+| `src/inequality.rs` `test_lorenz_curve_equality` | `tests/inequality.tcyr` `test_lorenz_curve_equality` |
+| `src/inequality.rs` `test_lorenz_curve_huge_values` | `tests/inequality.tcyr` `test_lorenz_curve_huge_values` |
+| `src/inequality.rs` `test_lorenz_curve_negative_error` | `tests/inequality.tcyr` `test_lorenz_curve_negative_error` |
+| `src/inequality.rs` `test_lorenz_curve_shape` | `tests/inequality.tcyr` `test_lorenz_curve_shape` |
+| `src/inequality.rs` `test_lorenz_curve_single` | `tests/inequality.tcyr` `test_lorenz_curve_single` |
 | `src/influence.rs` `test_adopters_exceeding_population_error` | `tests/influence.tcyr` `test_adopters_exceeding_population_error` |
 | `src/influence.rs` `test_bass_diffusion_early` | `tests/influence.tcyr` `test_bass_diffusion_early` |
 | `src/influence.rs` `test_bass_diffusion_midpoint` | `tests/influence.tcyr` `test_bass_diffusion_midpoint` |
@@ -80,6 +98,29 @@
 | `src/math.rs` `mean_avoids_overflow` | `tests/math.tcyr` `test_mean_avoids_overflow` |
 | `src/math.rs` `special_values_propagate` | `tests/math.tcyr` `test_special_values_propagate` |
 | `src/math.rs` `std_and_libm_paths_agree` | `tests/math.tcyr` `test_std_and_libm_paths_agree` |
+| `src/opinion.rs` `test_deffuant_at_exact_threshold` | `tests/opinion.tcyr` `test_deffuant_at_exact_threshold` |
+| `src/opinion.rs` `test_deffuant_conserves_mean` | `tests/opinion.tcyr` `test_deffuant_conserves_mean` |
+| `src/opinion.rs` `test_deffuant_mu_range` | `tests/opinion.tcyr` `test_deffuant_mu_range` |
+| `src/opinion.rs` `test_deffuant_nan_error` | `tests/opinion.tcyr` `test_deffuant_nan_error` |
+| `src/opinion.rs` `test_deffuant_outside_threshold` | `tests/opinion.tcyr` `test_deffuant_outside_threshold` |
+| `src/opinion.rs` `test_deffuant_overflowing_difference_is_error` | `tests/opinion.tcyr` `test_deffuant_overflowing_difference_is_error` |
+| `src/opinion.rs` `test_deffuant_within_threshold` | `tests/opinion.tcyr` `test_deffuant_within_threshold` |
+| `src/opinion.rs` `test_echo_chamber_consensus` | `tests/opinion.tcyr` `test_echo_chamber_consensus` |
+| `src/opinion.rs` `test_echo_chamber_empty` | `tests/opinion.tcyr` `test_echo_chamber_empty` |
+| `src/opinion.rs` `test_echo_chamber_polarized` | `tests/opinion.tcyr` `test_echo_chamber_polarized` |
+| `src/opinion.rs` `test_echo_chamber_reference_value` | `tests/opinion.tcyr` `test_echo_chamber_reference_value` |
+| `src/opinion.rs` `test_echo_chamber_rejects_invalid_opinions` | `tests/opinion.tcyr` `test_echo_chamber_rejects_invalid_opinions` |
+| `src/opinion.rs` `test_echo_chamber_single_opinion` | `tests/opinion.tcyr` `test_echo_chamber_single_opinion` |
+| `src/opinion.rs` `test_has_consensus_empty` | `tests/opinion.tcyr` `test_has_consensus_empty` |
+| `src/opinion.rs` `test_has_consensus_false` | `tests/opinion.tcyr` `test_has_consensus_false` |
+| `src/opinion.rs` `test_has_consensus_invalid_epsilon` | `tests/opinion.tcyr` `test_has_consensus_invalid_epsilon` |
+| `src/opinion.rs` `test_has_consensus_rejects_nan` | `tests/opinion.tcyr` `test_has_consensus_rejects_nan` |
+| `src/opinion.rs` `test_has_consensus_true` | `tests/opinion.tcyr` `test_has_consensus_true` |
+| `src/opinion.rs` `test_opinion_clamping` | `tests/opinion.tcyr` `test_opinion_clamping` |
+| `src/opinion.rs` `test_opinion_deserialize_rejects_out_of_range` | `tests/opinion.tcyr` `test_opinion_deserialize_rejects_out_of_range` |
+| `src/opinion.rs` `test_opinion_deserializes_as_newtype_struct` | `tests/opinion.tcyr` `test_opinion_deserializes_as_newtype_struct` |
+| `src/opinion.rs` `test_opinion_new_maps_nan_into_range` | `tests/opinion.tcyr` `test_opinion_new_maps_nan_into_range` |
+| `src/opinion.rs` `test_opinion_serde_roundtrip` | `tests/opinion.tcyr` `test_opinion_serde_roundtrip` |
 | `src/population.rs` `test_herd_immunity_r0_2_5` | `tests/population.tcyr` `test_herd_immunity_r0_2_5` |
 | `src/population.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `src/population.rs` `test_herd_immunity_r0_below_1` | `tests/population.tcyr` `test_herd_immunity_r0_below_1` |
@@ -101,6 +142,7 @@
 | `src/population.rs` `test_sir_trajectory_huge_steps_is_error_not_panic` | `tests/population.tcyr` `test_sir_trajectory_huge_steps_is_error_not_panic` |
 | `src/population.rs` `test_sir_trajectory_length` | `tests/population.tcyr` `test_sir_trajectory_length` |
 | `src/population.rs` `test_sir_trajectory_validates_initial_state` | `tests/population.tcyr` `test_sir_trajectory_validates_initial_state` |
+| `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |

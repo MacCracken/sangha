@@ -1,0 +1,411 @@
+# opinion.tcyr — rust-old/src/opinion.rs's 23 unit tests, ported (M2b part 1), each naming the Rust test it carries;
+# then the port's own: 1.1.0's messages, the slice refusals (ADR-005 row 5) and the Opinion reader's order (row 15).
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/opinion.cyr"
+
+# |a − b| < tol.
+fn to_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 of an Ok Result (a NaN otherwise, which every comparison rejects).
+fn to_val(t, v): f64 {
+    var x: f64 = 0.0;
+    store64(&x, 0x7FF8000000000000);
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# The boolean of an Ok Result, or −1 for an Err.
+fn to_bool(t, v): i64 {
+    if (is_ok(t) == 1) { return v; }
+    return 0 - 1;
+}
+
+# Stores x as word k of p.
+fn to_put(p, k, x: f64) {
+    store64(p + k * 8, load64(&x));
+    return 0;
+}
+
+# A NaN.
+fn to_nan(): f64 {
+    var x: f64 = 0.0;
+    store64(&x, 0x7FF8000000000000);
+    return x;
+}
+
+# The opinion text[0, n) reads to, or a NaN when it refuses.
+fn to_read(text, n): f64 {
+    var w = 0;
+    if (sng_opinion_from_json(text, n, &w) != SNG_ERR_NONE) { return to_nan(); }
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# 1 when the record's message is want.
+fn to_msg(e: *SngError, want): i64 {
+    var msg[256];
+    var mt, mn = sng_error_message(e, &msg, 256);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_within_threshold
+fn test_deffuant_within_threshold() {
+    test_group("deffuant_within_threshold");
+    var c, a, b = sng_deffuant_interaction(0.3, 0.5, 0.5, 0.5);
+    assert(c == SNG_ERR_NONE && to_near(a, 0.4, 0.0000000001) == 1 && to_near(b, 0.4, 0.0000000001) == 1, "meet");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_outside_threshold
+fn test_deffuant_outside_threshold() {
+    test_group("deffuant_outside_threshold");
+    var c, a, b = sng_deffuant_interaction(0.1, 0.9, 0.3, 0.5);
+    assert(c == SNG_ERR_NONE && to_near(a, 0.1, 0.0000000001) == 1 && to_near(b, 0.9, 0.0000000001) == 1, "apart");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_consensus
+fn test_echo_chamber_consensus() {
+    test_group("echo_chamber_consensus");
+    var xs[32];
+    to_put(&xs, 0, 0.5);
+    to_put(&xs, 1, 0.5);
+    to_put(&xs, 2, 0.5);
+    to_put(&xs, 3, 0.5);
+    var t, v = sng_echo_chamber_index(&xs, 4);
+    assert(to_near(to_val(t, v), 0.0, 0.0000000001) == 1, "no spread");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_polarized
+fn test_echo_chamber_polarized() {
+    test_group("echo_chamber_polarized");
+    var xs[32];
+    to_put(&xs, 0, 0.0);
+    to_put(&xs, 1, 0.0);
+    to_put(&xs, 2, 1.0);
+    to_put(&xs, 3, 1.0);
+    var t, v = sng_echo_chamber_index(&xs, 4);
+    var x: f64 = to_val(t, v);
+    assert(x > 0.9, "split at the poles");
+    return 0;
+}
+
+# rust src/opinion.rs: test_has_consensus_true
+fn test_has_consensus_true() {
+    test_group("has_consensus_true");
+    var xs[24];
+    to_put(&xs, 0, 0.5);
+    to_put(&xs, 1, 0.5);
+    to_put(&xs, 2, 0.5);
+    var t, v = sng_has_consensus(&xs, 3, 0.01);
+    assert_eq(to_bool(t, v), 1, "all at 0.5");
+    return 0;
+}
+
+# rust src/opinion.rs: test_has_consensus_false
+fn test_has_consensus_false() {
+    test_group("has_consensus_false");
+    var xs[16];
+    to_put(&xs, 0, 0.1);
+    to_put(&xs, 1, 0.9);
+    var t, v = sng_has_consensus(&xs, 2, 0.01);
+    assert_eq(to_bool(t, v), 0, "0.1 and 0.9");
+    return 0;
+}
+
+# rust src/opinion.rs: test_has_consensus_invalid_epsilon
+fn test_has_consensus_invalid_epsilon() {
+    test_group("has_consensus_invalid_epsilon");
+    var xs[8];
+    to_put(&xs, 0, 0.5);
+    var m: f64 = -1.0;
+    var t1, v1 = sng_has_consensus(&xs, 1, m);
+    var t2, v2 = sng_has_consensus(&xs, 1, 0.0);
+    var t3, v3 = sng_has_consensus(&xs, 1, to_nan());
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1 && is_err_result(t3) == 1, "-1, 0 and NaN");
+    return 0;
+}
+
+# rust src/opinion.rs: test_opinion_serde_roundtrip
+fn test_opinion_serde_roundtrip() {
+    test_group("opinion_serde_roundtrip");
+    var o: f64 = sng_opinion_new(0.7);
+    var sb = str_builder_new();
+    assert_eq(sng_opinion_to_json(o, sb), SNG_ERR_NONE, "written");
+    assert(load64(sb + 8) == 3 && memeq(load64(sb), "0.7", 3) == 1, "as 0.7");
+    var back: f64 = to_read(load64(sb), load64(sb + 8));
+    assert(back == o, "read back");
+    return 0;
+}
+
+# rust src/opinion.rs: test_opinion_deserialize_rejects_out_of_range
+fn test_opinion_deserialize_rejects_out_of_range() {
+    test_group("opinion_deserialize_rejects_out_of_range");
+    var w = 0;
+    assert(sng_opinion_from_json("1.5", 3, &w) != SNG_ERR_NONE, "1.5");
+    assert(sng_opinion_from_json("-0.1", 4, &w) != SNG_ERR_NONE, "-0.1");
+    assert_eq(sng_opinion_from_json("1.0", 3, &w), SNG_ERR_NONE, "1.0");
+    return 0;
+}
+
+# rust src/opinion.rs: test_opinion_deserializes_as_newtype_struct
+# (Rust drives the reader through a format that encodes the newtype explicitly. JSON, the port's one format, reads a
+# newtype struct as its content, so the test carries over as: the content is read and validated.)
+fn test_opinion_deserializes_as_newtype_struct() {
+    test_group("opinion_deserializes_as_newtype_struct");
+    var x: f64 = to_read("0.7", 3);
+    assert(x == 0.7, "Opinion(0.7)");
+    var w = 0;
+    assert(sng_opinion_from_json("1.7", 3, &w) != SNG_ERR_NONE, "Opinion(1.7) refuses");
+    return 0;
+}
+
+# rust src/opinion.rs: test_opinion_new_maps_nan_into_range
+fn test_opinion_new_maps_nan_into_range() {
+    test_group("opinion_new_maps_nan_into_range");
+    var x: f64 = sng_opinion_new(to_nan());
+    assert(x == 0.0, "NaN gives 0.0");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_at_exact_threshold
+fn test_deffuant_at_exact_threshold() {
+    test_group("deffuant_at_exact_threshold");
+    var c, a, b = sng_deffuant_interaction(0.3, 0.6, 0.3, 0.5);
+    assert(c == SNG_ERR_NONE && to_near(a, 0.3, 0.0000000001) == 1 && to_near(b, 0.6, 0.0000000001) == 1,
+      "a difference of exactly threshold: no move");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_single_opinion
+fn test_echo_chamber_single_opinion() {
+    test_group("echo_chamber_single_opinion");
+    var xs[8];
+    to_put(&xs, 0, 0.5);
+    var t, v = sng_echo_chamber_index(&xs, 1);
+    assert(to_near(to_val(t, v), 0.0, 0.0000000001) == 1, "one opinion");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_empty
+fn test_echo_chamber_empty() {
+    test_group("echo_chamber_empty");
+    var xs[8];
+    var t, v = sng_echo_chamber_index(&xs, 0);
+    assert(is_err_result(t) == 1, "none");
+    return 0;
+}
+
+# rust src/opinion.rs: test_opinion_clamping
+fn test_opinion_clamping() {
+    test_group("opinion_clamping");
+    var m: f64 = -0.5;
+    assert(to_near(sng_opinion_new(1.5), 1.0, 0.0000000001) == 1, "1.5 to 1");
+    assert(to_near(sng_opinion_new(m), 0.0, 0.0000000001) == 1, "-0.5 to 0");
+    return 0;
+}
+
+# rust src/opinion.rs: test_has_consensus_empty
+fn test_has_consensus_empty() {
+    test_group("has_consensus_empty");
+    var t, v = sng_has_consensus(0, 0, 0.01);
+    assert_eq(to_bool(t, v), 1, "no opinions agree");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_nan_error
+fn test_deffuant_nan_error() {
+    test_group("deffuant_nan_error");
+    var c, a, b = sng_deffuant_interaction(to_nan(), 0.5, 0.5, 0.5);
+    assert(c != SNG_ERR_NONE, "a NaN opinion");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_mu_range
+fn test_deffuant_mu_range() {
+    test_group("deffuant_mu_range");
+    var m: f64 = -0.1;
+    var c1, a1, b1 = sng_deffuant_interaction(0.3, 0.5, 0.5, 0.6);
+    var c2, a2, b2 = sng_deffuant_interaction(0.3, 0.5, 0.5, m);
+    var c3, a3, b3 = sng_deffuant_interaction(0.3, 0.5, m, 0.5);
+    assert(c1 != SNG_ERR_NONE && c2 != SNG_ERR_NONE && c3 != SNG_ERR_NONE, "mu 0.6, mu -0.1, threshold -0.1");
+    var c4, a4, b4 = sng_deffuant_interaction(0.3, 0.5, 0.5, 0.0);
+    assert(c4 == SNG_ERR_NONE && a4 == 0.3 && b4 == 0.5, "mu = 0: no move");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_conserves_mean
+fn test_deffuant_conserves_mean() {
+    test_group("deffuant_conserves_mean");
+    var c, a, b = sng_deffuant_interaction(0.2, 0.45, 0.3, 0.3);
+    var s: f64 = a + b;
+    assert(to_near(s, 0.65, 0.000000000000001) == 1, "a + b = 0.65");
+    assert(to_near(a, 0.275, 0.000000000000001) == 1, "a = 0.275");
+    return 0;
+}
+
+# rust src/opinion.rs: test_deffuant_overflowing_difference_is_error
+fn test_deffuant_overflowing_difference_is_error() {
+    test_group("deffuant_overflowing_difference_is_error");
+    var lo: f64 = -1.0;
+    var big: f64 = 1.0;
+    store64(&lo, 0xFFE1CCF385EBC8A0);                      # −1e308
+    store64(&big, 0x7FE1CCF385EBC8A0);                     # 1e308
+    var max: f64 = 0.0;
+    store64(&max, 0x7FEFFFFFFFFFFFFF);
+    var c, a, b = sng_deffuant_interaction(lo, big, max, 0.5);
+    assert(c != SNG_ERR_NONE, "1e308 − (−1e308) overflows");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_rejects_invalid_opinions
+fn test_echo_chamber_rejects_invalid_opinions() {
+    test_group("echo_chamber_rejects_invalid_opinions");
+    var xs[16];
+    to_put(&xs, 0, 0.5);
+    to_put(&xs, 1, to_nan());
+    var t1, v1 = sng_echo_chamber_index(&xs, 2);
+    to_put(&xs, 1, 1.5);
+    var t2, v2 = sng_echo_chamber_index(&xs, 2);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "NaN and 1.5");
+    return 0;
+}
+
+# rust src/opinion.rs: test_echo_chamber_reference_value
+fn test_echo_chamber_reference_value() {
+    test_group("echo_chamber_reference_value");
+    var xs[24];
+    to_put(&xs, 0, 0.0);
+    to_put(&xs, 1, 0.5);
+    to_put(&xs, 2, 1.0);
+    var t, v = sng_echo_chamber_index(&xs, 3);
+    var two: f64 = 2.0;
+    var third: f64 = two / 3.0;
+    assert(to_near(to_val(t, v), third, 0.000000000000001) == 1, "{0, 0.5, 1}: 2/3");
+    to_put(&xs, 1, 1.0);
+    var t2, v2 = sng_echo_chamber_index(&xs, 2);
+    assert(to_near(to_val(t2, v2), 1.0, 0.000000000000001) == 1, "{0, 1}: 1");
+    return 0;
+}
+
+# rust src/opinion.rs: test_has_consensus_rejects_nan
+fn test_has_consensus_rejects_nan() {
+    test_group("has_consensus_rejects_nan");
+    var xs[16];
+    to_put(&xs, 0, 0.5);
+    to_put(&xs, 1, to_nan());
+    var t, v = sng_has_consensus(&xs, 2, 0.1);
+    assert(is_err_result(t) == 1, "a NaN opinion");
+    return 0;
+}
+
+# The port's own: 1.1.0's messages, and the slice refusals (ADR-005 row 5), checked first.
+fn test_messages_and_slices() {
+    test_group("messages_and_slices");
+    var e: SngError;
+    var c1, a1, b1 = sng_deffuant_interaction(0.3, 0.5, 0.5, 0.6, &e);
+    assert(c1 == SNG_ERR_COMPUTATION_ERROR && to_msg(&e, "computation error: mu must be in [0, 0.5], got 0.6") == 1,
+      "mu's message");
+    var lo: f64 = -1.0;
+    var big: f64 = 1.0;
+    store64(&lo, 0xFFE1CCF385EBC8A0);
+    store64(&big, 0x7FE1CCF385EBC8A0);
+    var c2, a2, b2 = sng_deffuant_interaction(lo, big, 1.0, 0.5, &e);
+    assert(to_msg(&e, "computation error: opinion difference is not finite (overflow), got inf") == 1, "overflow");
+    var xs[16];
+    to_put(&xs, 0, 0.5);
+    to_put(&xs, 1, 1.5);
+    var t3, v3 = sng_echo_chamber_index(&xs, 2, &e);
+    assert(to_msg(&e, "computation error: opinions[1] must be in [0, 1], got 1.5") == 1, "the element named");
+    var t4, v4 = sng_echo_chamber_index(&xs, 0, &e);
+    assert(to_msg(&e, "computation error: need at least one opinion") == 1, "none");
+    var t5, v5 = sng_echo_chamber_index(&xs, 0 - 2, &e);
+    assert(is_err_result(t5) == 1 && to_msg(&e, "computation error: opinions.len() must be non-negative, got -2") == 1,
+      "a negative length");
+    var t6, v6 = sng_has_consensus(0, 3, to_nan(), &e);
+    assert(is_err_result(t6) == 1 && e.form == _SNG_FORM_TEXT, "a null slice, before epsilon");
+    var t7, v7 = sng_has_consensus(0, 0, to_nan(), &e);
+    assert(is_err_result(t7) == 1 && e.form == _SNG_FORM_MUST_BE, "epsilon before the empty answer");
+    to_put(&xs, 1, to_nan());
+    var t8, v8 = sng_has_consensus(&xs, 2, 0.1, &e);
+    assert(to_msg(&e, "computation error: opinions[1] must be finite, got NaN") == 1, "has_consensus's element");
+    return 0;
+}
+
+# The port's own: the Opinion reader validates the number before it looks past it, as serde_json does (row 15).
+fn test_reader_order() {
+    test_group("reader_order");
+    var e: SngError;
+    var w = 7;
+    assert_eq(sng_opinion_from_json("1.5 x", 5, &w, &e), SNG_ERR_COMPUTATION_ERROR, "the range first");
+    assert(to_msg(&e, "computation error: opinion must be in [0, 1], got 1.5") == 1, "serde_json's text");
+    assert_eq(sng_opinion_from_json("0.5 x", 5, &w), SNG_ERR_DESERIALIZE, "then the trailing text");
+    assert_eq(sng_opinion_from_json("2.", 2, &w), SNG_ERR_DESERIALIZE, "a malformed number refuses as JSON");
+    assert_eq(sng_opinion_from_json("1.5e", 4, &w), SNG_ERR_DESERIALIZE, "an exponent with no digit");
+    assert_eq(sng_opinion_from_json("01", 2, &w), SNG_ERR_DESERIALIZE, "a leading zero");
+    assert_eq(sng_opinion_from_json("1e400", 5, &w), SNG_ERR_DESERIALIZE, "past f64's range");
+    assert_eq(sng_opinion_from_json("\"0.5\"", 5, &w), SNG_ERR_DESERIALIZE, "a string");
+    assert_eq(sng_opinion_from_json("", 0, &w), SNG_ERR_DESERIALIZE, "nothing");
+    assert_eq(w, 7, "out untouched");
+    var x: f64 = to_read(" \t1 \n", 5);
+    assert(x == 1.0, "an integer, with whitespace either side");
+    x = to_read("-0", 2);
+    assert(x == 0.0 && load64(&x) == 0x8000000000000000, "-0 reads as -0.0, inside [0, 1]");
+    x = to_read("1e-400", 6);
+    assert(x == 0.0, "an underflow to 0");
+    var sb = str_builder_new();
+    assert(sng_opinion_to_json(to_nan(), sb) == SNG_ERR_NONE && memeq(load64(sb), "null", 4) == 1, "NaN as null");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_deffuant_within_threshold();
+    test_deffuant_outside_threshold();
+    test_echo_chamber_consensus();
+    test_echo_chamber_polarized();
+    test_has_consensus_true();
+    test_has_consensus_false();
+    test_has_consensus_invalid_epsilon();
+    test_opinion_serde_roundtrip();
+    test_opinion_deserialize_rejects_out_of_range();
+    test_opinion_deserializes_as_newtype_struct();
+    test_opinion_new_maps_nan_into_range();
+    test_deffuant_at_exact_threshold();
+    test_echo_chamber_single_opinion();
+    test_echo_chamber_empty();
+    test_opinion_clamping();
+    test_has_consensus_empty();
+    test_deffuant_nan_error();
+    test_deffuant_mu_range();
+    test_deffuant_conserves_mean();
+    test_deffuant_overflowing_difference_is_error();
+    test_echo_chamber_rejects_invalid_opinions();
+    test_echo_chamber_reference_value();
+    test_has_consensus_rejects_nan();
+    test_messages_and_slices();
+    test_reader_order();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

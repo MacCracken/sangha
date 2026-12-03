@@ -27,6 +27,7 @@ append, naming its target file in its first line, in the style of that issue's e
 | [JSON integer above i64 max](2026-11-09-json-integer-above-i64-max-refuses-the-document.addendum.md) | bayan | addendum | probe 7 |
 | [str_builder grow never frees, and aborts](2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.addendum.md) | cyrius | addendum (M1 part 3a) | the JSON writers, ledger L10 |
 | [f64 parse drops exponent digits past six](2026-11-17-f64-parse-drops-exponent-digits-past-six.addendum.md) | cyrius | addendum (M1 part 3b) | the JSON readers, ledger L11 |
+| [memcpy and memset move a byte at a time](2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.addendum.md) | cyrius | addendum (M2b part 1) | the inequality module's copies, ledger L12 |
 
 Not drafted, because nothing new was found or sangha isn't affected:
 - `no-scoped-allocator-for-alloc`: the freelist and pool cover sangha (ADR-008).

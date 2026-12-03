@@ -374,6 +374,49 @@ def d_collective(d, i, c):
     return q_clamp01(sum((q_clamp01(fr(x)) for x in (d, i, c)), Fraction(0)) / 3)
 
 
+# ── opinion and inequality (M2b part 1): the definitions in 1.1.0's documentation, exactly ──
+
+def d_deffuant(o1, o2, threshold, mu):
+    """Deffuant et al.'s step: when |Δ| < threshold (Δ = o2 − o1), each moves μ·Δ toward the other; else neither."""
+    a, b, t, m = (fr(x) for x in (o1, o2, threshold, mu))
+    d = b - a
+    if abs(d) < t:
+        return [a + m * d, b - m * d]
+    return [a, b]
+
+
+def d_echo(xs):
+    """The population variance of the opinions over 1/4 (an even split at 0 and 1), at most 1."""
+    q = [fr(x) for x in xs]
+    m = sum(q, Fraction(0)) / len(q)
+    return [min(sum(((x - m) ** 2 for x in q), Fraction(0)) * 4 / len(q), Fraction(1))]
+
+
+def d_gini(xs):
+    """G = 2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n over the incomes ascending (i from 1); 0 for one income or all zero; at
+    least 0. Scale-invariant, so the incomes need no rescaling."""
+    ys = sorted(fr(x) for x in xs)
+    n = len(ys)
+    total = sum(ys, Fraction(0))
+    if n == 1 or total == 0:
+        return [Fraction(0)]
+    g = 2 * sum((i * y for i, y in enumerate(ys, 1)), Fraction(0)) / (n * total) - Fraction(n + 1, n)
+    return [max(g, Fraction(0))]
+
+
+def d_lorenz(xs):
+    """(0, 0), then (i/n, the share of the i smallest incomes) for i = 1 … n; the line of equality when all are 0."""
+    ys = sorted(fr(x) for x in xs)
+    n = len(ys)
+    total = sum(ys, Fraction(0))
+    out = [Fraction(0), Fraction(0)]
+    running = Fraction(0)
+    for i, y in enumerate(ys, 1):
+        running += y
+        out += [Fraction(i, n), running / total if total > 0 else Fraction(i, n)]
+    return out
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -410,6 +453,12 @@ def models(root):
         "social_loafing": ("effort · max(1 − loss·ln n, 1/10) (MPFR)", lambda a: [d_loafing(*a)]),
         "groupthink_risk": ("(2/5·c + 3/10·i + 3/10·b) in [0, 1]", lambda a: [d_groupthink(*a)]),
         "collective_intelligence": ("the mean of the three, each in [0, 1]", lambda a: [d_collective(*a)]),
+        "Opinion::new": ("clamp to [0, 1]; NaN → 0", lambda a: [d_clamp01(a[0])]),
+        "Opinion::from_json": ("the decimal the text spells", lambda a: [d_json_number(a[0])]),
+        "deffuant_interaction": ("o ± μ·Δ when |Δ| < threshold, exact", lambda a: d_deffuant(*a)),
+        "echo_chamber_index": ("min(4·variance, 1), exact", lambda a: d_echo(a[0])),
+        "gini_coefficient": ("2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n, at least 0, exact", lambda a: d_gini(a[0])),
+        "lorenz_curve": ("(i/n, share of the i smallest), exact", lambda a: d_lorenz(a[0])),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",

@@ -1,5 +1,6 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
-# reader of untrusted input): `sng_error_from_json`, the f64 reader and the usize reader, on documents mutated from
+# reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader and `sng_opinion_from_json`
+# (M2b part 1), on documents mutated from
 # valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
 # the text truncated; two documents spliced; deep nesting).
 #
@@ -16,7 +17,11 @@ include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
 include "src/json.cyr"
+include "src/opinion.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -166,6 +171,38 @@ fn fz_error(p, n) {
     return 0;
 }
 
+# The Opinion reader on one document, against the f64 reader's verdict on the whole text (ef, the bits at w): a
+# whole number reads as itself when in [0, 1] and refuses for its range otherwise; text after a number refuses as
+# JSON unless the number is out of range, which refuses first (ADR-005 row 15). An accepted opinion round-trips.
+fn fz_opinion(p, n, ef, w) {
+    var o = 0;
+    var e = sng_opinion_from_json(p, n, &o);
+    fz_fold(e);
+    if (e != SNG_ERR_NONE && e != SNG_ERR_DESERIALIZE && e != SNG_ERR_OUT_OF_MEMORY && e != SNG_ERR_COMPUTATION_ERROR) {
+        fz_bad("opinion code", p, n);
+    }
+    if (ef == SNG_ERR_NONE) {
+        var x: f64 = 0.0;
+        store64(&x, w);
+        var inside = 0;
+        if (x >= 0.0 && x <= 1.0) { inside = 1; }
+        if (inside == 1 && (e != SNG_ERR_NONE || o != w)) { fz_bad("opinion of an in-range number", p, n); }
+        if (inside == 0 && e != SNG_ERR_COMPUTATION_ERROR) { fz_bad("opinion of an out-of-range number", p, n); }
+    } elif (ef == SNG_ERR_DESERIALIZE && e == SNG_ERR_NONE) {
+        fz_bad("an opinion from a document the f64 reader refuses", p, n);
+    }
+    if (e == SNG_ERR_NONE) {
+        store64(fz_sb + 8, 0);
+        var y: f64 = 0.0;
+        store64(&y, o);
+        if (sng_opinion_to_json(y, fz_sb) != 0) { fz_bad("opinion write", p, n); }
+        var back = 0;
+        var e2 = sng_opinion_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+        if (e2 != SNG_ERR_NONE || back != o) { fz_bad("opinion round trip", p, n); }
+    }
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -183,6 +220,7 @@ fn fz_numbers(p, n) {
     fz_fold(eu);
     if (ef != SNG_ERR_NONE && ef != SNG_ERR_DESERIALIZE && ef != SNG_ERR_OUT_OF_MEMORY) { fz_bad("f64 code", p, n); }
     if (eu != SNG_ERR_NONE && eu != SNG_ERR_DESERIALIZE && eu != SNG_ERR_OUT_OF_MEMORY) { fz_bad("usize code", p, n); }
+    fz_opinion(p, n, ef, load64(&w));
     if (ef == SNG_ERR_NONE) {
         fz_accepted = fz_accepted + 1;
         fz_fold(load64(&w));
@@ -254,7 +292,11 @@ fn main() {
     fz_seeds[9] = "5e-324";
     fz_seeds[10] = "123456789012345678901234567890";
     fz_seeds[11] = "1e0000001";
-    fz_nseeds = 12;
+    fz_seeds[12] = "0.7";
+    fz_seeds[13] = "1.5 x";
+    fz_seeds[14] = " 0.25e-0 ";
+    fz_seeds[15] = "-0.0]";
+    fz_nseeds = 16;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

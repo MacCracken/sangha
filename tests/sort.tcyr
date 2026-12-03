@@ -222,6 +222,50 @@ fn test_fallback_and_adversarial_orders() {
     return 0;
 }
 
+# The run check (M2b part 1): an input already ascending is left as it is, one strictly descending is reversed, and
+# one descending but for an equal pair, or broken late, goes to the introsort. Each against the reference.
+fn test_existing_runs() {
+    test_group("existing_runs");
+    var n = 1000;
+    var p = alloc(n * 8);
+    var q = alloc(n * 8);
+    var form = 0;
+    var all = 1;
+    while (form < 6) {
+        var k = 0;
+        while (k < n) {
+            var v = k;
+            if (form == 1) { v = n - k; }
+            if (form == 2) { v = k / 3; }
+            if (form == 3) {
+                v = n - k;
+                if (k == 500) { v = n - k + 1; }
+            }
+            if (form == 4) {
+                v = k;
+                if (k == n - 1) { v = 0 - 1; }
+            }
+            if (form == 5) { v = n - k - (n / 2); }
+            var x: f64 = f64_from(v);
+            if (form == 5 && v == 0 && k % 2 == 1) { x = -0.0; }
+            store64(p + k * 8, load64(&x));
+            store64(q + k * 8, load64(&x));
+            k = k + 1;
+        }
+        _sng_sort_f64(p, n);
+        ts_reference(q, n);
+        if (memeq(p, q, n * 8) == 0) { all = 0; }
+        form = form + 1;
+    }
+    assert_eq(all, 1, "ascending, descending, ascending with repeats, a broken descent, a late break, through zero");
+    var z[16];
+    store64(&z, 0);
+    store64(&z + 8, 0x8000000000000000);
+    _sng_sort_f64(&z, 2);
+    assert(load64(&z) == 0x8000000000000000 && load64(&z + 8) == 0, "+0, -0: strictly descending, reversed");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -229,6 +273,7 @@ fn main() {
     test_against_the_reference();
     test_refusals_and_edges();
     test_fallback_and_adversarial_orders();
+    test_existing_runs();
     return assert_summary();
 }
 

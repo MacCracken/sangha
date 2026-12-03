@@ -140,6 +140,18 @@ fn _sng_validate_count(n, name, err: *SngError = 0): i64 {
     return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_COUNT, name, n, "", 0);
 }
 
+# A slice argument (p, n), Rust's `&[T]`, which can't be malformed in Rust: so it is checked before anything else
+# (ADR-005 row 5). SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with `{len_name} must be non-negative, got {n}` (form
+# 9; len_name names the length, `"opinions.len()"`) or the fixed text for a null p with n > 0.
+#must_use
+fn _sng_validate_slice(p, n, len_name, err: *SngError = 0): i64 {
+    if (n < 0) { return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_COUNT, len_name, n, "", 0); }
+    if (p == 0 && n > 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a non-empty slice at a null pointer");
+    }
+    return SNG_ERR_NONE;
+}
+
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
 #must_use
 #pure

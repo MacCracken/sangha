@@ -40,6 +40,16 @@ decision rather than a bug fix:
   the port reproduces 1.1.0's forms. And `bass_diffusion` past 2⁵³ people: `adopters as f64` and
   `population as f64` can round to the same double, so F = 1 and the rate is 0 where it is not (2⁵³ + 1 of 2⁵³ + 3).
   Candidate: F computed from the exact ratio of the integers.
+- The accuracy report (M2b part 1) finds a decision and two statistics that rounding moves:
+  - `opinion::deffuant_interaction` tests `|opinion2 − opinion1| < threshold` on the rounded difference. 0.1 and 0.9
+    with threshold 0.8 should interact, since the doubles differ by 0.8000000000000000166, but the difference rounds to
+    0.8 and they don't. So do 5e-324 and 0.5 at threshold 0.5. That is 15 of the corpus's 1,069 Deffuant rows.
+    Candidate: compare the exact difference (a two-sum gives it). Otherwise the steps stay within 8 ulp of exact.
+  - `opinion::echo_chamber_index` divides the variance's sum by a rounded mean. For two opinions one ulp apart, the
+    mean rounds onto one of them and the index doubles (6.2·10⁻³³ against 3.1·10⁻³³). Over 1,000 opinions at the
+    poles it loses 131 ulp. Candidate: a compensated or exact two-pass variance.
+  - `inequality::gini_coefficient` and `lorenz_curve` lose up to 18 ulp in their running sums over 1,000–2,000
+    incomes. Candidate: exact accumulation, as for `mean`.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

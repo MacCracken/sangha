@@ -27,9 +27,8 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 
-PORTED = ["error", "math", "population", "influence", "group"]
+PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality"]
 SCHEDULED = {
-    "opinion": "M2b", "inequality": "M2b",
     "game_theory": "M2b", "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
@@ -44,6 +43,11 @@ MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
     "error::SanghaError: Serialize": ["fn sng_error_to_json"],
     "error::SanghaError: Deserialize": ["fn sng_error_from_json"],
+    # `Opinion(pub f64)` is an f64 in the port (port plan §6): its constructor and codecs carry it.
+    "opinion::struct Opinion": ["fn sng_opinion_new", "fn sng_opinion_to_json", "fn sng_opinion_from_json"],
+    "opinion::Opinion::new": ["fn sng_opinion_new"],
+    "opinion::Opinion: Serialize": ["fn sng_opinion_to_json"],
+    "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
 WAITING = {

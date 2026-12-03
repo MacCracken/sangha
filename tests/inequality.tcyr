@@ -1,0 +1,492 @@
+# inequality.tcyr — rust-old/src/inequality.rs's 18 unit tests and tests/integration.rs's `test_gini_equal`, ported
+# (M2b part 1), each naming the Rust test it carries; then the port's own: 1.1.0's messages, the slice refusals
+# (ADR-005 row 5), Lorenz's buffer (row 3) and its sort inside it, and Gini's refused scratch.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/inequality.cyr"
+
+# |a − b| < tol.
+fn tq_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 of an Ok Result (a NaN otherwise, which every comparison rejects).
+fn tq_val(t, v): f64 {
+    var x: f64 = 0.0;
+    store64(&x, 0x7FF8000000000000);
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# Stores x as word k of p.
+fn tq_put(p, k, x: f64) {
+    store64(p + k * 8, load64(&x));
+    return 0;
+}
+
+# The f64 word k of p.
+fn tq_at(p, k): f64 {
+    var x: f64 = 0.0;
+    store64(&x, load64(p + k * 8));
+    return x;
+}
+
+# The f64 with these bits.
+fn tq_bits(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# 1 when the record's message is want.
+fn tq_msg(e: *SngError, want): i64 {
+    var msg[256];
+    var mt, mn = sng_error_message(e, &msg, 256);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# 1 when the 3 points at p are exactly (0, 0), (0.5, 0.5), (1, 1).
+fn tq_three_points(p): i64 {
+    if (load64(p) != 0 || load64(p + 8) != 0) { return 0; }
+    var a: f64 = tq_at(p, 2);
+    var b: f64 = tq_at(p, 3);
+    var c: f64 = tq_at(p, 4);
+    var d: f64 = tq_at(p, 5);
+    if (a == 0.5 && b == 0.5 && c == 1.0 && d == 1.0) { return 1; }
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_perfect_equality
+fn test_gini_perfect_equality() {
+    test_group("gini_perfect_equality");
+    var xs[40];
+    var k = 0;
+    while (k < 5) {
+        tq_put(&xs, k, 100.0);
+        k = k + 1;
+    }
+    var t, v = sng_gini_coefficient(&xs, 5);
+    assert(tq_near(tq_val(t, v), 0.0, 0.0000000001) == 1, "equal incomes");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_high_inequality
+fn test_gini_high_inequality() {
+    test_group("gini_high_inequality");
+    var xs[40];
+    tq_put(&xs, 0, 0.0);
+    tq_put(&xs, 1, 0.0);
+    tq_put(&xs, 2, 0.0);
+    tq_put(&xs, 3, 0.0);
+    tq_put(&xs, 4, 1000.0);
+    var t, v = sng_gini_coefficient(&xs, 5);
+    var g: f64 = tq_val(t, v);
+    assert(g > 0.7, "one holds everything");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_moderate
+fn test_gini_moderate() {
+    test_group("gini_moderate");
+    var xs[40];
+    tq_put(&xs, 0, 10.0);
+    tq_put(&xs, 1, 20.0);
+    tq_put(&xs, 2, 30.0);
+    tq_put(&xs, 3, 40.0);
+    tq_put(&xs, 4, 50.0);
+    var t, v = sng_gini_coefficient(&xs, 5);
+    var g: f64 = tq_val(t, v);
+    assert(g > 0.0 && g < 0.5, "10 … 50");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_empty
+fn test_gini_empty() {
+    test_group("gini_empty");
+    var xs[8];
+    var t, v = sng_gini_coefficient(&xs, 0);
+    assert(is_err_result(t) == 1, "none");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_single
+fn test_gini_single() {
+    test_group("gini_single");
+    var xs[8];
+    tq_put(&xs, 0, 100.0);
+    var t, v = sng_gini_coefficient(&xs, 1);
+    assert(tq_near(tq_val(t, v), 0.0, 0.0000000001) == 1, "one income");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_shape
+fn test_lorenz_curve_shape() {
+    test_group("lorenz_curve_shape");
+    var xs[32];
+    tq_put(&xs, 0, 10.0);
+    tq_put(&xs, 1, 20.0);
+    tq_put(&xs, 2, 30.0);
+    tq_put(&xs, 3, 40.0);
+    var pts[80];
+    var t, v = sng_lorenz_curve(&xs, 4, &pts, 5);
+    assert(is_ok(t) == 1 && v == 5, "4 points and the origin");
+    assert(load64(&pts) == 0 && load64(&pts + 8) == 0, "(0, 0) first");
+    assert(tq_near(tq_at(&pts, 8), 1.0, 0.0000000001) == 1 && tq_near(tq_at(&pts, 9), 1.0, 0.0000000001) == 1,
+      "(1, 1) last");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_equality
+fn test_lorenz_curve_equality() {
+    test_group("lorenz_curve_equality");
+    var xs[32];
+    var k = 0;
+    while (k < 4) {
+        tq_put(&xs, k, 25.0);
+        k = k + 1;
+    }
+    var pts[80];
+    var t, v = sng_lorenz_curve(&xs, 4, &pts, 5);
+    var all = is_ok(t);
+    k = 0;
+    while (k < 5) {
+        if (tq_near(tq_at(&pts, 2 * k), tq_at(&pts, 2 * k + 1), 0.0000000001) == 0) { all = 0; }
+        k = k + 1;
+    }
+    assert(all == 1, "the 45-degree line");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_negative_income_error
+fn test_gini_negative_income_error() {
+    test_group("gini_negative_income_error");
+    var xs[24];
+    var m: f64 = -5.0;
+    tq_put(&xs, 0, 10.0);
+    tq_put(&xs, 1, m);
+    tq_put(&xs, 2, 20.0);
+    var t, v = sng_gini_coefficient(&xs, 3);
+    assert(is_err_result(t) == 1, "a negative income");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_nan_error
+fn test_gini_nan_error() {
+    test_group("gini_nan_error");
+    var xs[16];
+    tq_put(&xs, 0, 10.0);
+    store64(&xs + 8, 0x7FF8000000000000);
+    var t, v = sng_gini_coefficient(&xs, 2);
+    assert(is_err_result(t) == 1, "a NaN income");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_all_zeros
+fn test_gini_all_zeros() {
+    test_group("gini_all_zeros");
+    var xs[24];
+    tq_put(&xs, 0, 0.0);
+    tq_put(&xs, 1, 0.0);
+    tq_put(&xs, 2, 0.0);
+    var t, v = sng_gini_coefficient(&xs, 3);
+    assert(tq_near(tq_val(t, v), 0.0, 0.0000000001) == 1, "nobody has anything");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_empty_error
+fn test_lorenz_curve_empty_error() {
+    test_group("lorenz_curve_empty_error");
+    var xs[8];
+    var pts[16];
+    var t, v = sng_lorenz_curve(&xs, 0, &pts, 1);
+    assert(is_err_result(t) == 1, "none");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_negative_error
+fn test_lorenz_curve_negative_error() {
+    test_group("lorenz_curve_negative_error");
+    var xs[16];
+    var m: f64 = -5.0;
+    tq_put(&xs, 0, 10.0);
+    tq_put(&xs, 1, m);
+    var pts[48];
+    var t, v = sng_lorenz_curve(&xs, 2, &pts, 3);
+    assert(is_err_result(t) == 1, "a negative income");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_reference_values
+fn test_gini_reference_values() {
+    test_group("gini_reference_values");
+    var xs[40];
+    tq_put(&xs, 0, 3.0);
+    tq_put(&xs, 1, 1.0);
+    tq_put(&xs, 2, 5.0);
+    tq_put(&xs, 3, 2.0);
+    tq_put(&xs, 4, 4.0);
+    var t, v = sng_gini_coefficient(&xs, 5);
+    var four: f64 = 4.0;
+    var want: f64 = four / 15.0;
+    assert(tq_near(tq_val(t, v), want, 0.000000000000001) == 1, "{1, …, 5}: 4/15");
+    tq_put(&xs, 0, 0.0);
+    tq_put(&xs, 1, 0.0);
+    tq_put(&xs, 2, 0.0);
+    tq_put(&xs, 3, 0.0);
+    tq_put(&xs, 4, 1000.0);
+    var t2, v2 = sng_gini_coefficient(&xs, 5);
+    assert(tq_near(tq_val(t2, v2), 0.8, 0.000000000000001) == 1, "one of five holds everything: 4/5");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_scale_invariant_at_extremes
+fn test_gini_scale_invariant_at_extremes() {
+    test_group("gini_scale_invariant_at_extremes");
+    var base[40];
+    var k = 0;
+    while (k < 5) {
+        var fk: f64 = f64_from(k);
+        var b: f64 = fk + 1.0;
+        tq_put(&base, k, b);
+        k = k + 1;
+    }
+    var t0, v0 = sng_gini_coefficient(&base, 5);
+    var expected: f64 = tq_val(t0, v0);
+    var scales[24];
+    store64(&scales, 0x01A56E1FC2F8F359);                 # 1e-300
+    store64(&scales + 8, 0x3BC79CA10C924223);             # 1e-20
+    store64(&scales + 16, 0x7E37E43C8800759C);            # 1e300
+    var all = 1;
+    var j = 0;
+    while (j < 3) {
+        var s: f64 = tq_at(&scales, j);
+        var xs[40];
+        k = 0;
+        while (k < 5) {
+            var x: f64 = tq_at(&base, k);
+            var y: f64 = x * s;
+            tq_put(&xs, k, y);
+            k = k + 1;
+        }
+        var t, v = sng_gini_coefficient(&xs, 5);
+        if (tq_near(tq_val(t, v), expected, 0.00000000000001) == 0) { all = 0; }
+        j = j + 1;
+    }
+    assert(all == 1, "scales 1e-300, 1e-20, 1e300");
+    var big[24];
+    store64(&big, 0x7FEFFFFFFFFFFFFF);
+    store64(&big + 8, 0x7FEFFFFFFFFFFFFF);
+    store64(&big + 16, 0);
+    var t1, v1 = sng_gini_coefficient(&big, 3);
+    var one: f64 = 1.0;
+    var third: f64 = one / 3.0;
+    assert(tq_near(tq_val(t1, v1), third, 0.000000000000001) == 1, "{MAX, MAX, 0}: 1/3");
+    return 0;
+}
+
+# rust src/inequality.rs: test_gini_equal_incomes_never_negative
+fn test_gini_equal_incomes_never_negative() {
+    test_group("gini_equal_incomes_never_negative");
+    var xs[400];
+    var all = 1;
+    var n = 2;
+    while (n < 50) {
+        var k = 0;
+        while (k < n) {
+            tq_put(&xs, k, 0.1);
+            k = k + 1;
+        }
+        var t, v = sng_gini_coefficient(&xs, n);
+        var g: f64 = tq_val(t, v);
+        if (!(g >= 0.0 && g < 0.00000000000001)) { all = 0; }
+        n = n + 1;
+    }
+    assert(all == 1, "n copies of 0.1, n = 2 … 49: 0 <= G < 1e-14");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_huge_values
+fn test_lorenz_curve_huge_values() {
+    test_group("lorenz_curve_huge_values");
+    var xs[16];
+    store64(&xs, 0x7FEFFFFFFFFFFFFF);
+    store64(&xs + 8, 0x7FEFFFFFFFFFFFFF);
+    var pts[48];
+    var t, v = sng_lorenz_curve(&xs, 2, &pts, 3);
+    assert(is_ok(t) == 1 && v == 3 && tq_three_points(&pts) == 1, "(0, 0), (0.5, 0.5), (1, 1)");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_all_zero_is_equality_line
+fn test_lorenz_curve_all_zero_is_equality_line() {
+    test_group("lorenz_curve_all_zero_is_equality_line");
+    var xs[16];
+    tq_put(&xs, 0, 0.0);
+    tq_put(&xs, 1, 0.0);
+    var pts[48];
+    var t, v = sng_lorenz_curve(&xs, 2, &pts, 3);
+    assert(is_ok(t) == 1 && v == 3 && tq_three_points(&pts) == 1, "the line of equality");
+    return 0;
+}
+
+# rust src/inequality.rs: test_lorenz_curve_single
+fn test_lorenz_curve_single() {
+    test_group("lorenz_curve_single");
+    var xs[8];
+    tq_put(&xs, 0, 100.0);
+    var pts[32];
+    var t, v = sng_lorenz_curve(&xs, 1, &pts, 2);
+    assert(is_ok(t) == 1 && v == 2 && load64(&pts) == 0 && load64(&pts + 8) == 0, "two points from (0, 0)");
+    assert(tq_near(tq_at(&pts, 2), 1.0, 0.0000000001) == 1 && tq_near(tq_at(&pts, 3), 1.0, 0.0000000001) == 1,
+      "to (1, 1)");
+    return 0;
+}
+
+# rust tests/integration.rs: test_gini_equal
+fn test_gini_equal() {
+    test_group("gini_equal");
+    var xs[32];
+    var k = 0;
+    while (k < 4) {
+        tq_put(&xs, k, 50.0);
+        k = k + 1;
+    }
+    var t, v = sng_gini_coefficient(&xs, 4);
+    assert(tq_near(tq_val(t, v), 0.0, 0.0000000001) == 1, "four equal incomes");
+    return 0;
+}
+
+# The port's own: 1.1.0's messages and the slice refusals, checked first (ADR-005 row 5).
+fn test_messages_and_slices() {
+    test_group("messages_and_slices");
+    var e: SngError;
+    var xs[24];
+    var m: f64 = -5.0;
+    tq_put(&xs, 0, 10.0);
+    tq_put(&xs, 1, m);
+    var t1, v1 = sng_gini_coefficient(&xs, 2, &e);
+    assert(tq_msg(&e, "computation error: incomes[1] must be non-negative, got -5") == 1, "the element named");
+    store64(&xs + 8, 0x7FF0000000000000);
+    var pts[48];
+    var t2, v2 = sng_lorenz_curve(&xs, 2, &pts, 3, &e);
+    assert(tq_msg(&e, "computation error: incomes[1] must be finite, got inf") == 1, "inf: must be finite");
+    var t3, v3 = sng_lorenz_curve(&xs, 0, &pts, 3, &e);
+    assert(tq_msg(&e, "computation error: need at least one income value") == 1, "none");
+    var t4, v4 = sng_gini_coefficient(&xs, 0 - 1, &e);
+    assert(tq_msg(&e, "computation error: incomes.len() must be non-negative, got -1") == 1, "a negative length");
+    var t5, v5 = sng_gini_coefficient(0, 4, &e);
+    assert(is_err_result(t5) == 1 && e.form == _SNG_FORM_TEXT, "a null slice");
+    return 0;
+}
+
+# The port's own: Lorenz's buffer (ADR-005 row 3), and the sort it runs inside it.
+fn test_lorenz_buffer() {
+    test_group("lorenz_buffer");
+    var e: SngError;
+    var xs[24];
+    tq_put(&xs, 0, 30.0);
+    tq_put(&xs, 1, 10.0);
+    tq_put(&xs, 2, 20.0);
+    var pts[96];
+    store64(&pts, 77);
+    var t1, v1 = sng_lorenz_curve(&xs, 3, &pts, 3, &e);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_BUFFER_TOO_SMALL && load64(&pts) == 77, "3 points for 4: refused");
+    var t2, v2 = sng_lorenz_curve(&xs, 3, 0, 9);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_BUFFER_TOO_SMALL, "no buffer");
+    store64(&pts + 64, 88);
+    store64(&pts + 88, 99);
+    var t3, v3 = sng_lorenz_curve(&xs, 3, &pts, 6);
+    assert(is_ok(t3) == 1 && v3 == 4 && load64(&pts + 64) == 88 && load64(&pts + 88) == 99, "past n + 1 untouched");
+    var m: f64 = -1.0;
+    tq_put(&xs, 1, m);
+    var t4, v4 = sng_lorenz_curve(&xs, 3, &pts, 6);
+    assert(is_err_result(t4) == 1 && load64(&pts + 64) == 88, "a refused income writes nothing");
+    # 1000 incomes in a scrambled order give the points of the same incomes sorted: the in-buffer sort clobbers none.
+    var n = 1000;
+    var raw = alloc(n * 8);
+    var sorted = alloc(n * 8);
+    var k = 0;
+    while (k < n) {
+        var f: f64 = f64_from((k * 7919) % 1000);
+        tq_put(raw, k, f);
+        tq_put(sorted, k, f);
+        k = k + 1;
+    }
+    _sng_sort_f64(sorted, n);
+    var p1 = alloc((n + 1) * 16);
+    var p2 = alloc((n + 1) * 16);
+    var ta, va = sng_lorenz_curve(raw, n, p1, n + 1);
+    var tb, vb = sng_lorenz_curve(sorted, n, p2, n + 1);
+    assert(va == n + 1 && vb == n + 1 && memeq(p1, p2, (n + 1) * 16) == 1, "scrambled = sorted");
+    var mid: f64 = tq_at(p1, 1000);
+    assert(mid == 0.5, "the median point's population share");
+    return 0;
+}
+
+# The port's own: Gini's sorted copy is scratch, and a refused claim is SNG_ERR_OUT_OF_MEMORY (Rust aborts).
+fn test_gini_out_of_memory() {
+    test_group("gini_out_of_memory");
+    var n = 200000;                                        # 1.6 MB: past the pool's slot cap, so a block of its own
+    var xs = alloc(n * 8);
+    var k = 0;
+    while (k < n) {
+        var f: f64 = f64_from(k % 97);
+        tq_put(xs, k, f);
+        k = k + 1;
+    }
+    var e: SngError;
+    var live = _sng_alloc_live_blocks();
+    _sng_alloc_fail_after(0);
+    var t1, v1 = sng_gini_coefficient(xs, n, &e);
+    _sng_alloc_fail_after(0 - 1);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_OUT_OF_MEMORY && e.kind == SNG_ERR_OUT_OF_MEMORY, "refused");
+    var t2, v2 = sng_gini_coefficient(xs, n);
+    var g: f64 = tq_val(t2, v2);
+    assert(g > 0.3 && g < 0.4, "granted next time");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    assert_eq(_sng_alloc_live_blocks(), live, "the block given back");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_gini_perfect_equality();
+    test_gini_high_inequality();
+    test_gini_moderate();
+    test_gini_empty();
+    test_gini_single();
+    test_lorenz_curve_shape();
+    test_lorenz_curve_equality();
+    test_gini_negative_income_error();
+    test_gini_nan_error();
+    test_gini_all_zeros();
+    test_lorenz_curve_empty_error();
+    test_lorenz_curve_negative_error();
+    test_gini_reference_values();
+    test_gini_scale_invariant_at_extremes();
+    test_gini_equal_incomes_never_negative();
+    test_lorenz_curve_huge_values();
+    test_lorenz_curve_all_zero_is_equality_line();
+    test_lorenz_curve_single();
+    test_gini_equal();
+    test_messages_and_slices();
+    test_lorenz_buffer();
+    test_gini_out_of_memory();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

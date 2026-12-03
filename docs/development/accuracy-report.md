@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**32 functions, 33,930 rows, 59,028 float outputs; 45,415 correctly rounded, 13,613 not.**
+**38 functions, 36,242 rows, 96,151 float outputs; 72,298 correctly rounded, 23,853 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -49,13 +49,19 @@ validate.py checks each of them against the Rust text.
 | `group` | `social_loafing` | C | effort · max(1 − loss·ln n, 1/10) (MPFR) | 415 | 415 | 301 | 0 | 2.202 | group.tsv:210 |
 | `group` | `groupthink_risk` | B | (2/5·c + 3/10·i + 3/10·b) in [0, 1] | 361 | 361 | 261 | 0 | 1.200 | group.tsv:544 |
 | `group` | `collective_intelligence` | B | the mean of the three, each in [0, 1] | 361 | 361 | 289 | 0 | 1.167 | group.tsv:889 |
+| `opinion` | `Opinion::new` | A | clamp to [0, 1]; NaN → 0 | 83 | 83 | 83 | 0 | 0.000 | opinion.tsv:6 |
+| `opinion` | `Opinion::from_json` | A | the decimal the text spells | 86 | 86 | 86 | 0 | 0.450 | opinion.tsv:317 |
+| `opinion` | `deffuant_interaction` | B | o ± μ·Δ when \|Δ\| < threshold, exact | 1,069 | 2,138 | 2,037 | 0 | 4.504e+15 | opinion.tsv:401 [0] |
+| `opinion` | `echo_chamber_index` | B | min(4·variance, 1), exact | 290 | 290 | 143 | 0 | 4.504e+15 | opinion.tsv:1609 |
+| `inequality` | `gini_coefficient` | B | 2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n, at least 0, exact | 392 | 392 | 113 | 0 | 18.005 | inequality.tsv:844 |
+| `inequality` | `lorenz_curve` | B | (i/n, share of the i smallest), exact | 392 | 34,134 | 24,421 | 0 | 17.852 | inequality.tsv:847 [983] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-13,587 outputs, the 40 farthest first.
+23,826 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
@@ -64,7 +70,27 @@ golden value unless it is listed below with distance ∞.
 | 6.005e+15 | math.tsv:24576 | math::mean([3], 1.7976931348623157e308, 1.0, -1.7976931348623157e308) -> 0.0 |
 | 6.005e+15 | math.tsv:24585 | math::mean([3], 1e16, 1.0, -1e16) -> 0.0 |
 | 4.504e+15 | math.tsv:24483 | iter::sum([3], 1e16, 1.0, -1e16) -> 0.0 |
+| 4.504e+15 | opinion.tsv:401 [0] | deffuant_interaction(5e-324, 0.5, 0.5, 0.5) -> 5e-324, 0.5 |
+| 4.504e+15 | opinion.tsv:401 [1] | deffuant_interaction(5e-324, 0.5, 0.5, 0.5) -> 5e-324, 0.5 |
+| 4.504e+15 | opinion.tsv:402 [0] | deffuant_interaction(2.2250738585072014e-308, 0.5, 0.5, 0.5) -> 2.2250738585072014e-308... |
+| 4.504e+15 | opinion.tsv:402 [1] | deffuant_interaction(2.2250738585072014e-308, 0.5, 0.5, 0.5) -> 2.2250738585072014e-308... |
+| 4.504e+15 | opinion.tsv:414 [0] | deffuant_interaction(5e-324, 0.5, 0.5, 0.5) -> 5e-324, 0.5 |
+| 4.504e+15 | opinion.tsv:414 [1] | deffuant_interaction(5e-324, 0.5, 0.5, 0.5) -> 5e-324, 0.5 |
+| 4.504e+15 | opinion.tsv:1609 | echo_chamber_index([2], 0.3, 0.30000000000000004) -> 6.162975822039155e-33 |
+| 4.323e+15 | opinion.tsv:566 [0] | deffuant_interaction(0.1, 0.9, 0.8, 0.3) -> 0.1, 0.9 |
+| 4.323e+15 | opinion.tsv:567 [1] | deffuant_interaction(0.9, 0.1, 0.8, 0.3) -> 0.9, 0.1 |
+| 3.603e+15 | opinion.tsv:560 [0] | deffuant_interaction(0.1, 0.9, 0.8, 0.5) -> 0.1, 0.9 |
+| 3.603e+15 | opinion.tsv:560 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.5) -> 0.1, 0.9 |
+| 3.603e+15 | opinion.tsv:561 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.5) -> 0.9, 0.1 |
+| 3.603e+15 | opinion.tsv:561 [1] | deffuant_interaction(0.9, 0.1, 0.8, 0.5) -> 0.9, 0.1 |
+| 3.603e+15 | opinion.tsv:564 [0] | deffuant_interaction(0.1, 0.9, 0.8, 0.25) -> 0.1, 0.9 |
+| 3.603e+15 | opinion.tsv:565 [1] | deffuant_interaction(0.9, 0.1, 0.8, 0.25) -> 0.9, 0.1 |
+| 2.162e+15 | opinion.tsv:566 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.3) -> 0.1, 0.9 |
+| 2.162e+15 | opinion.tsv:567 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.3) -> 0.9, 0.1 |
+| 1.801e+15 | opinion.tsv:564 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.25) -> 0.1, 0.9 |
+| 1.801e+15 | opinion.tsv:565 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.25) -> 0.9, 0.1 |
 | 168.041 | population.tsv:1073 [1] | sir_step(0.99, 0.01, 0.0, 0.5, 100.0, 0.01) -> 0.9899505, 4.950000000000093e-5, 0.01 |
+| 130.640 | opinion.tsv:1922 | echo_chamber_index([1000], 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, ... |
 | 96.889 | population.tsv:536 | logistic_growth(662.9049562068315, 1.2570496050198385, 660.4073007937702) -> -3.1515509... |
 | 74.449 | population.tsv:1539 [1] | sir_step(0.29613308960601015, 0.464035833820999, 0.47568098910064305, 0.191223711533378... |
 | 58.080 | population.tsv:1630 [0] | sir_step(0.1294595441070271, 0.13422178330042406, 0.057767871707099794, 1.4458999568402... |
@@ -79,23 +105,3 @@ golden value unless it is listed below with distance ∞.
 | 27.253 | math.tsv:24509 | iter::sum([20], -2.6763663386350335e-8, 205.97241657473546, 5262.747761963007, -5305.50... |
 | 26.832 | population.tsv:546 | logistic_growth(473.0472556300789, -0.9305256673216968, 459.8385075153331) -> 12.644137... |
 | 26.044 | population.tsv:2434 [1446] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 26.001 | population.tsv:2434 [1452] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.910 | population.tsv:2462 [316] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 25.898 | population.tsv:2462 [289] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 25.867 | population.tsv:2434 [1443] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.755 | population.tsv:2434 [1476] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.615 | population.tsv:2434 [1449] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.570 | population.tsv:2434 [1473] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.551 | population.tsv:2434 [1455] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.528 | population.tsv:2434 [1470] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.514 | population.tsv:2434 [1467] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.434 | population.tsv:2434 [1497] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.396 | population.tsv:2434 [1485] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.386 | population.tsv:2434 [1482] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.361 | population.tsv:2434 [1458] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.293 | population.tsv:2434 [1464] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.270 | population.tsv:2434 [1461] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.236 | population.tsv:2462 [262] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 25.212 | population.tsv:2434 [1479] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.170 | population.tsv:2434 [1491] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.079 | population.tsv:2434 [1488] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |

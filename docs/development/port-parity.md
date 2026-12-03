@@ -946,3 +946,95 @@ port's own tests cover the negative counts, both new messages, the validation or
 - coverage is 22 of 22 public functions;
 - surface parity covers five modules ported (`influence` 3 of 3 items, `group` 11 of 11);
 - the ledgers, the fuzz harness and the probes pass.
+
+## 16. M2b part 1: opinion and inequality (2026-12-02)
+
+**`src/opinion.cyr`** has:
+- `Opinion`, an f64 in the port (port plan §6). `sng_opinion_new` is `clamp01`, with NaN going to 0 and −0 to +0
+  (ADR-005 row 10). Its JSON is a bare number, and its reader validates (below);
+- `deffuant_interaction`, which returns a declared `(code, f64, f64)`: probe 9's shape, in its first public use;
+- `echo_chamber_index` and `has_consensus`, over a slice.
+
+**`src/inequality.cyr`** has:
+- `gini_coefficient`, which sorts a copy of the incomes claimed from the scratch pool;
+- `lorenz_curve`, which writes n + 1 points into the caller's buffer and sorts the incomes inside it, behind the
+  points (ADR-008 amended). It allocates nothing.
+
+Both sort through `src/sort.cyr`, which now first measures the run its input starts with, as Rust's sort does. An
+input already ascending takes one pass, and one strictly descending is reversed.
+
+**The first validating reader.** 1.1.0's `Opinion` deserializes an f64, then runs `validate_unit(value, "opinion")`
+and passes a failure to `serde::de::Error::custom`. Read as text, serde_json 1.0.154 gives that error no position,
+so its Display is the `SanghaError`'s. `from_str` checks for trailing text only after the value deserializes, so
+`1.5 x` refuses for its range, not as JSON. A number refuses while it is read only where its grammar breaks: `2.`,
+`1.5e`, `01`. The port finds the leading number's end by that grammar (`_sng_json_number_end`). It reads text[0, end)
+through the usual path, validates, then checks the tail. A range refusal returns the validation's code and record
+(ADR-005 row 15), and its message is 1.1.0's text byte for byte. gen.py transcribes `parse_number`; validate.py
+matches a regex and judges the byte after it. The fuzz harness now runs the reader on every mutated document. A whole
+number reads as itself when in range and refuses for its range otherwise. Text after a number refuses as JSON unless
+the number is out of range, and an accepted opinion round-trips.
+
+**Slices** are a pointer and an i64 length. A negative length refuses first, naming it (`opinions.len() must be
+non-negative, got -2`); so does a null pointer with elements (ADR-005 row 5, amended).
+
+**Golden rows**, both models in agreement on all 47,821 rows:
+
+| Module | Function | Class | Rows |
+|---|---|---|---:|
+| `opinion` | `Opinion::new` / `::to_json` / `::from_json` | A | 83 / 83 / 220 |
+| `opinion` | `deffuant_interaction` | B | 1,198 |
+| `opinion` | `echo_chamber_index` | B | 334 |
+| `opinion` | `has_consensus` | A | 351 |
+| `inequality` | `gini_coefficient` | B | 422 |
+| `inequality` | `lorenz_curve` | B (every point) | 422 |
+
+The replay is identical on x86_64 ELF, `--bounds`, PE and aarch64: 47,815 ok and 6 accepted (rows 5 and 14). One
+disagreement came up while building the models, and validate.py was wrong: its `Opinion::new` model kept −0, where
+`clamp01`'s `max(−0, +0)` gives +0 (row 10).
+
+**The accuracy report** now covers 38 functions (96,151 float outputs, 72,298 correctly rounded):
+- `deffuant_interaction`: within 8 ulp of the exact step, except for 15 rows where the threshold test decides
+  differently. The `<` compares the rounded difference: 0.9 − 0.1 rounds to 0.8, but the doubles differ by
+  0.8000000000000000166, so at threshold 0.8 they should interact and don't;
+- `echo_chamber_index`: the rounded mean of two opinions one ulp apart lands on one of them, doubling the index
+  (6.2·10⁻³³ against 3.1·10⁻³³). Over 1,000 opinions at the poles the sums lose 131 ulp;
+- `gini_coefficient` up to 18 ulp, `lorenz_curve` up to 17.9 ulp: their running sums;
+- `Opinion::from_json` reads every accepted number correctly rounded.
+
+All are 1.1.0's algorithms, kept by the port, and go on the roadmap.
+
+**Tests:** `tests/opinion.tcyr` (55 assertions) and `tests/inequality.tcyr` (39) carry the modules' 23 and 18 tests
+and `test_gini_equal` from `tests/integration.rs`. Rust's `test_opinion_deserializes_as_newtype_struct` drives the
+reader through a format that encodes the newtype. JSON reads a newtype as its content, so it ports as: the content is
+read and validated. The port's own tests cover:
+- the messages, and the slice refusals with their order;
+- the reader's order;
+- Lorenz's buffer: too small, untouched past n + 1, a refused income writing nothing, scrambled input equal to the
+  same incomes pre-sorted;
+- Gini's refused scratch claim, and the sort's new run paths.
+
+The Rust-test ledger stands at 115 of 425.
+
+**`memcpy`** moves a byte per iteration: 27.8 µs for 8,000 bytes against 3.5 µs a word at a time, interleaved. The
+copies use `_sng_copy_words`. It is ledger row L12, with an addendum to cyrius's open issue drafted.
+
+**The Rust twins**, measured at load 20 from other work on the machine (pinned, the lowest of three runs):
+
+| Twin | Cyrius | Rust | Ratio |
+|---|---|---|---|
+| `deffuant_interaction` | 88 ns | 7.28 ns | 12.1× |
+| `echo_chamber_index_100` | 2.23 µs | 156 ns | 14.3× |
+| `gini_coefficient_100` | 4.73 µs | 321 ns | 14.7× |
+| `lorenz_curve_1000` | 116 µs | 14.9 µs | 7.8× |
+
+In the same runs the M2a twins took 1.6–2.2× their load-5 figures, so these ratios are high by about that much. They
+are re-measured at M2's milestone-end review. The sort's run check took Gini's ascending input from 6.1 µs to 4.7 µs
+at that load. An A/B pinned and interleaved three times: 100 sorted doubles 3.5 → 2.2 µs, 100 descending 4.2 →
+2.9 µs, 1,000 scrambled unchanged within noise.
+
+**Gates:** all steps exit 0 in 479 s at load 20, with no probe retry needed:
+- the thirteen test files pass on four targets with identical output;
+- coverage is 30 of 30 public functions;
+- surface parity covers seven modules ported (`opinion` 7 of 7 items, `Opinion` mapped to its f64 functions;
+  `inequality` 2 of 2);
+- the ledgers (115 of 425 Rust tests; 12 upstream rows, 12 notes), the fuzz harness and the probes pass.

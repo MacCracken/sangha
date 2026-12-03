@@ -122,6 +122,28 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - The two modules' 31 tests are ported (73 of 425 in all).
   - The Rust twins: `conformity_threshold` 83 ns (Rust 9.98), `bass_diffusion` 42 ns (4.95), `social_loafing`
     109 ns (8.06).
+- M2b part 1: `opinion` and `inequality`.
+  - `src/opinion.cyr` has `Opinion` (an f64: `sng_opinion_new` clamps into [0, 1], NaN to 0; its JSON a bare number),
+    `deffuant_interaction` (a declared `(code, f64, f64)` return), `echo_chamber_index` and `has_consensus`.
+  - `src/inequality.cyr` has `gini_coefficient` (its sorted copy from the scratch pool) and `lorenz_curve` (n + 1
+    points into the caller's buffer, sorted inside it: no allocation).
+  - The `Opinion` reader is the first that validates. A number outside [0, 1] refuses with the validation's code and
+    1.1.0's message, which is serde_json's error text; everything else serde_json refuses is `SNG_ERR_DESERIALIZE`.
+    It keeps serde_json's order, so `1.5 x` refuses for its range
+    ([ADR-005](docs/adr/005-port-api-divergences.md) row 15, [ADR-007](docs/adr/007-serde-compatible-json.md)
+    amended). The fuzz harness now runs it against the f64 reader's verdict on every mutated document.
+  - A slice is a pointer and a length; a negative length or a null pointer with elements is refused first (ADR-005
+    row 5, amended).
+  - Golden modules `opinion` (2,269 rows) and `inequality` (844), agreed by both models, replay on four targets.
+  - The modules' 41 tests and the `test_gini_equal` integration test are ported (115 of 425 in all).
+  - The accuracy report finds Deffuant's threshold test deciding on a rounded difference (15 rows interact or not
+    against the exact answer), the echo chamber's rounded mean doubling the index of two opinions an ulp apart, and
+    up to 18 ulp in Gini's and Lorenz's sums. They go on the roadmap; the port keeps 1.1.0's algorithms.
+  - Ledger row L12: `memcpy` moves a byte at a time (7.9× slower than a word loop on 1,000 doubles), so the copies
+    use `_sng_copy_words`; an addendum to cyrius's open issue is drafted.
+  - The Rust twins, measured at load 20 (the M2a twins ran 1.6–2.2× slow in the same runs; re-measured at M2's
+    review): `deffuant_interaction` 88 ns (Rust 7.28), `echo_chamber_index_100` 2.23 µs (156 ns),
+    `gini_coefficient_100` 4.73 µs (321 ns), `lorenz_curve_1000` 116 µs (14.9 µs).
 
 ### Changed
 
@@ -129,6 +151,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M2b part 1: the sort (`_sng_sort_i64`, under every f64 sort) first measures the run its input starts with, as
+  Rust's does: an input already ascending is done in one pass, one strictly descending reversed. 100 sorted doubles
+  went from 3.5 µs to 2.2 µs and 100 descending from 4.2 to 2.9 µs; 1,000 scrambled were unchanged within noise
+  (interleaved, pinned, three runs each at load 18; every sort row still bit-identical).
 - M1 part 2a: `_sng_max` and `_sng_min` test a NaN with the IEEE comparison `x != x` rather than a bit-test call:
   `clamp01` went from 24 ns to 13 ns (three pinned runs each, x86_64), with every `max`, `min`, `clamp01` and `mean`
   row still bit-identical.

@@ -41,7 +41,12 @@ Modules (in tests/golden/modules.txt order):
   `conformity_threshold` (A, its boolean, with rows at the pressure term and the doubles either side of it, where
   the correctly rounded exp decides), `social_proof_weight`, `bass_diffusion` (B); `social_loafing` (C: its ln),
   `groupthink_risk`, `collective_intelligence` (B), and TuckmanStage's serde JSON (A), its variants read from the
-  source.
+  source;
+- opinion and inequality: src/opinion.rs and src/inequality.rs (M2b part 1), transcribed the same way:
+  `deffuant_interaction`, `echo_chamber_index` (B), `has_consensus` (A, its boolean, with slices at epsilon's
+  boundary and math.rs's overflow fallback), `Opinion::new` and its JSON (A), read in serde_json's order (the number
+  by its `parse_number`, then `validate_unit`, then the trailing text); `gini_coefficient` and `lorenz_curve` (B,
+  every point), over special values, the scale extremes and seeded slices. A slice is `v:n` then its elements.
 """
 import decimal
 import math
@@ -1347,8 +1352,331 @@ def gen_group():
     return m
 
 
+# ── opinion and inequality (M2b part 1) ──
+
+def v_range_at(x, name, idx, ok, req, t):
+    """error.rs's `_at` validators: Ok when ok(x), else "{name}[{idx}] must be {req}, got {x}" ("finite" for a
+    non-finite x)."""
+    if not ok(x):
+        fail(error_message(t, "must_be_at", name=name, index=idx, req=req if math.isfinite(x) else "finite", value=x))
+
+
+def unit_ok(v):
+    return 0.0 <= v <= 1.0
+
+
+def income_ok(v):
+    return 0.0 <= v < INF
+
+
+MU_FORMAT = "mu must be in [0, 0.5], got {mu}"
+
+
+def op_deffuant(t, o1, o2, th, mu):
+    v_finite(o1, "opinion1", t)
+    v_finite(o2, "opinion2", t)
+    v_non_negative(th, "threshold", t)
+    v_finite(mu, "mu", t)
+    if not 0.0 <= mu <= 0.5:
+        fail(MU_FORMAT.replace("{mu}", rust_display(mu)))
+    delta = finite_result(o2 - o1, "opinion difference", t)
+    if abs(delta) < th:
+        return o1 + mu * delta, o2 - mu * delta
+    return o1, o2
+
+
+def op_echo(t, xs):
+    if not xs:
+        fail("need at least one opinion")
+    total = 0.0
+    for k, o in enumerate(xs):
+        v_range_at(o, "opinions", k, unit_ok, "in [0, 1]", t)
+        total += o
+    n = float(len(xs))
+    m = total / n
+    return rmin((rsum([(o - m) * (o - m) for o in xs]) / n) / 0.25, 1.0)
+
+
+def op_consensus(t, xs, eps):
+    v_positive(eps, "epsilon", t)
+    if not xs:
+        return True
+    for k, o in enumerate(xs):
+        v_range_at(o, "opinions", k, math.isfinite, "finite", t)
+    m = mean(xs)
+    return all(abs(o - m) < eps for o in xs)
+
+
+def serde_number_end(raw):
+    """serde_json's `parse_number` (de.rs 1.0.154, read as text) after the leading whitespace: the index just past
+    the number raw starts with. Refuse where serde_json refuses as it reads: no number ("expected value", "invalid
+    type"), a digit after a leading 0, a `.` or an exponent marker with no digit after it ("invalid number")."""
+    digits = b"0123456789"
+    i, n = 0, len(raw)
+    while i < n and raw[i] in b" \t\n\r":
+        i += 1
+    if raw[i:i + 1] == b"-":
+        i += 1
+    if i >= n or raw[i] not in digits:
+        raise Refuse()
+    if raw[i:i + 1] == b"0":
+        i += 1
+        if i < n and raw[i] in digits:
+            raise Refuse()
+    else:
+        while i < n and raw[i] in digits:
+            i += 1
+    if raw[i:i + 1] == b".":
+        i += 1
+        if i >= n or raw[i] not in digits:
+            raise Refuse()
+        while i < n and raw[i] in digits:
+            i += 1
+    if raw[i:i + 1] in (b"e", b"E"):
+        i += 1
+        if raw[i:i + 1] in (b"+", b"-"):
+            i += 1
+        if i >= n or raw[i] not in digits:
+            raise Refuse()
+        while i < n and raw[i] in digits:
+            i += 1
+    return i
+
+
+def read_opinion(t, raw):
+    """Opinion's Deserialize under serde_json's `from_str`: the f64 (`Raw::deserialize`), then `validate_unit` (its
+    error through `Error::custom`, whose Display is the message alone), then `end()`: only whitespace may follow."""
+    end = serde_number_end(raw)
+    x = read_f64(raw[:end])
+    v_range(x, "opinion", unit_ok, "in [0, 1]", t)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return x
+
+
+def slice_ins(xs, extra=()):
+    return [g.v(len(xs))] + [g.f(x) for x in xs] + list(extra)
+
+
+def gen_opinion():
+    m = g.Module("opinion")
+    t = error_templates()
+    for snippet in ('#[derive(Debug, Clone, Copy, PartialEq, Serialize)] #[non_exhaustive] pub struct '
+                    'Opinion(pub f64);',
+                    '#[derive(Deserialize)] #[serde(rename = "Opinion")] struct Raw(f64); let Raw(value) = '
+                    'Raw::deserialize(deserializer)?; validate_unit(value, "opinion")'
+                    '.map_err(serde::de::Error::custom)?; '
+                    'Ok(Self(value))',
+                    "pub fn new(value: f64) -> Self { Self(clamp01(value)) }",
+                    'validate_finite(opinion1, "opinion1")?; validate_finite(opinion2, "opinion2")?; '
+                    'validate_non_negative(threshold, "threshold")?; validate_finite(mu, "mu")?; if '
+                    '!(0.0..=0.5).contains(&mu) { return Err(SanghaError::ComputationError(format!( "' + MU_FORMAT +
+                    '" ))); } let delta = finite_result(opinion2 - opinion1, "opinion difference")?; if delta.abs() < '
+                    'threshold { Ok((opinion1 + mu * delta, opinion2 - mu * delta)) } else { Ok((opinion1, '
+                    'opinion2)) }',
+                    'if opinions.is_empty() { return Err(SanghaError::ComputationError( "need at least one opinion"'
+                    '.into(), )); } let mut sum = 0.0; for (i, &o) in opinions.iter().enumerate() { '
+                    'validate_unit_at(o, "opinions", i)?; sum += o; } let n = opinions.len() as f64; let mean = sum '
+                    '/ n; '
+                    'let variance = opinions .iter() .map(|&o| (o - mean) * (o - mean)) .sum::<f64>() / n; '
+                    'Ok((variance / 0.25).min(1.0))',
+                    'validate_positive(epsilon, "epsilon")?; if opinions.is_empty() { return Ok(true); } for (i, &o) '
+                    'in opinions.iter().enumerate() { validate_finite_at(o, "opinions", i)?; } let mean = '
+                    'mean(opinions); '
+                    'Ok(opinions.iter().all(|&o| (o - mean).abs() < epsilon))'):
+        rustsrc.require("opinion", snippet)
+    rng = Rng(0x6F70696E)                    # "opin"
+    sp = list(SPECIAL) + [0.3, 0.7, 0.25, 2.0, math.nextafter(1.0, INF), math.nextafter(0.0, INF)]
+    # Opinion: new (clamp01), written, then read: every value written, then texts at serde_json's edges.
+    vals = sp + [rng.unit() for _ in range(40)] + [rng.unit() * 4.0 - 2.0 for _ in range(20)]
+    for x in vals:
+        m.row("Opinion::new", "A", [g.f(x)], [g.f(rmin(rmax(x, 0.0), 1.0))])
+        m.row("Opinion::to_json", "A", [g.f(x)], [g.s(json_f64(x))])
+    docs = [json_f64(x).encode() for x in vals if math.isfinite(x)]
+    docs += [d.encode() for d in (
+        "0", "1", "-0", "0.0", "1.0", "-0.0", "1e-400", "-1e-400", "1e400", "-1e400", "2", "-1", "0.5e1", "5E-1",
+        "5e-1", "50e-2", " 0.25 ", "\t\n\r0.75\r\n\t", "1.5 x", "0.5 x", "1.5x", "0.5x", "2.", "2.x", "1.5e", "1.5e+",
+        "0.5e-", "1e", "1E+5", "01", "-01", "00", "-", "-x", "+0.5", ".5", "0.5.", "1.5.", "1e5.3", "0.1e1.2", "NaN",
+        "Infinity", "-Infinity", "null", "true", '"0.5"', "[0.5]", '{"Opinion":0.5}', "", " ", "0.5,", "0.5 0.5",
+        "1 1", "\x0c0.5", "0.5\x0c", "0.5\x00", "1.5\x00", "18446744073709551616", "-18446744073709551616",
+        "9223372036854775808", "-9223372036854775809", "1" + "0" * 400, "0." + "0" * 400 + "1",
+        "0.999999999999999999999", "1.000000000000000000001", "1.0000000000000001", "1.00000000000000012",
+        "-0.0000000000000000000001", "1.5]", "2 }", "0.5 ]", "3\n\n", "1.5 \"x", "-0.5 garbage", "0.5\xff",
+        "1.5\xff", "0.25e0", "2.5e-1", "25e-2", "0.0000000000000000000001")]
+    for _ in range(60):
+        x = rng.unit() * 3.0 - 1.0
+        tail = rng.choice(["", " ", " x", "]", "\n", ",1", "e", "."])
+        docs.append((repr(x) + tail).encode())
+    for d in docs:
+        try:
+            outs = [g.f(read_opinion(t, d))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("Opinion::from_json", "A", [g.sb(d)], outs)
+    # deffuant_interaction: each argument over the special values, the others typical; the strict `<` at the
+    # threshold and either side; mu's range; overflowing differences; then seeded pairs.
+    base = (0.3, 0.5, 0.5, 0.5)
+    for arg in range(4):
+        for x in sp + [0.1, 0.2]:
+            a = list(base)
+            a[arg] = x
+            try_row(m, "deffuant_interaction", "B", [g.f(v) for v in a],
+                    lambda a=a: [g.f(v) for v in op_deffuant(t, *a)])
+    for o1, o2 in ((0.3, 0.6), (0.1, 0.9), (0.0, 1.0), (0.25, 0.75), (0.2, 0.45), (0.7, 0.3)):
+        d = abs(o2 - o1)
+        for th in (d, math.nextafter(d, INF), math.nextafter(d, -INF), 0.0):
+            for mu in (0.0, -0.0, 0.5, math.nextafter(0.5, INF), 0.25, 0.3, SUB, -SUB):
+                for a in ((o1, o2, th, mu), (o2, o1, th, mu)):
+                    try_row(m, "deffuant_interaction", "B", [g.f(v) for v in a],
+                            lambda a=a: [g.f(v) for v in op_deffuant(t, *a)])
+    for a in ((-1e308, 1e308, MAX, 0.5), (1e308, -1e308, MAX, 0.5), (MAX, -MAX, MAX, 0.5), (MAX, HI, MAX, 0.5),
+              (-0.0, 0.0, 1.0, 0.5), (0.0, -0.0, 1.0, 0.5), (-0.0, -0.0, 1.0, 0.5), (SUB, -SUB, 1.0, 0.5),
+              (1e300, math.nextafter(1e300, INF), MAX, 0.5), (-5.0, 5.0, 11.0, 0.1), (3.0, -2.0, 6.0, 0.5),
+              (0.1, 0.2, INF, 0.5), (0.1, 0.2, 1.0, 0.0), (0.1, 0.2, 1.0, 0.49999999999999994)):
+        try_row(m, "deffuant_interaction", "B", [g.f(v) for v in a],
+                lambda a=a: [g.f(v) for v in op_deffuant(t, *a)])
+    for _ in range(600):
+        a = (rng.unit(), rng.unit(), rng.unit(), rng.unit() * 0.5)
+        try_row(m, "deffuant_interaction", "B", [g.f(v) for v in a],
+                lambda a=a: [g.f(v) for v in op_deffuant(t, *a)])
+    for _ in range(100):
+        a = (rng.unit() * 200.0 - 100.0, rng.unit() * 200.0 - 100.0, rng.unit() * 150.0, rng.unit() * 0.5)
+        try_row(m, "deffuant_interaction", "B", [g.f(v) for v in a],
+                lambda a=a: [g.f(v) for v in op_deffuant(t, *a)])
+    # echo_chamber_index and has_consensus over the same slices; has_consensus also over finite values outside
+    # [0, 1], where math.rs's mean can overflow to its fallback.
+    cases = [[], [0.5], [0.0], [1.0], [-0.0], [0.5] * 4, [0.0, 0.0, 1.0, 1.0], [0.0, 0.5, 1.0], [0.0, 1.0],
+             [0.5, NAN], [0.5, 1.5], [0.5, -SUB], [0.5, INF], [0.5, -0.0], [1.0] * 7 + [0.0], [SUB, 1.0],
+             [-0.0, -0.0], [0.1, 0.9], [0.5, 0.5, 0.5], [0.3, 0.30000000000000004], [0.0] * 50 + [1.0] * 50]
+    for x in sp:
+        cases += [[x], [0.5, x], [x, 0.5, 0.25]]
+    for _ in range(200):
+        cases.append([rng.unit() for _ in range(rng.int(1, 60))])
+    for _ in range(40):
+        c = rng.unit()
+        cases.append([c + (rng.unit() - 0.5) * 0.002 for _ in range(rng.int(2, 30))])
+    cases += [[k / 100.0 for k in range(100)], [k / 1000.0 for k in range(1000)],
+              [rng.choice([0.0, 1.0]) for _ in range(1000)], [0.25 + rng.unit() * 0.5 for _ in range(2000)]]
+    for xs in cases:
+        try_row(m, "echo_chamber_index", "B", slice_ins(xs), lambda xs=xs: [g.f(op_echo(t, xs))])
+    wide = [[MAX, MAX], [-MAX, MAX], [1e308, 1e308, 1e308], [1e300, -1e300], [5.0, 5.000000000000001],
+            [-1e308, -1e308, -1e308, 1e308], [MAX, MAX, MAX, HI], [1e15, 1e15 + 1.0], [-3.0, 3.0], [1e-300, -1e-300]]
+    for xs in cases[:60] + wide:
+        for eps in (0.01, 0.5):
+            try_row(m, "has_consensus", "A", slice_ins(xs, [g.f(eps)]),
+                    lambda xs=xs, e=eps: [g.b(op_consensus(t, xs, e))])
+    for eps in sp:
+        try_row(m, "has_consensus", "A", slice_ins([0.5, 0.6], [g.f(eps)]),
+                lambda e=eps: [g.b(op_consensus(t, [0.5, 0.6], e))])
+        try_row(m, "has_consensus", "A", slice_ins([], [g.f(eps)]), lambda e=eps: [g.b(op_consensus(t, [], e))])
+    for x, eps in ((0.0, 0.25), (0.0, 1.0), (1.0, 0.5), (0.3, 0.1), (0.1, 1e-300)):
+        edge = x + 2.0 * eps
+        for xs in ([x, edge], [x, math.nextafter(edge, INF)], [x, math.nextafter(edge, -INF)]):
+            try_row(m, "has_consensus", "A", slice_ins(xs, [g.f(eps)]),
+                    lambda xs=xs, e=eps: [g.b(op_consensus(t, xs, e))])
+    for _ in range(150):
+        c = rng.unit() * 10.0 - 5.0
+        xs = [c + (rng.unit() - 0.5) * 0.02 for _ in range(rng.int(1, 40))]
+        eps = rng.choice([0.005, 0.01, 0.02, 0.1])
+        try_row(m, "has_consensus", "A", slice_ins(xs, [g.f(eps)]),
+                lambda xs=xs, e=eps: [g.b(op_consensus(t, xs, e))])
+    return m
+
+
+def ineq_sorted(t, xs):
+    import functools
+    if not xs:
+        fail("need at least one income value")
+    for k, v in enumerate(xs):
+        v_range_at(v, "incomes", k, income_ok, "non-negative", t)
+    return sorted(xs, key=functools.cmp_to_key(total_cmp))
+
+
+def ineq_gini(t, xs):
+    s = ineq_sorted(t, xs)
+    n = len(s)
+    top = s[-1]
+    if n == 1 or top == 0.0:
+        return 0.0
+    total = 0.0
+    weighted = 0.0
+    for i, val in enumerate(s):
+        y = val / top
+        total += y
+        weighted += (float(i) + 1.0) * y
+    nf = float(n)
+    return rmax((2.0 * weighted) / (nf * total) - (nf + 1.0) / nf, 0.0)
+
+
+def ineq_lorenz(t, xs):
+    s = ineq_sorted(t, xs)
+    n = float(len(s))
+    top = s[-1]
+    scale = top if top > 0.0 else 1.0
+    total = rsum([v / scale for v in s])
+    points = [(0.0, 0.0)]
+    cumulative = 0.0
+    for i, val in enumerate(s):
+        cumulative += val / scale
+        pop = (float(i) + 1.0) / n
+        points.append((pop, cumulative / total if total > 0.0 else pop))
+    return points
+
+
+def gen_inequality():
+    m = g.Module("inequality")
+    t = error_templates()
+    for snippet in ('if incomes.is_empty() { return Err(SanghaError::ComputationError( "need at least one income value"'
+                    '.into(), )); } for (i, &v) in incomes.iter().enumerate() { validate_non_negative_at(v, "incomes", '
+                    'i)?; } let mut sorted = incomes.to_vec(); sorted.sort_unstable_by(f64::total_cmp); Ok(sorted)',
+                    "let sorted = sorted_incomes(incomes)?; let n = sorted.len(); let max = sorted[n - 1]; if n == 1 "
+                    "|| max == 0.0 { return Ok(0.0); } let mut total = 0.0; let mut sum_weighted = 0.0; for (i, &val) "
+                    "in "
+                    "sorted.iter().enumerate() { let y = val / max; total += y; sum_weighted += (i as f64 + 1.0) * "
+                    "y; } "
+                    "let n_f = n as f64; let gini = (2.0 * sum_weighted) / (n_f * total) - (n_f + 1.0) / n_f; "
+                    "Ok(gini.max(0.0))",
+                    "let sorted = sorted_incomes(incomes)?; let n = sorted.len() as f64; let max = "
+                    "sorted[sorted.len() - 1]; let scale = if max > 0.0 { max } else { 1.0 }; let total: f64 = "
+                    "sorted.iter().map(|&v| v / "
+                    "scale).sum(); let mut points = Vec::with_capacity(sorted.len() + 1); points.push((0.0, 0.0)); let "
+                    "mut cumulative = 0.0; for (i, &val) in sorted.iter().enumerate() { cumulative += val / scale; let "
+                    "pop_frac = (i as f64 + 1.0) / n; let income_frac = if total > 0.0 { cumulative / total } else { "
+                    "pop_frac }; points.push((pop_frac, income_frac)); } Ok(points)"):
+        rustsrc.require("inequality", snippet)
+    rng = Rng(0x696E6571)                    # "ineq"
+    cases = [[100.0] * 5, [0.0, 0.0, 0.0, 0.0, 1000.0], [10.0, 20.0, 30.0, 40.0, 50.0], [], [100.0],
+             [10.0, 20.0, 30.0, 40.0], [25.0] * 4, [10.0, -5.0, 20.0], [10.0, NAN], [0.0, 0.0, 0.0],
+             [3.0, 1.0, 5.0, 2.0, 4.0], [MAX, MAX, 0.0], [MAX, MAX], [0.0, 0.0], [-0.0, -0.0], [-0.0, 0.0, 1.0],
+             [0.0, -0.0], [SUB, SUB], [SUB, 1.0], [TINY, MAX], [1.0, INF], [-INF], [5.0, -SUB], [5.0, -0.0, 2.0],
+             [MAX, SUB, TINY, 1.0], [7.0, 7.0, 0.0, 7.0], [1e308, 1e308, 1e308, 1e308]]
+    for s in (1e-300, 1e-20, 1e300):
+        cases.append([v * s for v in (1.0, 2.0, 3.0, 4.0, 5.0)])
+    cases += [[0.1] * n for n in range(2, 50)]
+    for x in SPECIAL:
+        cases += [[x], [1.0, x], [x, 2.0, 3.0]]
+    for _ in range(200):
+        cases.append([rng.unit() * 1000.0 for _ in range(rng.int(1, 100))])
+    for _ in range(60):
+        cases.append([float(rng.int(0, 5)) for _ in range(rng.int(1, 40))])
+    for _ in range(30):
+        cases.append([rng.binade(-1074, 1023) for _ in range(rng.int(2, 30))])
+    cases += [[float((x * 7919) % 1000) for x in range(1000)], [rng.unit() for _ in range(2000)],
+              [float(k) for k in range(1, 101)]]
+    for xs in cases:
+        try_row(m, "gini_coefficient", "B", slice_ins(xs), lambda xs=xs: [g.f(ineq_gini(t, xs))])
+
+        def lorenz(xs=xs):
+            pts = ineq_lorenz(t, xs)
+            return [g.v(len(pts))] + [g.f(v) for p in pts for v in p]
+        try_row(m, "lorenz_curve", "B", slice_ins(xs), lorenz)
+    return m
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
-              "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group}
+              "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
+              "opinion": gen_opinion, "inequality": gen_inequality}
 
 
 def render_all():

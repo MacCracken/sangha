@@ -28,6 +28,8 @@ include "src/adjacency.cyr"
 include "src/population.cyr"
 include "src/influence.cyr"
 include "src/group.cyr"
+include "src/opinion.cyr"
+include "src/inequality.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -498,6 +500,96 @@ fn bench_group_loafing(): i64 {
     return 0;
 }
 
+# opinion/deffuant_interaction: deffuant_interaction(0.3, 0.7, 0.5, 0.5), 10^6 times.
+fn bench_opinion_deffuant(): i64 {
+    _bn_args[0] = 0.3;
+    _bn_args[1] = 0.7;
+    _bn_args[2] = 0.5;
+    _bn_args[3] = 0.5;
+    var b = bench_new("opinion/deffuant_interaction");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var c, x, y = sng_deffuant_interaction(_bn_args[0], _bn_args[1], _bn_args[2], _bn_args[3]);
+        _bn_sink = _bn_sink + c + load64(&x) + load64(&y);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# opinion/echo_chamber_index_100: echo_chamber_index over i / 100 for i in 0 .. 100, 10^5 times.
+fn bench_opinion_echo(): i64 {
+    var xs = alloc(100 * 8);
+    var k = 0;
+    while (k < 100) {
+        var fk: f64 = f64_from(k);
+        var o: f64 = fk / 100.0;
+        store64(xs + k * 8, load64(&o));
+        k = k + 1;
+    }
+    var b = bench_new("opinion/echo_chamber_index_100");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        var t, v = sng_echo_chamber_index(xs, 100);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    return 0;
+}
+
+# inequality/gini_coefficient_100: gini_coefficient over 1.0 .. 100.0, 10^5 times (a scratch claim, a copy and a
+# sort each time, as 1.1.0's `to_vec` and sort).
+fn bench_inequality_gini(): i64 {
+    var xs = alloc(100 * 8);
+    var k = 0;
+    while (k < 100) {
+        var fk: f64 = f64_from(k + 1);
+        store64(xs + k * 8, load64(&fk));
+        k = k + 1;
+    }
+    var b = bench_new("inequality/gini_coefficient_100");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        var t, v = sng_gini_coefficient(xs, 100);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    return 0;
+}
+
+# inequality/lorenz_curve_1000: lorenz_curve over ((x · 7919) mod 1000) for x in 0 .. 1000, 10^4 times, into one
+# caller buffer of 1001 points (1.1.0 allocates its Vec each time).
+fn bench_inequality_lorenz(): i64 {
+    var xs = alloc(1000 * 8);
+    var pts = alloc(1001 * 16);
+    var k = 0;
+    while (k < 1000) {
+        var fk: f64 = f64_from((k * 7919) % 1000);
+        store64(xs + k * 8, load64(&fk));
+        k = k + 1;
+    }
+    var b = bench_new("inequality/lorenz_curve_1000");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 10000) {
+        var t, v = sng_lorenz_curve(xs, 1000, pts, 1001);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 10000);
+    bench_report(b);
+    _bn_sink = _bn_sink + load64(pts + 16008);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -519,6 +611,10 @@ fn main(): i64 {
     bench_influence_conformity();
     bench_influence_bass();
     bench_group_loafing();
+    bench_opinion_deffuant();
+    bench_opinion_echo();
+    bench_inequality_gini();
+    bench_inequality_lorenz();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

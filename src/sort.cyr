@@ -154,9 +154,29 @@ fn _sng_introsort(p, lo, hi, depth): i64 {
     return 0;
 }
 
-# Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0).
+# Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0). As Rust's
+# sort does, it first measures the run the words start with: when it is the whole input, ascending is done and
+# strictly descending is reversed, in one pass; otherwise the introsort runs, the scan having cost the run's length.
 fn _sng_sort_i64(p, n): i64 {
-    if (n > 1) { _sng_introsort(p, 0, n - 1, _sng_depth_limit(n)); }
+    if (n < 2) { return 0; }
+    var k = 1;
+    if (load64(p + 8) < load64(p)) {
+        while (k < n && load64(p + k * 8) < load64(p + (k - 1) * 8)) { k = k + 1; }
+        if (k == n) {
+            var i = 0;
+            var j = n - 1;
+            while (i < j) {
+                _sng_swap(p, i, j);
+                i = i + 1;
+                j = j - 1;
+            }
+            return 0;
+        }
+    } else {
+        while (k < n && load64(p + k * 8) >= load64(p + (k - 1) * 8)) { k = k + 1; }
+        if (k == n) { return 0; }
+    }
+    _sng_introsort(p, 0, n - 1, _sng_depth_limit(n));
     return 0;
 }
 

@@ -35,4 +35,6 @@ modules = [
     "src/population.cyr",
     "src/influence.cyr",
     "src/group.cyr",
+    "src/opinion.cyr",
+    "src/inequality.cyr",
 ]

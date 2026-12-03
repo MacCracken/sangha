@@ -22,12 +22,18 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   validator calls (a name and the error record each) where rustc inlines the comparisons; an inline in-range test
   ahead of the validators measured 25 % faster (`logistic_growth` 32 → 24 ns, interleaved) and is left for the
   milestone-end review, since it would duplicate every function's checks.
+  M2b part 1 (2026-12-02), marked ‡: measured at load 20 on the 16 cores, from other work on the machine. In the same
+  three pinned runs the M2a twins ran 1.6–2.2× their load-5 figures (`sir_step` 168 ns, `bass_diffusion` 82 ns), so
+  the ‡ ratios overstate the gap, likely by about that much. They are re-measured at M2's milestone-end review. Gini
+  sorts its 100 incomes, already ascending, in one pass since the sort checks for an existing run (as Rust's does):
+  6.1 µs before that change and 4.7 µs after, at the same load. Lorenz writes into one caller buffer where 1.1.0
+  allocates its `Vec` on each call.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
 |---|---|---|---|---|
-| `inequality/gini_coefficient_100` | 321 ns | B | — | — |
-| `inequality/lorenz_curve_1000` | 14.9 µs | B | — | — |
+| `inequality/gini_coefficient_100` | 321 ns | B | 4.73 µs ‡ | 14.7× ‡ |
+| `inequality/lorenz_curve_1000` | 14.9 µs | B | 116 µs ‡ | 7.8× ‡ |
 | `population/sir_step` | 7.84 ns | B | 85 ns | 10.8× |
 | `population/logistic_growth` | 3.46 ns | A | 31 ns | 9.0× |
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | — | — |
@@ -39,8 +45,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
 | `network/barabasi_albert_100_3` | 6.66 µs | A | — | — |
 | `network/watts_strogatz_1000_10` | 112 µs | A | — | — |
-| `opinion/deffuant_interaction` | 7.28 ns | A | — | — |
-| `opinion/echo_chamber_index_100` | 156 ns | A | — | — |
+| `opinion/deffuant_interaction` | 7.28 ns | A | 88 ns ‡ | 12.1× ‡ |
+| `opinion/echo_chamber_index_100` | 156 ns | A | 2.23 µs ‡ | 14.3× ‡ |
 | `influence/conformity_threshold` | 9.98 ns | A | 83 ns | 8.3× |
 | `influence/bass_diffusion` | 4.95 ns | B | 42 ns | 8.5× |
 | `group/social_loafing` | 8.06 ns | B | 109 ns | 13.5× |

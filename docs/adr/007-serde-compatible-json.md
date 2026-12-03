@@ -172,3 +172,23 @@ unknown key is accepted. bayan's tree checks all three anywhere, so sangha refus
 row 14; the harness accepts a row under it only when bayan's own error names one of those checks. Each type's codec
 lives in its module, `sng_<type>_to_json` and `sng_<type>_from_json`, on this layer.
 
+## Amendment, 2026-12-02 (M2b part 1): the first validating reader
+
+`Opinion` is a newtype struct. serde_json reads one as its content, so the document is a bare number, and 1.1.0's
+`Deserialize` then runs `validate_unit(value, "opinion")`. Three rules come from serde_json's source, read as text:
+
+- **Order.** `from_str` deserializes the value, and only then checks that nothing but whitespace follows (`end()`).
+  A value that fails validation is refused for that, whatever text comes after it.
+- **Grammar.** A number ends at the first byte that can't continue `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]?
+  [0-9]+)?`. A digit after a leading `0`, or a `.` or exponent marker with no digit after it, is refused while the
+  number is being read, before any validation (`2.` refuses as JSON, `2x` for its range).
+- **The message.** `Error::custom` takes the `SanghaError`'s Display, and with no position its own Display is that
+  text alone.
+
+bayan parses a whole text, so the reader finds the number's end first (`_sng_json_number_end`), reads text[0, end)
+through the usual path (the pre-pass, the tree, `_sng_json_f64`), validates it, then checks the tail. A failed range
+is the validation's code and record (ADR-005 row 15); everything else is `SNG_ERR_DESERIALIZE`. gen.py models the
+grammar as a transcription of `parse_number`, validate.py as a regex plus the byte after the match. The `opinion`
+module's 220 read rows include ranges with malformed tails and malformed numbers with good ones. The other nine
+validating types are structs, whose extent the same rule needs when they arrive.
+

@@ -30,6 +30,10 @@
 #   and bayan refuses for an ignored member's depth, repeated key or lone surrogate is ADR-005 row 14 (accepted);
 # - `influence` and `group` rows (M2a part 2): src/influence.cyr and src/group.cyr, class A (conformity's boolean,
 #   TuckmanStage's JSON), B and C (`social_loafing`, its ln, at 0 ulp);
+# - `opinion` and `inequality` rows (M2b part 1): src/opinion.cyr and src/inequality.cyr, class B (Deffuant, the echo
+#   chamber, Gini, every Lorenz point) and A (`has_consensus`'s boolean, Opinion's new and JSON: a range refusal is
+#   its code and message, a JSON one `E:Deserialize`); a slice input is `v:n` then its elements, and every call must
+#   leave no pool slot claimed;
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -49,6 +53,8 @@ include "src/sort.cyr"
 include "src/population.cyr"
 include "src/influence.cyr"
 include "src/group.cyr"
+include "src/opinion.cyr"
+include "src/inequality.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -693,6 +699,91 @@ fn _par_influence_group(fp, fl): i64 {
     return 0;
 }
 
+# ── opinion and inequality rows (M2b part 1) ────────────────────────────────────────
+
+# A row's slice and Lorenz's points, allocated on first use (4,000 elements; 4,200 points).
+var _par_slice = 0;
+var _par_points = 0;
+
+# One `opinion` or `inequality` row: 1 handled, 0 pending, -1 unusable.
+fn _par_opinion_inequality(fp, fl): i64 {
+    var e: SngError;
+    if (_par_eq(fp, fl, "Opinion::new") == 1) {
+        var o: f64 = sng_opinion_new(_par_f(0));
+        _par_got_f(load64(&o));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Opinion::to_json") == 1) {
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_opinion_to_json(_par_f(0), _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Opinion::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        var w = 0;
+        var c = sng_opinion_from_json(p, n, &w, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_f(w);
+        } elif (c == SNG_ERR_DESERIALIZE) {
+            _par_got_err(c);
+        } else {
+            _par_got_failure(c, &e);
+        }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "deffuant_interaction") == 1) {
+        var dc, da, db = sng_deffuant_interaction(_par_f(0), _par_f(1), _par_f(2), _par_f(3), &e);
+        if (dc != SNG_ERR_NONE) {
+            _par_got_failure(dc, &e);
+        } else {
+            _par_got_f(load64(&da));
+            _par_got_f(load64(&db));
+        }
+        return 1;
+    }
+    # The rest take a slice: `v:n`, then n f64s.
+    if (_par_in_n < 1 || load64(_par_in_k) != 118) { return 0 - 1; }
+    var m = _par_in(0);
+    if (m < 0 || m > 4000 || _par_in_n < m + 1) { return 0 - 1; }
+    if (_par_slice == 0) {
+        _par_slice = alloc(4000 * 8);
+        _par_points = alloc(4200 * 16);
+    }
+    var xs = _par_slice;
+    _par_in_f64s(0, xs);
+    if (_par_eq(fp, fl, "echo_chamber_index") == 1) {
+        var t1, v1 = sng_echo_chamber_index(xs, m, &e);
+        _par_got_result(t1, v1, &e);
+    } elif (_par_eq(fp, fl, "has_consensus") == 1) {
+        var t2, v2 = sng_has_consensus(xs, m, _par_f(m + 1), &e);
+        if (is_err_result(t2) == 1) { _par_got_failure(v2, &e); } else { _par_got_i(v2); }
+    } elif (_par_eq(fp, fl, "gini_coefficient") == 1) {
+        var t3, v3 = sng_gini_coefficient(xs, m, &e);
+        _par_got_result(t3, v3, &e);
+    } elif (_par_eq(fp, fl, "lorenz_curve") == 1) {
+        var t4, v4 = sng_lorenz_curve(xs, m, _par_points, 4200, &e);
+        if (is_err_result(t4) == 1) {
+            _par_got_failure(v4, &e);
+        } else {
+            _par_got_seq(v4);
+            var k = 0;
+            while (k < 2 * v4) {
+                _par_got_f(load64(_par_points + k * 8));
+                k = k + 1;
+            }
+        }
+    } else {
+        return 0;
+    }
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return 1;
+}
+
 # 1 when bayan refuses the document at the current row's input 0 (after the pre-pass) for one of the checks serde_json
 # skips in an unknown member (ADR-005 row 14): nesting past 128, a repeated key, or a lone surrogate escape.
 fn _par_bayan_strict(): i64 {
@@ -729,6 +820,9 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "sort") == 1) { return _par_sort(fp, fl); }
     if (_par_eq(mp, ml, "population") == 1) { return _par_population(fp, fl); }
     if (_par_eq(mp, ml, "influence") == 1 || _par_eq(mp, ml, "group") == 1) { return _par_influence_group(fp, fl); }
+    if (_par_eq(mp, ml, "opinion") == 1 || _par_eq(mp, ml, "inequality") == 1) {
+        return _par_opinion_inequality(fp, fl);
+    }
     return 0;
 }
 

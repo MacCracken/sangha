@@ -660,6 +660,18 @@ fn _sng_validate_count(n, name, err: *SngError = 0): i64 {
     return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_COUNT, name, n, "", 0);
 }
 
+# A slice argument (p, n), Rust's `&[T]`, which can't be malformed in Rust: so it is checked before anything else
+# (ADR-005 row 5). SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with `{len_name} must be non-negative, got {n}` (form
+# 9; len_name names the length, `"opinions.len()"`) or the fixed text for a null p with n > 0.
+#must_use
+fn _sng_validate_slice(p, n, len_name, err: *SngError = 0): i64 {
+    if (n < 0) { return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_COUNT, len_name, n, "", 0); }
+    if (p == 0 && n > 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a non-empty slice at a null pointer");
+    }
+    return SNG_ERR_NONE;
+}
+
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
 #must_use
 #pure
@@ -1312,9 +1324,29 @@ fn _sng_introsort(p, lo, hi, depth): i64 {
     return 0;
 }
 
-# Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0).
+# Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0). As Rust's
+# sort does, it first measures the run the words start with: when it is the whole input, ascending is done and
+# strictly descending is reversed, in one pass; otherwise the introsort runs, the scan having cost the run's length.
 fn _sng_sort_i64(p, n): i64 {
-    if (n > 1) { _sng_introsort(p, 0, n - 1, _sng_depth_limit(n)); }
+    if (n < 2) { return 0; }
+    var k = 1;
+    if (load64(p + 8) < load64(p)) {
+        while (k < n && load64(p + k * 8) < load64(p + (k - 1) * 8)) { k = k + 1; }
+        if (k == n) {
+            var i = 0;
+            var j = n - 1;
+            while (i < j) {
+                _sng_swap(p, i, j);
+                i = i + 1;
+                j = j - 1;
+            }
+            return 0;
+        }
+    } else {
+        while (k < n && load64(p + k * 8) >= load64(p + (k - 1) * 8)) { k = k + 1; }
+        if (k == n) { return 0; }
+    }
+    _sng_introsort(p, 0, n - 1, _sng_depth_limit(n));
     return 0;
 }
 
@@ -5230,6 +5262,51 @@ fn _sng_json_newtype_variant(v, names, n, out): i64 {
     return SNG_ERR_NONE;
 }
 
+# 1 for JSON's whitespace: space, tab, line feed, carriage return.
+#must_use
+#pure
+fn _sng_json_ws(c): i64 {
+    if (c == 32 || c == 9 || c == 10 || c == 13) { return 1; }
+    return 0;
+}
+
+# The end of the number that text[0, n) starts with (after whitespace), as serde_json's `parse_number` reads one:
+# `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, stopping at the first byte that can't continue it. −1 when
+# the text starts with no number, or with a malformed one serde_json refuses as it reads it (a digit after a leading
+# 0, a `.` or an exponent with no digit after it). A validating reader of a bare number reads text[0, end) alone,
+# validates it, then checks the rest is whitespace: serde_json's order (`from_str` deserializes, then `end()`), so
+# `1.5 x` refuses for its range, as 1.1.0 does, and `0.5 x` for its trailing text.
+#must_use
+fn _sng_json_number_end(text, n): i64 {
+    var i = 0;
+    while (i < n && _sng_json_ws(load8(text + i)) == 1) { i = i + 1; }
+    if (i < n && load8(text + i) == 45) { i = i + 1; }
+    if (i >= n) { return 0 - 1; }
+    var c = load8(text + i);
+    if (c == 48) {
+        i = i + 1;
+        if (i < n && load8(text + i) >= 48 && load8(text + i) <= 57) { return 0 - 1; }
+    } elif (c >= 49 && c <= 57) {
+        while (i < n && load8(text + i) >= 48 && load8(text + i) <= 57) { i = i + 1; }
+    } else {
+        return 0 - 1;
+    }
+    if (i < n && load8(text + i) == 46) {
+        i = i + 1;
+        var d = i;
+        while (i < n && load8(text + i) >= 48 && load8(text + i) <= 57) { i = i + 1; }
+        if (i == d) { return 0 - 1; }
+    }
+    if (i < n && (load8(text + i) == 101 || load8(text + i) == 69)) {
+        i = i + 1;
+        if (i < n && (load8(text + i) == 43 || load8(text + i) == 45)) { i = i + 1; }
+        var x = i;
+        while (i < n && load8(text + i) >= 48 && load8(text + i) <= 57) { i = i + 1; }
+        if (i == x) { return 0 - 1; }
+    }
+    return i;
+}
+
 # ── the error codec ─────────────────────────────────────────────────────────────────────
 
 # Appends the error record e to sb as 1.1.0's `SanghaError` serializes it: an externally tagged newtype variant whose
@@ -5747,4 +5824,302 @@ fn sng_collective_intelligence(diversity: f64, independence: f64, decentralizati
     var m: f64 = s2 / 3.0;
     var r: f64 = _sng_clamp(m, 0.0, 1.0);
     return Ok(load64(&r));
+}
+
+# --- opinion.cyr ---
+
+# opinion.cyr — sangha 1.1.0's src/opinion.rs (M2b part 1): the `Opinion` newtype, Deffuant's bounded confidence,
+# the echo chamber index and consensus.
+#
+# Each function checks its arguments in 1.1.0's order with 1.1.0's messages and computes in its operation order (P11):
+# the echo chamber's sum starts at +0.0 (`let mut sum = 0.0`) and its squared deviations at −0.0 (`.sum::<f64>()`);
+# `has_consensus` takes math.rs's `mean`. A slice is (pointer, length), its length checked first (ADR-005 row 5).
+#
+# `Opinion(pub f64)` is an f64 here (port plan §6): `sng_opinion_new` clamps one into [0, 1], and its JSON is a bare
+# number. Its reader validates as 1.1.0's `Deserialize` does, in serde_json's order: the number, then its range, then
+# the trailing text. A number outside [0, 1] refuses with the validation's own code and record, whose message is
+# serde_json's error text (`computation error: opinion must be in [0, 1], got 1.5`; ADR-005 row 15).
+
+# `Opinion::new(value)`: value clamped to [0, 1], NaN to 0.0 (`clamp01`).
+#must_use
+fn sng_opinion_new(value: f64): f64 {
+    var r: f64 = _sng_clamp01(value);
+    return r;
+}
+
+# Appends the opinion as serde writes the newtype: a bare number (`0.7`; `null` when not finite, as serde_json writes
+# one). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY (nothing written), or SNG_ERR_COMPUTATION_ERROR for a null builder.
+#must_use
+fn sng_opinion_to_json(opinion: f64, sb, err: *SngError = 0): i64 {
+    if (sb == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_opinion_to_json needs a builder"); }
+    var e = _sng_json_w_f64(sb, opinion);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an Opinion document, text[0, n), into the f64 at out, as 1.1.0's `Deserialize` reads one: any JSON number in
+# f64's range, then `validate_unit(value, "opinion")`, then nothing but whitespace after it. SNG_ERR_NONE, or (out
+# untouched):
+# - SNG_ERR_COMPUTATION_ERROR with `opinion must be in [0, 1], got {value}` for a number outside [0, 1], even with
+#   malformed text after it (serde_json validates before it checks the rest);
+# - SNG_ERR_DESERIALIZE for what serde_json refuses itself: no number, a malformed one, one out of f64's range, or
+#   text after a valid one;
+# - SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_opinion_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_opinion_from_json needs an opinion and a text");
+    }
+    var end = _sng_json_number_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var doc[_SNG_JSON_DOC_SIZE];
+    var w = 0;
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&doc), &w); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var value: f64 = 0.0;
+    store64(&value, w);
+    e = _sng_validate_unit(value, "opinion", err);
+    if (e != SNG_ERR_NONE) { return e; }
+    var k = end;
+    while (k < n) {
+        if (_sng_json_ws(load8(text + k)) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+        k = k + 1;
+    }
+    store64(out, w);
+    return SNG_ERR_NONE;
+}
+
+# `deffuant_interaction(opinion1, opinion2, threshold, mu)`: Deffuant et al.'s bounded confidence step. Two agents
+# whose opinions differ by less than threshold each move mu · delta toward the other (delta = opinion2 − opinion1);
+# otherwise neither moves. (SNG_ERR_NONE, the new opinion1, the new opinion2), or (the code, 0.0, 0.0) when an opinion
+# or mu is non-finite, threshold is negative or non-finite, mu is outside [0, 0.5] (`mu must be in [0, 0.5], got
+# {mu}`), or the difference overflows.
+#must_use
+fn sng_deffuant_interaction(opinion1: f64, opinion2: f64, threshold: f64, mu: f64,
+  err: *SngError = 0): (i64, f64, f64) {
+    var c = _sng_validate_finite(opinion1, "opinion1", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(opinion2, "opinion2", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(threshold, "threshold", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(mu, "mu", err); }
+    if (c == SNG_ERR_NONE && (mu < 0.0 || mu > 0.5)) {
+        c = _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, "mu", 0, "in [0, 0.5]", load64(&mu));
+    }
+    var delta: f64 = 0.0;
+    if (c == SNG_ERR_NONE) {
+        delta = opinion2 - opinion1;
+        c = _sng_finite_result(delta, "opinion difference", err);
+    }
+    if (c != SNG_ERR_NONE) { return (c, 0.0, 0.0); }
+    var a: f64 = opinion1;
+    var b: f64 = opinion2;
+    var ad: f64 = f64_abs(delta);
+    if (ad < threshold) {
+        var md: f64 = mu * delta;
+        a = opinion1 + md;
+        b = opinion2 - md;
+    }
+    return (SNG_ERR_NONE, a, b);
+}
+
+# `echo_chamber_index(opinions)`: the population variance of the n opinions at `opinions`, over 0.25 (an even split
+# at 0 and 1), capped at 1: 0 for consensus, 1 for complete polarization. Errs for an empty slice ("need at least one
+# opinion") or an opinion that is non-finite or outside [0, 1] (`opinions[{i}] must be in [0, 1], got {v}`).
+#must_use
+fn sng_echo_chamber_index(opinions, n, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(opinions, n, "opinions.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "need at least one opinion")); }
+    var sum: f64 = 0.0;
+    var k = 0;
+    while (k < n) {
+        var o: f64 = load64(opinions + k * 8);
+        c = _sng_validate_unit_at(o, "opinions", k, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        sum = sum + o;
+        k = k + 1;
+    }
+    var nf: f64 = f64_from(n);
+    var mean: f64 = sum / nf;
+    var sq: f64 = -0.0;
+    k = 0;
+    while (k < n) {
+        var x: f64 = load64(opinions + k * 8);
+        var d: f64 = x - mean;
+        var d2: f64 = d * d;
+        sq = sq + d2;
+        k = k + 1;
+    }
+    var variance: f64 = sq / nf;
+    var q: f64 = variance / 0.25;
+    var r: f64 = _sng_min(q, 1.0);
+    return Ok(load64(&r));
+}
+
+# `has_consensus(opinions, epsilon)`: Ok(1) when every one of the n opinions is within epsilon of their mean
+# (strictly), Ok(1) for none, else Ok(0). Errs when epsilon isn't positive and finite, or an opinion is non-finite
+# (`opinions[{i}] must be finite, got {v}`).
+#must_use
+fn sng_has_consensus(opinions, n, epsilon: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(opinions, n, "opinions.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_positive(epsilon, "epsilon", err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Ok(1); }
+    var k = 0;
+    while (k < n) {
+        var o: f64 = load64(opinions + k * 8);
+        c = _sng_validate_finite_at(o, "opinions", k, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        k = k + 1;
+    }
+    var mean: f64 = _sng_mean(opinions, n);
+    k = 0;
+    while (k < n) {
+        var x: f64 = load64(opinions + k * 8);
+        var d: f64 = x - mean;
+        var ad: f64 = f64_abs(d);
+        if (ad < epsilon) {
+            k = k + 1;
+        } else {
+            return Ok(0);
+        }
+    }
+    return Ok(1);
+}
+
+# --- inequality.cyr ---
+
+# inequality.cyr — sangha 1.1.0's src/inequality.rs (M2b part 1): the Gini coefficient and the Lorenz curve.
+#
+# Both sort the incomes ascending by total order (src/sort.cyr's `_sng_sort_f64`, 1.1.0's
+# `sort_unstable_by(f64::total_cmp)`) and rescale them by the largest, then compute in 1.1.0's operation order (P11,
+# P12): Gini's running sums start at +0.0 (`let mut total = 0.0`), Lorenz's total at −0.0 (`.sum()`) and its running
+# sum at +0.0. Under total order, equal elements have equal bits, so the sorted sequence is 1.1.0's whatever the sort
+# (probe 4).
+#
+# 1.1.0 sorts a copy (`incomes.to_vec()`). `gini_coefficient` claims that copy from the scratch pool (ADR-008), so it
+# can fail with SNG_ERR_OUT_OF_MEMORY where Rust aborts. `lorenz_curve` sorts in the caller's point buffer, behind
+# the points it writes, so it allocates nothing.
+
+# `sorted_incomes`'s checks: "need at least one income value" for none, then `incomes[{i}] must be non-negative, got
+# {v}` for the first negative or non-finite one.
+#must_use
+fn _sng_validate_incomes(incomes, n, err: *SngError = 0): i64 {
+    if (n == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "need at least one income value"); }
+    var k = 0;
+    while (k < n) {
+        var v: f64 = load64(incomes + k * 8);
+        var c = _sng_validate_non_negative_at(v, "incomes", k, err);
+        if (c != SNG_ERR_NONE) { return c; }
+        k = k + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
+# Copies n words from src to dst.
+#
+# UPSTREAM(L12): cyrius: addendum to 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies (drafted). `memcpy`
+#   moves a byte per iteration, 7.9× slower than this loop on 1,000 doubles; convert once it moves words.
+fn _sng_copy_words(dst, src, n): i64 {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k * 8, load64(src + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# `gini_coefficient(incomes)`: G = 2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n over the n incomes sorted ascending, each divided
+# by the largest (i from 1; the population Gini), floored at 0. 0 for one income or all zero; at most (n − 1)/n. Errs
+# for an empty slice or an income that is negative or non-finite, and SNG_ERR_OUT_OF_MEMORY when the sorted copy
+# can't be had.
+#must_use
+fn sng_gini_coefficient(incomes, n, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(incomes, n, "incomes.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_incomes(incomes, n, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var bytes = _sng_sz_mul(n, 8);
+    var p = 0;
+    var slot = 0 - 1;
+    if (bytes > 0) { p, slot = _sng_scratch_take(bytes); }
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    _sng_copy_words(p, incomes, n);
+    _sng_sort_f64(p, n);
+    var max: f64 = load64(p + (n - 1) * 8);
+    var g: f64 = 0.0;
+    if (n > 1 && max != 0.0) {
+        var total: f64 = 0.0;
+        var weighted: f64 = 0.0;
+        var k = 0;
+        while (k < n) {
+            var val: f64 = load64(p + k * 8);
+            var y: f64 = val / max;
+            total = total + y;
+            var fk: f64 = f64_from(k);
+            var rank: f64 = fk + 1.0;
+            var ry: f64 = rank * y;
+            weighted = weighted + ry;
+            k = k + 1;
+        }
+        var nf: f64 = f64_from(n);
+        var num: f64 = 2.0 * weighted;
+        var den: f64 = nf * total;
+        var q1: f64 = num / den;
+        var n1: f64 = nf + 1.0;
+        var q2: f64 = n1 / nf;
+        var raw: f64 = q1 - q2;
+        g = _sng_max(raw, 0.0);
+    }
+    _sng_scratch_give(p, slot);
+    return Ok(load64(&g));
+}
+
+# `lorenz_curve(incomes)`: the n + 1 points (population share, income share) from (0, 0) to (1, 1) of the n incomes
+# sorted ascending, into the caller's buffer `out` of `cap` points, flat as x0, y0, x1, y1, … (16 bytes a point;
+# ADR-005 row 3). All-zero incomes give the line of equality. Ok(n + 1), or Err for an empty slice or an income that
+# is negative or non-finite, then SNG_ERR_BUFFER_TOO_SMALL when cap < n + 1 (out untouched in every case). out must
+# not overlap incomes: the sort runs in out's upper half, which the points overwrite as they are written.
+#must_use
+fn sng_lorenz_curve(incomes, n, out, cap, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(incomes, n, "incomes.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_incomes(incomes, n, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (out == 0 || cap <= n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    # The sorted incomes sit at words n + 2 … 2n + 1; point k + 1 (words 2k + 2, 2k + 3) is written after income k is
+    # read, and 2k + 3 < n + 2 + (k + 1) for every k < n, so no income is overwritten before it is read.
+    var vals = out + (n + 2) * 8;
+    _sng_copy_words(vals, incomes, n);
+    _sng_sort_f64(vals, n);
+    var nf: f64 = f64_from(n);
+    var max: f64 = load64(vals + (n - 1) * 8);
+    var scale: f64 = 1.0;
+    if (max > 0.0) { scale = max; }
+    var total: f64 = -0.0;
+    var k = 0;
+    while (k < n) {
+        var v: f64 = load64(vals + k * 8);
+        var s: f64 = v / scale;
+        total = total + s;
+        k = k + 1;
+    }
+    var zero: f64 = 0.0;
+    store64(out, load64(&zero));
+    store64(out + 8, load64(&zero));
+    var cumulative: f64 = 0.0;
+    k = 0;
+    while (k < n) {
+        var val: f64 = load64(vals + k * 8);
+        var sv: f64 = val / scale;
+        cumulative = cumulative + sv;
+        var fk: f64 = f64_from(k);
+        var rank: f64 = fk + 1.0;
+        var pop: f64 = rank / nf;
+        var share: f64 = pop;
+        if (total > 0.0) { share = cumulative / total; }
+        store64(out + (k + 1) * 16, load64(&pop));
+        store64(out + (k + 1) * 16 + 8, load64(&share));
+        k = k + 1;
+    }
+    return Ok(n + 1);
 }

@@ -36,6 +36,7 @@ The rows below are the 2.0.0 API differences. **Rows are appended, never renumbe
 | 12 | `#[derive(PartialEq)]` | `sng_<type>_eq` for the handle types (row 4). Plain structs are compared field by field. | class A |
 | 13 | `#[derive(Debug)]` (`{:?}` text) | Not carried: JSON is the stable text form. | — |
 | 14 | serde_json skips an unknown member's value (`ignore_value`) without checking its depth, its keys' uniqueness or its strings' surrogate escapes | bayan's tree checks all three everywhere, so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape is refused (`SNG_ERR_DESERIALIZE`). No document sangha or 1.1.0 writes has one. | the refusal, accepted where bayan's reason is one of the three |
+| 15 | A validating `Deserialize` (`Opinion` first, then the nine types ADR-007 lists) passes a failed `validate()` to `serde::de::Error::custom`: a `serde_json::Error` like any other, whose Display is the `SanghaError`'s (`computation error: opinion must be in [0, 1], got 1.5`) | The validation's own code and record (`SNG_ERR_COMPUTATION_ERROR`), so `sng_error_message` gives the same text. `SNG_ERR_DESERIALIZE` stays for what serde_json refuses itself. The order is serde_json's: the value, its validation, then the trailing text, so `1.5 x` refuses for its range in both. | code and message, class A |
 
 **Amended 2026-12-02 (M0 part 3b, probe 8): where row 1's error record lives.** Every fallible public function
 takes a trailing `err: *SngError = 0` (a default argument, Cyrius 6.7.7). A caller that omits it pays nothing and
@@ -100,3 +101,20 @@ to its ignored field, so a repeated unknown key is not a "duplicate field". baya
 Rewriting the text to remove them would mean parsing it twice, so the refusal stands. The parity harness accepts such
 a row only when bayan's own error is "nesting too deep", "duplicate key" or one of its four surrogate messages, so any
 other refusal still fails. Struct-level duplicates of a known field are refused in both, as serde's "duplicate field".
+
+**Added 2026-12-02 (M2b part 1): row 15.** `Opinion` is the first type whose reader validates. In 1.1.0 every
+refusal is a `serde_json::Error`. A custom error carries no position (`make_error` finds no ` at line ` suffix in the
+message), so its Display is the `SanghaError`'s text alone. The port returns the validation's code and record instead
+of `SNG_ERR_DESERIALIZE`: the message is the same, and a caller can tell a well-formed document with a bad value from
+a malformed one. serde_json's `from_str` deserializes the value, then checks that only whitespace follows (`end()`),
+so a range refusal wins over trailing text. bayan parses the whole text at once, so the reader first finds where the
+leading number ends by serde_json's `parse_number` grammar (`_sng_json_number_end`), reads that prefix, validates it,
+then checks the rest. The golden rows include ranges with malformed tails (`1.5]`, `1.5 x`, `1.5\0`).
+
+**Amended 2026-12-02 (M2b part 1): row 5's slices.** A `&[T]` argument is a pointer and an i64 length. A negative
+length is refused before anything else with form 9, naming the length (`opinions.len() must be non-negative, got
+-2`), and so is a null pointer with a positive length (`a non-empty slice at a null pointer`). A null pointer with
+length 0 is the empty slice. Neither can happen in Rust, so no golden row has one; `tests/opinion.tcyr` and
+`tests/inequality.tcyr` check both. A `Vec` result whose length is known goes to the caller's buffer (row 3):
+`lorenz_curve` writes n + 1 points, flat as x0, y0, x1, y1, …, into `out` of `cap` points and refuses with
+`SNG_ERR_BUFFER_TOO_SMALL` when `cap` < n + 1, after the incomes are validated, as 1.1.0 allocates after validating.

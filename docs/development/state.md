@@ -43,13 +43,14 @@ all"); ADR-004 records them.
 | M2a part 1 — population | ✅ `src/population.cyr`: `logistic_growth`, `logistic_growth_step`, `sir_step`, `r_naught`, `herd_immunity_threshold`, `sir_trajectory` (a caller buffer), `SirState` with `new` and its serde JSON; the JSON struct reader (`_sng_json_struct`); ADR-005 row 14 (ignored members). Golden `population` 2,597 rows (B, T, A; both models), ok on four targets, 4 accepted (row 14); 21 unit + 3 integration tests (`tests/population.tcyr`, 57 assertions); the 2 Rust twins at 10–11× Rust. M2a split in two by size |
 | M2a part 2 — influence and group | ✅ `src/influence.cyr` (`conformity_threshold`, `social_proof_weight`, `bass_diffusion`) and `src/group.cyr` (`TuckmanStage` with its name and serde JSON, `social_loafing`, `groupthink_risk`, `collective_intelligence`); error forms 8 (influence.rs's adopters message) and 9 (the port's negative-count refusal, ADR-005 row 5, now also in `sir_trajectory`); the JSON unit-variant reader. Golden `influence` 2,323 and `group` 1,200 rows (A, B, C; both models), ok on four targets; 31 tests (`tests/influence.tcyr` 23, `tests/group.tcyr` 32 assertions); 3 more Rust twins, 8–14× Rust |
 | **M2a** | ✅ **done 2026-12-02**: population, influence, group |
-| M2b–M7 | ⏳ next: M2b (opinion, inequality, game_theory) |
+| M2b part 1 — opinion and inequality | ✅ `src/opinion.cyr` (`Opinion` as an f64 with `new` and its serde JSON, the first validating reader, in serde_json's order: ADR-005 row 15, ADR-007 amended; `deffuant_interaction`'s `(code, f64, f64)`; `echo_chamber_index`, `has_consensus`) and `src/inequality.cyr` (`gini_coefficient` on a scratch copy, `lorenz_curve` sorted inside the caller's buffer: ADR-008 amended); slices as (pointer, length), checked first (ADR-005 row 5 amended); the sort's run check (Rust's: sorted or strictly descending input in one pass); ledger L12 (`memcpy`). Golden `opinion` 2,269 and `inequality` 844 rows (A, B; both models), ok on four targets; 41 tests and 1 integration (`tests/opinion.tcyr` 55, `tests/inequality.tcyr` 39 assertions); 4 more Rust twins, 8–15× Rust at load 20. M2b split in two: game_theory is part 2 |
+| M2b part 2 – M7 | ⏳ next: M2b part 2 (game_theory) |
 
 ## Source
 
 `src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), port their Rust modules. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
@@ -59,9 +60,9 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | ✅ M2a part 1 (21 tests, and 3 integration) |
 | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | ✅ M2a part 2 (15 tests) |
 | `group.rs` | 47 | 3 | 16 | `src/group.cyr` | ✅ M2a part 2 (16 tests) |
-| `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | M2b |
-| `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | M2b |
-| `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | M2b |
+| `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | ✅ M2b part 1 (23 tests) |
+| `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | ✅ M2b part 1 (18 tests, and 1 integration) |
+| `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | M2b part 2 |
 | `network.rs` | 487 | 17 | 62 | `src/network.cyr` | M3 |
 | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | M4a |
 | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | M4b |
@@ -75,22 +76,25 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
 - Cyrius: `tests/error.tcyr` (49 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
-  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (20), `tests/population.tcyr` (57), `tests/influence.tcyr` (23) and
-  `tests/group.tcyr` (32), carrying 73 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's
-  smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`); 5 Rust twins of the 39 (population, influence and
-  group: 8–14× Rust) and 22 Cyrius-only benchmarks (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
+  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (57), `tests/influence.tcyr` (23),
+  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55) and `tests/inequality.tcyr` (39), carrying 115 of the 425 Rust
+  tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; the JSON readers' fuzz harness
+  (`tests/sangha.fcyr`, the Opinion reader from M2b part 1); 9 Rust twins of the 39 (population, influence and group:
+  8–14× Rust at load 5–6; opinion and inequality: 8–15× at load 20, to re-measure) and 22 Cyrius-only benchmarks (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 44,708 rows in 9 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301,
-  `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200). The parity harness (`tests/parity.tcyr`) replays
-  them: 44,702 ok, 0 failed, 0 pending, 6 accepted (ADR-005 row 5: a usize of 2⁶³ or more; row 14: an ignored member's depth, repeated key or lone
+- Golden corpus: 47,821 rows in 11 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301,
+  `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844). The parity
+  harness (`tests/parity.tcyr`) replays them: 47,815 ok, 0 failed, 0 pending, 6 accepted (ADR-005 row 5: a usize of 2⁶³ or more; row 14: an ignored member's depth, repeated key or lone
   surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 59,028 float outputs
-  against their exact answers; 45,415 correctly rounded. The rest are 1.1.0's algorithms: `sum` and `mean`; the
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 96,151 float outputs of
+  38 functions against their exact answers; 72,298 correctly rounded. The rest are 1.1.0's algorithms: `sum` and `mean`; the
   population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
   trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and
-  the rate collapses to 0; the decimal weights 0.4 and 0.3 (1.2 ulp) (not a gate).
+  the rate collapses to 0; the decimal weights 0.4 and 0.3 (1.2 ulp); Deffuant's threshold test on a rounded
+  difference (15 rows decide against the exact answer); the echo chamber's rounded mean (an index doubled for two
+  opinions an ulp apart); Gini's and Lorenz's sums (up to 18 ulp) (not a gate).
 - The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
   against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
   `scripts/oracle/crmath_tables.py` their 32 tables.
@@ -107,7 +111,7 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 ## Upstream
 
 Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8, checked against the
-`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 11 rows open; 11 notes: L3's
-in `src/sort.cyr` and L4's in `src/adjacency.cyr` (M1 part 4); L2's in
+`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 12 rows open; 12 notes: L12's
+in `src/inequality.cyr` (M2b part 1); L3's in `src/sort.cyr` and L4's in `src/adjacency.cyr` (M1 part 4); L2's in
 `src/math.cyr`; L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b); L10's, L7's, L11's and L4's in
 `src/json.cyr` (M1 parts 3a, 3b); L5's and L4's in `src/pool.cyr` (M1 part 3b).

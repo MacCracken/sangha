@@ -8,3 +8,5 @@ sort
 population
 influence
 group
+opinion
+inequality

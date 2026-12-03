@@ -149,3 +149,19 @@ behind. 10⁵ build/drop cycles moved neither the bump heap, the freelist's aren
 A 50-node build and drop takes 14.8 µs, against probe 2's 20 µs. The counted allocator's atomic adds, two per
 allocation and one per free, cost 3% of that: 15.1 µs against 14.7 µs with plain increments, interleaved. They keep
 the counts exact under concurrent callers and are the fault-injection hook, so they stay.
+
+## Amendment, 2026-12-02 (M2b part 1): the sorted copies
+
+1.1.0's `gini_coefficient` and `lorenz_curve` sort a copy of the incomes (`incomes.to_vec()`), and Rust aborts if
+that allocation fails.
+
+- **`gini_coefficient`** claims its copy from the scratch pool: n · 8 bytes through `_sng_sz_mul`, given back on
+  every path. A refused claim is `SNG_ERR_OUT_OF_MEMORY`. `tests/inequality.tcyr` refuses it with 2·10⁵ incomes,
+  past the slot cap so the claim is a block of its own. The call fails, the next one succeeds, and no block is left
+  live.
+- **`lorenz_curve`** allocates nothing. The caller's buffer holds 2n + 2 words, and the sort runs in its upper half,
+  words n + 2 to 2n + 1. Point k + 1 (words 2k + 2 and 2k + 3) is written only after income k is read. Since
+  2k + 3 < n + 2 + (k + 1) for every k < n, no income is overwritten before it is read. A scrambled input gives
+  the same points as the same incomes sorted beforehand. So `lorenz_curve` can't fail for memory, and its only
+  Cyrius-only refusal is the buffer's size (ADR-005 row 3). `out` must not overlap the incomes.
+

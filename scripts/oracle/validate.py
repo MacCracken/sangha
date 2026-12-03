@@ -1042,6 +1042,154 @@ def influence_group_model(fn, ins):
     return None
 
 
+# ── opinion and inequality (M2b part 1), modelled separately ──
+
+def vo_at(x, name, index, rule):
+    """error.rs's `_at` validators by name: Ok, or VFail naming the element."""
+    ok, req = RANGES[rule]
+    if ok(x) and not math.isnan(x):
+        return
+    req = req if math.isfinite(x) else "finite"
+    raise VFail(["E:ComputationError", s_tok(fill(ERR_FORMS["at"], name=name, index=str(index), requirement=req,
+                                                   value=display_f64(x)))])
+
+
+def vo_text(module, literal):
+    """A message literal from the module's source, or a stop."""
+    one(module, "(" + re.escape(literal) + ")")
+    return literal
+
+
+def vo_slice(ins):
+    n = int(ins[0][2:])
+    return [tok_f(t) for t in ins[1:1 + n]], ins[1 + n:]
+
+
+V_NUMBER = re.compile(rb"[ \t\n\r]*(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)")
+
+
+def vo_opinion(raw):
+    """Opinion read as serde_json reads it, from a regex and the byte after the match: where the number could have
+    gone on but didn't (a digit after a lone 0, `.` with no fraction, `e` with no exponent), serde_json was still
+    reading it and refused. Then VDoc's own number, `validate_unit`, and only whitespace after."""
+    m = V_NUMBER.match(raw)
+    if m is None:
+        raise VRefuse()
+    after = raw[m.end():m.end() + 1]
+    whole, frac, expo = m.group(2), m.group(3), m.group(4)
+    if whole == b"0" and frac is None and expo is None and after.isdigit():
+        raise VRefuse()
+    if frac is None and expo is None and after == b".":
+        raise VRefuse()
+    if expo is None and after in (b"e", b"E"):
+        raise VRefuse()
+    x = v_f64_field(VDoc(raw[:m.end()]).document())
+    if not 0.0 <= x <= 1.0:
+        raise VFail(["E:ComputationError", s_tok(fill(ERR_FORMS["must"], name="opinion", requirement="in [0, 1]",
+                                                       value=display_f64(x)))])
+    if any(b not in (32, 9, 10, 13) for b in raw[m.end():]):
+        raise VRefuse()
+    return x
+
+
+def vo_mean(xs):
+    count = float(len(xs))
+    plain = r_sum(xs)
+    if math.isfinite(plain):
+        return plain / count
+    return r_sum([x / count for x in xs])
+
+
+def vo_ascending(xs):
+    """Validated incomes (finite, >= 0, -0 allowed) in total order: by value, -0 before +0."""
+    return sorted(xs, key=lambda x: (x, math.copysign(1.0, x)))
+
+
+def vo_incomes(xs):
+    if len(xs) == 0:
+        raise VFail(["E:ComputationError", s_tok(vo_text("inequality", "need at least one income value"))])
+    for k, x in enumerate(xs):
+        vo_at(x, "incomes", k, "validate_non_negative")
+    return vo_ascending(xs)
+
+
+def opinion_inequality_model(fn, ins):
+    try:
+        if fn == "Opinion::new":
+            x = tok_f(ins[0])
+            return [f_tok(r_min(r_max(x, 0.0), 1.0))]            # clamp01, row 10's zero: max(-0, +0) = +0
+        if fn == "Opinion::to_json":
+            return [s_tok(v_json_f64(tok_f(ins[0])))]
+        if fn == "Opinion::from_json":
+            try:
+                return [f_tok(vo_opinion(tok_raw(ins[0])))]
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "deffuant_interaction":
+            o1, o2, th, mu = [tok_f(t) for t in ins]
+            vp_check(o1, "opinion1", "validate_finite")
+            vp_check(o2, "opinion2", "validate_finite")
+            vp_check(th, "threshold", "validate_non_negative")
+            vp_check(mu, "mu", "validate_finite")
+            if mu < 0.0 or mu > 0.5:
+                head = vo_text("opinion", "mu must be in [0, 0.5], got ")
+                raise VFail(["E:ComputationError", s_tok(head + display_f64(mu))])
+            diff = vp_finite_result(o2 - o1, "opinion difference")
+            if not math.fabs(diff) < th:
+                return [f_tok(o1), f_tok(o2)]
+            step = mu * diff
+            return [f_tok(o1 + step), f_tok(o2 - step)]
+        if fn == "echo_chamber_index":
+            xs, _ = vo_slice(ins)
+            if not xs:
+                raise VFail(["E:ComputationError", s_tok(vo_text("opinion", "need at least one opinion"))])
+            run = 0.0
+            for k, x in enumerate(xs):
+                vo_at(x, "opinions", k, "validate_unit")
+                run = run + x
+            count = float(len(xs))
+            centre = run / count
+            spread = r_sum([(x - centre) * (x - centre) for x in xs]) / count
+            return [f_tok(r_min(spread / 0.25, 1.0))]
+        if fn == "has_consensus":
+            xs, rest = vo_slice(ins)
+            eps = tok_f(rest[0])
+            vp_check(eps, "epsilon", "validate_positive")
+            for k, x in enumerate(xs):
+                vo_at(x, "opinions", k, "validate_finite")
+            if xs:
+                centre = vo_mean(xs)
+                return [f"i:{int(all(math.fabs(x - centre) < eps for x in xs))}"]
+            return ["i:1"]
+        if fn == "gini_coefficient":
+            ys = vo_incomes(vo_slice(ins)[0])
+            top = ys[-1]
+            if len(ys) == 1 or top == 0.0:
+                return [f_tok(0.0)]
+            shares = [y / top for y in ys]
+            total, weighted = 0.0, 0.0
+            for rank, y in enumerate(shares, start=1):
+                total = total + y
+                weighted = weighted + float(rank) * y
+            count = float(len(ys))
+            return [f_tok(r_max((2.0 * weighted) / (count * total) - (count + 1.0) / count, 0.0))]
+        if fn == "lorenz_curve":
+            ys = vo_incomes(vo_slice(ins)[0])
+            count = float(len(ys))
+            scale = ys[-1] if ys[-1] > 0.0 else 1.0
+            total = r_sum([y / scale for y in ys])
+            out = [f"v:{len(ys) + 1}", f_tok(0.0), f_tok(0.0)]
+            running = 0.0
+            for rank, y in enumerate(ys, start=1):
+                running = running + y / scale
+                pop = float(rank) / count
+                out += [f_tok(pop), f_tok(running / total if total > 0.0 else pop)]
+            return out
+    except VFail as f:
+        return f.toks
+    return None
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -1102,6 +1250,9 @@ def model(fn, ins, consts):
     ig_rows = influence_group_model(fn, ins)
     if ig_rows is not None:
         return ig_rows
+    oi_rows = opinion_inequality_model(fn, ins)
+    if oi_rows is not None:
+        return oi_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]
