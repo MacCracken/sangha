@@ -1664,6 +1664,52 @@ def vn_path(nc, lists, s, tgt):
     return None
 
 
+def vn_between(nc, lists, node):
+    """Betweenness from its definition's accumulation: for each source but the node, the shortest-path DAG level by
+    level (each node's predecessors the distinct nodes, in visiting order, that reach it a level down), path counts
+    summed down the levels, dependencies pushed back from a stack of the visit order; the node's dependencies summed
+    and divided by (n − 1)(n − 2). Every f64 operation is 1.1.0's, in its order, so the bits agree."""
+    if not node < nc:
+        vn_bound(node, nc)
+    vn_shape(nc, lists)
+    if nc < 3:
+        return 0.0
+    total = 0.0
+    for s in range(nc):
+        if s == node:
+            continue
+        level = {s: 0}
+        paths = {s: 1.0}
+        before = {s: []}
+        stack = []
+        frontier = [s]
+        while frontier:
+            nxt = []
+            for v in frontier:
+                stack.append(v)
+                for w, _ in lists[v]:
+                    if not w < nc:
+                        vn_bound(w, nc)
+                    if w not in level:
+                        level[w] = level[v] + 1
+                        paths[w] = 0.0
+                        before[w] = []
+                        nxt.append(w)
+                    if level[w] == level[v] + 1 and (not before[w] or before[w][-1] != v):
+                        paths[w] = paths[w] + paths[v]
+                        before[w].append(v)
+            frontier = nxt
+        owed = dict.fromkeys(stack, 0.0)
+        while stack:
+            w = stack.pop()
+            part = (1.0 + owed[w]) / paths[w]
+            for v in before[w]:
+                owed[v] = owed[v] + paths[v] * part
+        total = total + owed.get(node, 0.0)
+    ratio = total / (float(nc - 1) * float(nc - 2))
+    return vp_finite_result(ratio, "betweenness centrality")
+
+
 def vn_queries(nc, lists, kind, ins, at):
     out = []
     if kind in ("average_clustering_coefficient", "average_path_length"):
@@ -1699,6 +1745,8 @@ def vn_queries(nc, lists, kind, ins, at):
                     vn_bound(node, nc)
                 vn_shape(nc, lists)
                 out.append(f_tok(vn_cluster(nc, lists, node, owns)))
+            elif kind == "betweenness_centrality":
+                out.append(f_tok(vn_between(nc, lists, tok_i(ins[at + 1 + q]) % TWO64)))
             else:
                 s, tgt = tok_i(ins[at + 1 + 2 * q]) % TWO64, tok_i(ins[at + 2 + 2 * q]) % TWO64
                 way = vn_path(nc, lists, s, tgt)
@@ -1709,7 +1757,8 @@ def vn_queries(nc, lists, kind, ins, at):
 
 
 def paths_model(fn, ins):
-    kinds = ("clustering_coefficient", "average_clustering_coefficient", "shortest_path", "average_path_length")
+    kinds = ("clustering_coefficient", "average_clustering_coefficient", "shortest_path", "average_path_length",
+             "betweenness_centrality")
     kind, _, gen_fn = fn.partition("(")
     if kind not in kinds:
         return None

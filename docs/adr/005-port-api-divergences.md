@@ -222,3 +222,17 @@ refuse what 1.1.0 refuses, in its order:
 
 Where Rust's `vec!` aborts, the scratch refuses with `SNG_ERR_OUT_OF_MEMORY`. 1.1.0's `u128` path-length sums are two
 words with an unsigned carry, converted by `_sng_u128_f64` (ledger L6).
+
+**Amended 2026-12-03 (M3c part 2): `betweenness_centrality`.** `sng_betweenness_centrality(net, node)` returns the
+f64 in the value-form `Result`. It refuses as 1.1.0 does:
+- a node out of bounds, as a usize;
+- a shape mismatch;
+- nothing below 3 nodes (0.0, before any search);
+- a neighbour out of bounds that a search reaches: every other node's list is read, since each is a source; the
+  node's own only when another node lists it;
+- a result that is not finite: past about 2¹⁰²⁴ shortest paths, σ overflows and ∞ · 0 makes the dependencies NaN,
+  `betweenness centrality is not finite (overflow), got NaN`.
+
+1.1.0's `Vec<Vec<usize>>` of predecessors is one scratch block, each node's slice as long as its in-bound entries. A
+predecessor is a distinct node with an entry for it, so the slices are long enough. Where 1.1.0 aborts allocating
+them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.

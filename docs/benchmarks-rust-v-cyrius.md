@@ -44,6 +44,9 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       neighbour, which no later one can be (379 → 327 µs on the 500-node network). The path-length sums keep their
       u128 words in locals (75 → 62 µs). `shortest_path` writes into one caller buffer where 1.1.0 allocates a
       `Vec` per call.
+    - `betweenness_centrality_50` (M3c part 2, load 4, three pinned runs within 2.5 %) keeps each node's predecessors
+      in a slice of one scratch block. Absolute slice addresses measured 2.4 % faster in the cleanest of three
+      interleaved rounds, within the load's noise, so the simpler indexed form stays.
     - `network/density_100` now runs on its real input, `watts_strogatz(100, 4, 0.3)`. M3a timed it at 770 ns, load
       3.5, on the β = 0 lattice, which has the same 100 lists and 400 entries. `edge_count` steps a pointer through
       each list (M3a's review: 823 → 704 ns on its own).
@@ -66,7 +69,7 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `network/density_100` | 225 ns | A | 748 ns § | 3.3× |
 | `network/shortest_path_100` | 532 ns | B | 1.46 µs § | 2.7× |
 | `network/average_path_length_50` | 14.5 µs | A | 59.1 µs § | 4.1× |
-| `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
+| `network/betweenness_centrality_50` | 40.5 µs | B | 143 µs § | 3.5× |
 | `network/barabasi_albert_100_3` | 6.66 µs | A | 19.8 µs § | 3.0× |
 | `network/watts_strogatz_1000_10` | 112 µs | A | 275 µs § | 2.5× |
 | `opinion/deffuant_interaction` | 7.28 ns | A | 20 ns | 2.7× |

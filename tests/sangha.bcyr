@@ -757,6 +757,24 @@ fn bench_network_paths(): i64 {
     return 0;
 }
 
+# network/betweenness_centrality_50: betweenness_centrality(&watts_strogatz(50, 4, 0.3), 0), 10^4 times.
+fn bench_network_betweenness(): i64 {
+    var net: SngSocialNetwork;
+    _bn_sink = _bn_sink + sng_watts_strogatz(&net, 50, 4, 0.3);
+    var b = bench_new("network/betweenness_centrality_50");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 10000) {
+        var t, v = sng_betweenness_centrality(&net, 0);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 10000);
+    bench_report(b);
+    sng_network_drop(&net);
+    return 0;
+}
+
 # Cyrius-only (1.1.0 has no benchmark of these): building the 1,000-node, k = 10 lattice through add_edge (5,000
 # edges, every list grown from empty) and dropping it; the 100-node lattice written as JSON and read back (validated);
 # its degree distribution.
@@ -842,6 +860,7 @@ fn main(): i64 {
     bench_network_ws();
     bench_network_clustering();
     bench_network_paths();
+    bench_network_betweenness();
     bench_network_cyrius();
     if (_bn_sink == 1) { print("", 0); }
     return 0;

@@ -246,6 +246,22 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - The Rust twins, at load 3.4–4.0: `clustering_coefficient` 156 ns (Rust 36.8), `average_clustering_ba_500`
     310 µs (84.4), `shortest_path_100` 1.46 µs (532 ns), `average_path_length_50` 59.1 µs (14.5). Re-measured at the
     same load, M3b's are `barabasi_albert_100_3` 19.8 µs, `watts_strogatz_1000_10` 275 µs and `density_100` 748 ns.
+- M3c part 2, completing M3: `network`'s betweenness.
+  - `sng_betweenness_centrality` transcribes 1.1.0's Brandes accumulation: σ summed as predecessors are found,
+    dependencies pushed back farthest first, a parallel entry and a self-loop never a second predecessor. Each node's
+    predecessors are a slice of one scratch block, sized by its in-bound entries. It refuses in 1.1.0's order, and
+    refuses a result that is not finite (σ past about 2¹⁰²⁴ paths)
+    ([ADR-005](docs/adr/005-port-api-divergences.md) amended).
+  - The golden `network` module gains 109 rows, agreed by both models and replaying at 0 ulp on four targets: every
+    clustering network's nodes, and generated networks, among them the benchmark's input. validate.py accumulates
+    from a stack over the levels.
+  - network.rs's last 8 tests are ported, among them 1.1.0's malformed-network test, which needed every function: all
+    62, with both integration tests (196 of 425 in all). The port's own tests cover where a malformed list is read, a
+    chain of 1,030 diamonds whose 2¹⁰³⁰ paths overflow σ (1.1.0's message, `got NaN`), and the scratch refused.
+  - Betweenness is within 4.5 ulp of the exact Σ σ_st(v)/σ_st (22 of 494 outputs not correctly rounded, 1.1.0's
+    float accumulation; on the roadmap). The accuracy report covers 66 functions.
+  - The last network twin: `betweenness_centrality_50` 143 µs (Rust 40.5) at load 4. Absolute slice addresses
+    measured 2.4 % faster, within that load's noise, so the simpler form stays.
 
 ### Changed
 

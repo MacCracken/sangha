@@ -65,7 +65,8 @@ Modules (in tests/golden/modules.txt order):
   order: whole networks to 30 nodes, and `fingerprint(…)` rows (the edge count and 1.1.0's test fingerprint) to 10^4
   nodes. 1.1.0's three recorded Barabási-Albert fingerprints, read from its test text, must come out of the model.
   And (M3c part 1) clustering, transcribed with its two paths, `shortest_path` and `average_path_length` (B; the
-  paths A): 103 networks, each four ways, and `kind(generator)` rows on generated networks to 10^4 nodes.
+  paths A): 103 networks, each four ways, and `kind(generator)` rows on generated networks to 10^4 nodes; and (M3c
+  part 2) `betweenness_centrality` (B), Brandes transcribed, on the same networks and six generated ones.
 """
 import decimal
 import math
@@ -2637,6 +2638,65 @@ def net_average_path_length(t, net):
     return 0.0 if pairs == 0 else float(total) / float(pairs)
 
 
+BETWEENNESS_SNIPPETS = (
+    "if node >= n { return Err(node_out_of_bounds(node, n)); } network.check_shape()?; if n < 3 { return Ok(0.0); }",
+    "for &v in &order { dist[v] = UNREACHED; sigma[v] = 0.0; delta[v] = 0.0; predecessors[v].clear(); } order.clear(); "
+    "dist[s] = 0; sigma[s] = 1.0; queue.push_back(s);",
+    "if *slot == UNREACHED { *slot = next; queue.push_back(neighbor); } "
+    "if *slot == next && predecessors[neighbor].last() != Some(&current) { sigma[neighbor] += sigma[current]; "
+    "predecessors[neighbor].push(current); }",
+    "for &w in order.iter().rev() { let coefficient = (1.0 + delta[w]) / sigma[w]; for &pred in &predecessors[w] { "
+    "delta[pred] += sigma[pred] * coefficient; } } centrality += delta[node];",
+    "let norm = (n - 1) as f64 * (n - 2) as f64;",
+    'finite_result(centrality / norm, "betweenness centrality")',
+)
+
+
+def net_betweenness(t, net, node):
+    """`betweenness_centrality`: Brandes as 1.1.0 transcribes it, every f64 operation in its order."""
+    from collections import deque
+    n = net.node_count
+    if node >= n:
+        net_oob(t, node, n)
+    net_check_shape(t, net)
+    if n < 3:
+        return 0.0
+    dist = [None] * n
+    sigma = [0.0] * n
+    delta = [0.0] * n
+    preds = [[] for _ in range(n)]
+    order = []
+    centrality = 0.0
+    for s in range(n):
+        if s == node:
+            continue
+        for v in order:
+            dist[v], sigma[v], delta[v], preds[v] = None, 0.0, 0.0, []
+        order = []
+        dist[s], sigma[s] = 0, 1.0
+        queue = deque([s])
+        while queue:
+            cur = queue.popleft()
+            order.append(cur)
+            nxt = dist[cur] + 1
+            for nb, _ in net.edges[cur]:
+                if nb >= n:
+                    net_oob(t, nb, n)
+                if dist[nb] is None:
+                    dist[nb] = nxt
+                    queue.append(nb)
+                if dist[nb] == nxt and (not preds[nb] or preds[nb][-1] != cur):
+                    sigma[nb] += sigma[cur]
+                    preds[nb].append(cur)
+        for w in reversed(order):
+            coef = (1.0 + delta[w]) / sigma[w]
+            for pred in preds[w]:
+                delta[pred] += sigma[pred] * coef
+        centrality += delta[node]
+    norm = float(n - 1) * float(n - 2)
+    return finite_result(centrality / norm, "betweenness centrality", t)
+
+
 def paths_outs(t, net, kind, queries):
     """The outputs of one clustering or path row: per query its value or refusal."""
     outs = []
@@ -2644,6 +2704,8 @@ def paths_outs(t, net, kind, queries):
         try:
             if kind == "clustering_coefficient":
                 outs.append(g.f(net_clustering(t, net, q)))
+            elif kind == "betweenness_centrality":
+                outs.append(g.f(net_betweenness(t, net, q)))
             elif kind == "shortest_path":
                 p = net_shortest_path(t, net, q[0], q[1])
                 outs += [g.NONE] if p is None else [g.v(len(p))] + [g.i(x) for x in p]
@@ -2657,7 +2719,7 @@ def paths_outs(t, net, kind, queries):
 
 
 PATH_CLASS = {"clustering_coefficient": "B", "average_clustering_coefficient": "B", "shortest_path": "A",
-              "average_path_length": "B"}
+              "average_path_length": "B", "betweenness_centrality": "B"}
 
 
 def paths_queries(net, rng):
@@ -2687,7 +2749,8 @@ def paths_rows(m, t, net, rng, label):
             ("clustering_coefficient", [g.v(len(nodes))] + [g.i(i64(x)) for x in nodes], nodes),
             ("average_clustering_coefficient", [], [None]),
             ("shortest_path", [g.v(len(pairs))] + [g.i(i64(x)) for p in pairs for x in p], pairs),
-            ("average_path_length", [], [None])):
+            ("average_path_length", [], [None]),
+            ("betweenness_centrality", [g.v(len(nodes))] + [g.i(i64(x)) for x in nodes], nodes)):
         outs = paths_outs(t, net, kind, queries)
         m.row(kind, PATH_CLASS[kind], tk + ins, outs,
               text=f"{kind}({lab}, {len(queries)} queries) -> [{len(outs)} tokens] [{label}]")
@@ -2733,7 +2796,7 @@ def clustering_nets(t):
 
 
 def gen_paths(m, t, nets, rng):
-    for snippet in PATH_SNIPPETS:
+    for snippet in PATH_SNIPPETS + BETWEENNESS_SNIPPETS:
         rustsrc.require("network", snippet)
     chosen = [(label, net) for label, net in nets if not label.startswith("seeded")]
     seeded = [(label, net) for label, net in nets if label.startswith("seeded")]
@@ -2763,13 +2826,20 @@ def gen_paths(m, t, nets, rng):
         ("barabasi_albert_with_seed", (2000, 10, 7), ["average_clustering_coefficient", "clustering_coefficient"],
          [0, 1, 2, 10, 1999]),
         ("barabasi_albert_with_seed", (10000, 3, 42), ["shortest_path"], [(0, 9999), (9999, 5000), (17, 4242)]),
+        # Betweenness (M3c part 2): the benchmark's input, 1.1.0's tests' generators, a lattice, hubs and leaves.
+        ("watts_strogatz_with_seed", (50, 4, 0.3, 42), ["betweenness_centrality"], [0, 1, 17, 25, 49]),
+        ("watts_strogatz_with_seed", (20, 4, 0.0, 42), ["betweenness_centrality"], [0, 7]),
+        ("watts_strogatz_with_seed", (200, 6, 0.1, 7), ["betweenness_centrality"], [0, 199]),
+        ("barabasi_albert_with_seed", (100, 3, 42), ["betweenness_centrality"], [0, 1, 2, 3, 50, 99]),
+        ("barabasi_albert_with_seed", (60, 1, 5), ["betweenness_centrality"], [0, 1, 30, 59]),
+        ("barabasi_albert_with_seed", (120, 3, 9), ["betweenness_centrality"], [0, 119]),
     ]
     for gen_fn, args, kinds, queries in specs:
         net = gen_ws(t, *args) if gen_fn.startswith("watts") else gen_ba(t, *args)
         arg_toks = [g.i(args[0]), g.i(args[1])] + ([g.f(args[2]), g.i(args[3])] if gen_fn.startswith("watts")
                                                    else [g.i(args[2])])
         for kind in kinds:
-            if kind == "clustering_coefficient":
+            if kind in ("clustering_coefficient", "betweenness_centrality"):
                 q, ins = queries, [g.v(len(queries))] + [g.i(x) for x in queries]
             elif kind == "shortest_path":
                 q, ins = queries, [g.v(len(queries))] + [g.i(x) for p in queries for x in p]

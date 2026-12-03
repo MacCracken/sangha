@@ -1472,3 +1472,65 @@ M3b's three were re-measured in the same runs, about 8 % below their load-7 read
 The run before it failed one step: under wine, the scaffold's smoke test (`tests/sangha.tcyr`, two asserts) exited 0
 with no summary on stdout. Rerun alone it passed five times in five, so it reads as the emulator dropping output
 once. The full rerun is the one recorded.
+
+## 22. M3c part 2: betweenness, completing M3 (2026-12-03)
+
+**Brandes, transcribed.** `sng_betweenness_centrality` follows 1.1.0's order (P11):
+- from each source but the node, a breadth-first search sets each node's distance;
+- σ, an f64, is summed as each predecessor is found;
+- a predecessor is recorded unless it is already the last one: all of current's entries come together, so a parallel
+  entry finds current last, and a self-loop is one level short;
+- farthest first, each node passes (1 + δ(w)) / σ(w), times each predecessor's σ, back to its predecessors in their
+  order;
+- `centrality += delta[node]`;
+- the result is divided by (n − 1)(n − 2) and checked finite.
+
+The queue is the visiting order itself: appending is pushing, the head is popping, and reading it backwards is the
+accumulation. Rust's `order` holds the same nodes in the same order once each search ends. The predecessors are one
+scratch block. Each node's slice holds as many words as there are in-bound entries naming it, counted in one pass
+that skips entries out of bounds, so every refusal is still the search's, where 1.1.0 makes it.
+
+**Golden rows: 109 more in `network`** (3,892 in all), both models in agreement:
+- the 103 clustering networks, each with clustering's node queries;
+- six generated networks: the benchmark's WS(50, 4, 0.3) at nodes 0, 1, 17, 25 and 49, WS(20, 4, 0), WS(200, 6, 0.1),
+  BA(100, 3, 42), the tree BA(60, 1, 5), and BA(120, 3, 9).
+
+Its float operations must come in 1.1.0's order to give its bits, so validate.py differs in structure instead. It
+builds the levels with dictionaries, keeps each node's predecessors as it finds them, and pushes the dependencies
+back from a stack of the visit order. All 109 rows replay on four targets at 0 ulp.
+
+**Accuracy.** exact.py computes Σ σ_st(v)/σ_st over ordered pairs, over (n − 1)(n − 2), with integer path counts
+and rational dependencies on each node's distinct out-neighbours. It finds refusals as 1.1.0 does: every other node's
+list is read, and the node's own only when another node lists it. 22 of the 494 outputs are not correctly rounded, up
+to 4.5 ulp, from the f64 accumulation (roadmap).
+
+**Tests:** network.rs's last 8 tests are ported: the seven on betweenness, and 1.1.0's malformed-network test, which
+calls every function. All 62 of network.rs's tests and both integration tests are now ported (`tests/network.tcyr`,
+470 assertions). The port's own tests cover:
+- where a malformed list is read: never the node's own when nobody reaches it, nothing below 3 nodes;
+- a chain of 1,030 diamonds, 2¹⁰³⁰ shortest paths end to end, where σ overflows and ∞ · 0 makes the dependencies NaN:
+  refused with 1.1.0's `betweenness centrality is not finite (overflow), got NaN`, while 40 diamonds stay finite;
+- the scratch refused, then granted.
+
+**The twin and the review.** `betweenness_centrality_50` is 143 µs against Rust's 40.5 (3.5×), the lowest of three
+pinned runs at load 4, within 2.5 % of each other. An interleaved A/B tried absolute slice addresses and each node's
+slot computed once per entry: 2.4 % faster in the cleanest of three rounds, within the load's noise. The simpler form
+stays.
+
+**M3 is complete.** All 21 of network.rs's public items are mapped and all 62 of its tests ported. The `network`
+corpus holds 3,892 rows, and the eight twins are 2.5–4.2× Rust. M3's milestone-end review is next: the first-block
+slab ADR-008 left open, the twins re-measured together, and a soak of the paths and betweenness.
+
+**Gates:** all steps exit 0 in 258 s, at load 3–4:
+- the fifteen test files pass on four targets, with one parity summary line on all four (54,186 ok, 12 accepted);
+- coverage is 74 of 74 public functions;
+- surface parity (network 21 of 21), the ledgers (196 of 425 Rust tests; 12 upstream rows), the audit, the fuzz
+  harness under `--poison --bounds` and the probes pass.
+
+The run before it failed the PE step alone, and the same way as part 1's first run, more often:
+- three test files (`inequality`, `json`, `sort`, none changed in this part) exited 0 with nothing on stdout;
+- the parity harness's lines were lost too.
+
+The PE step rerun alone passed twice, 15 of 15 with the same parity summary, and the full rerun is the one recorded.
+wine drops a successful program's output intermittently. It has now happened in two of four gate runs, so a retry for
+PE's empty-output failures, or a look at the wineserver, is worth deciding on.

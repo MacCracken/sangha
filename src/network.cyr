@@ -1060,3 +1060,180 @@ fn sng_average_path_length(net: *SngSocialNetwork, err: *SngError = 0): Result {
     var mean: f64 = tf / pf;
     return Ok(load64(&mean));
 }
+
+# ── betweenness (M3c part 2) ──────────────────────────────────────────────────────────────
+# Brandes's dependency accumulation, as 1.1.0 transcribes it (P11): from every source but the node, a breadth-first
+# search records each node's distance, its number of shortest paths σ (an f64, summed in the order predecessors are
+# found) and its predecessors; then, farthest first, each node passes (1 + δ(w)) / σ(w) back to its predecessors in
+# their order. A predecessor is recorded once however many parallel entries lead to it (the last one recorded is the
+# current node), and a self-loop is never a predecessor (its distance is one short).
+#
+# 1.1.0's `Vec<Vec<usize>>` of predecessors is one block here: node w's predecessors are distinct nodes with an
+# entry for w, so w's slice holds as many words as there are in-bound entries naming w. Counting them sizes the block;
+# it reads no list a search would not, and an entry out of bounds is skipped there and refused, as 1.1.0 refuses it,
+# when a search reaches it. The queue is the visiting order itself: a node is appended when found, popped by advancing
+# the head, and read backwards for the accumulation.
+
+# `betweenness_centrality(network, node)`: the sum over sources s ≠ node of node's dependency δ_s(node), over
+# (n − 1)(n − 2): each unordered pair {s, t} counted from both ends, so the usual (n − 1)(n − 2)/2 normalisation. 0.0
+# for fewer than 3 nodes. Ok(the centrality), or Err(InvalidNetwork) for a node out of bounds (as a usize), then a
+# shape mismatch, then a neighbour out of bounds a search reaches; Err(ComputationError) when it is not finite
+# (`betweenness centrality is not finite (overflow), got NaN`: past about 2¹⁰²⁴ shortest paths);
+# Err(SNG_ERR_OUT_OF_MEMORY) when the scratch can't be had; Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+# O(n (n + E)).
+#must_use
+fn sng_betweenness_centrality(net: *SngSocialNetwork, node, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_betweenness_centrality needs a network"));
+    }
+    var n = net.node_count;
+    if (!(node >= 0 && node < n && net.edges.n == n)) {
+        if (_sng_uge(node, n) == 1) { return Err(_sng_node_out_of_bounds(node, n, err)); }
+        var c = _sng_net_check_shape(net, err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    if (n < 3) { return Ok(0); }
+    var table = net.edges.table;
+    # The block, in words: dist, σ, δ, the predecessor counts and the order (n each), the slices' starts (n + 1), and
+    # the slices (one word per in-bound entry).
+    var inbound = 0;
+    var i = 0;
+    while (i < n) {
+        var q = load64(table + i * 24);
+        var end = q + load64(table + i * 24 + 8) * 16;
+        while (q < end) {
+            var j = load64(q);
+            if (j >= 0 && j < n) { inbound = inbound + 1; }
+            q = q + 16;
+        }
+        i = i + 1;
+    }
+    var words = _sng_sz_add(_sng_sz_add(_sng_sz_mul(n, 6), 1), inbound);
+    var p, slot = _sng_scratch_take(_sng_sz_mul(words, 8));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var dist = p;
+    var sigma = p + n * 8;
+    var delta = p + n * 16;
+    var plen = p + n * 24;
+    var order = p + n * 32;
+    var start = p + n * 40;
+    var preds = start + (n + 1) * 8;
+    var zero: f64 = 0.0;
+    var zb = load64(&zero);
+    i = 0;
+    while (i < n) {
+        store64(dist + i * 8, _SNG_UNREACHED);
+        store64(sigma + i * 8, zb);
+        store64(delta + i * 8, zb);
+        store64(plen + i * 8, 0);
+        store64(start + i * 8, 0);
+        i = i + 1;
+    }
+    store64(start + n * 8, 0);
+    i = 0;
+    while (i < n) {
+        var q1 = load64(table + i * 24);
+        var end1 = q1 + load64(table + i * 24 + 8) * 16;
+        while (q1 < end1) {
+            var j1 = load64(q1);
+            if (j1 >= 0 && j1 < n) { store64(start + (j1 + 1) * 8, load64(start + (j1 + 1) * 8) + 1); }
+            q1 = q1 + 16;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        store64(start + (i + 1) * 8, load64(start + (i + 1) * 8) + load64(start + i * 8));
+        i = i + 1;
+    }
+    var one: f64 = 1.0;
+    var centrality: f64 = 0.0;
+    var olen = 0;
+    var s = 0;
+    while (s < n) {
+        if (s != node) {
+            # Reset only what the previous source touched.
+            var r = 0;
+            while (r < olen) {
+                var v = load64(order + r * 8);
+                store64(dist + v * 8, _SNG_UNREACHED);
+                store64(sigma + v * 8, zb);
+                store64(delta + v * 8, zb);
+                store64(plen + v * 8, 0);
+                r = r + 1;
+            }
+            store64(dist + s * 8, 0);
+            store64(sigma + s * 8, load64(&one));
+            store64(order, s);
+            olen = 1;
+            var head = 0;
+            while (head < olen) {
+                var current = load64(order + head * 8);
+                head = head + 1;
+                var next = load64(dist + current * 8) + 1;
+                var sc: f64 = load64(sigma + current * 8);
+                var q2 = load64(table + current * 24);
+                var end2 = q2 + load64(table + current * 24 + 8) * 16;
+                while (q2 < end2) {
+                    var nb = load64(q2);
+                    if (nb < 0 || nb >= n) {
+                        _sng_scratch_give(p, slot);
+                        return Err(_sng_node_out_of_bounds(nb, n, err));
+                    }
+                    var dn = load64(dist + nb * 8);
+                    if (dn == _SNG_UNREACHED) {
+                        dn = next;
+                        store64(dist + nb * 8, next);
+                        store64(order + olen * 8, nb);
+                        olen = olen + 1;
+                    }
+                    if (dn == next) {
+                        # All of current's entries for nb come now, so a parallel one finds current already last.
+                        var at = load64(start + nb * 8);
+                        var k = load64(plen + nb * 8);
+                        if (k == 0 || load64(preds + (at + k - 1) * 8) != current) {
+                            var sn: f64 = load64(sigma + nb * 8);
+                            var sum: f64 = sn + sc;
+                            store64(sigma + nb * 8, load64(&sum));
+                            store64(preds + (at + k) * 8, current);
+                            store64(plen + nb * 8, k + 1);
+                        }
+                    }
+                    q2 = q2 + 16;
+                }
+            }
+            # Back-propagation of the dependencies, farthest nodes first.
+            var b = olen - 1;
+            while (b >= 0) {
+                var w = load64(order + b * 8);
+                var dw: f64 = load64(delta + w * 8);
+                var sw: f64 = load64(sigma + w * 8);
+                var lifted: f64 = 1.0 + dw;
+                var coefficient: f64 = lifted / sw;
+                var pa = load64(start + w * 8);
+                var pk = load64(plen + w * 8);
+                var x = 0;
+                while (x < pk) {
+                    var pred = load64(preds + (pa + x) * 8);
+                    var sp: f64 = load64(sigma + pred * 8);
+                    var dp: f64 = load64(delta + pred * 8);
+                    var share: f64 = sp * coefficient;
+                    var nd: f64 = dp + share;
+                    store64(delta + pred * 8, load64(&nd));
+                    x = x + 1;
+                }
+                b = b - 1;
+            }
+            var dnode: f64 = load64(delta + node * 8);
+            centrality = centrality + dnode;
+        }
+        s = s + 1;
+    }
+    _sng_scratch_give(p, slot);
+    var n1: f64 = _sng_usize_f64(n - 1);
+    var n2: f64 = _sng_usize_f64(n - 2);
+    var norm: f64 = n1 * n2;
+    var bc: f64 = centrality / norm;
+    if (bc - bc != 0.0) { return Err(_sng_finite_result(bc, "betweenness centrality", err)); }
+    return Ok(load64(&bc));
+}

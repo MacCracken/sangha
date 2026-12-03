@@ -53,6 +53,9 @@ decision rather than a bug fix:
 - The accuracy report (M3c part 1) finds `network::average_clustering_coefficient` summing rounded coefficients:
   up to 91.5 ulp from the exact mean over Barabási-Albert(2000, 10, 7), 14 over Watts-Strogatz(100, 98, 1). Each
   coefficient alone is correctly rounded. Candidate: exact accumulation of the rationals, as for `mean`.
+- The accuracy report (M3c part 2) finds `network::betweenness_centrality`'s float accumulation (σ and δ summed in
+  binary64 over Brandes's order) up to 4.5 ulp from the exact Σ σ_st(v)/σ_st; 22 of 494 outputs are not correctly
+  rounded. Candidate: exact path counts (integers) and rational dependencies, or a compensated sum.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

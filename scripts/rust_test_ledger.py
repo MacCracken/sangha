@@ -36,16 +36,6 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
-    # network (M3a, M3b and M3c part 1 ported): betweenness's tests, and the malformed-network test that calls it,
-    # in M3c part 2.
-    ("src/network.rs", "test_malformed_network_errors_instead_of_panicking"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_star_center"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_leaf"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_line_middle"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_path_of_five"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_split_paths"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_ignores_parallel_edges_and_self_loops"): "M3c part 2",
-    ("src/network.rs", "test_betweenness_centrality_out_of_bounds"): "M3c part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")

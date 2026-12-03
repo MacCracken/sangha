@@ -634,6 +634,36 @@ def e_paths_net(fn, toks):
     return kind, nc, [[j for j, _ in lst] for lst in raw], at
 
 
+def e_betweenness(lists, node):
+    """The definition: Σ over ordered pairs (s, t) of other nodes of σ_st(node)/σ_st, over (n − 1)(n − 2), in exact
+    rationals, each node's out-neighbours taken once (parallel entries one edge, a self-loop on no shortest path)."""
+    n = len(lists)
+    outs = [list(dict.fromkeys(lst)) for lst in lists]
+    total = Fraction(0)
+    for s in range(n):
+        if s == node:
+            continue
+        hops, sigma, order = {s: 0}, {s: 1}, [s]
+        k = 0
+        while k < len(order):
+            v = order[k]
+            k += 1
+            for w in outs[v]:
+                if w not in hops:
+                    hops[w] = hops[v] + 1
+                    sigma[w] = 0
+                    order.append(w)
+                if hops[w] == hops[v] + 1:
+                    sigma[w] += sigma[v]
+        dep = {v: Fraction(0) for v in order}
+        for w in reversed(order):
+            for v in order:
+                if v in hops and w in outs[v] and hops[w] == hops[v] + 1:
+                    dep[v] += Fraction(sigma[v], sigma[w]) * (1 + dep[w])
+        total += dep.get(node, Fraction(0))
+    return total / ((n - 1) * (n - 2))
+
+
 def e_paths(fn, toks):
     """Each refused query gives no float, so the refusals are found as 1.1.0 finds them: a node out of bounds, a shape
     mismatch, a neighbour out of bounds where the computation reads it (the node's own list for one coefficient,
@@ -661,7 +691,21 @@ def e_paths(fn, toks):
     out = []
     for q in range(int(toks[at][2:])):
         node = int(toks[at + 1 + q][2:]) % 2 ** 64
-        if node < nc and shaped and all(j < nc for j in lists[node]):
+        if kind == "betweenness_centrality":
+            # Refused for a node out of bounds or a shape mismatch; below 3 nodes, 0 before any search; then for a
+            # neighbour out of bounds in a list some search reads: every other node's (each is a source), and the
+            # node's own when another node lists it.
+            if not (node < nc and shaped):
+                continue
+            if nc < 3:
+                out.append(Fraction(0))
+                continue
+            others_bad = any(j >= nc for v in range(nc) if v != node for j in lists[v])
+            own_read = any(node in lists[v] for v in range(nc) if v != node)
+            if others_bad or (own_read and any(j >= nc for j in lists[node])):
+                continue
+            out.append(e_betweenness(lists, node))
+        elif node < nc and shaped and all(j < nc for j in lists[node]):
             out.append(e_clustering(lists, node))
     return out
 
@@ -770,7 +814,8 @@ def models(root):
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",
-             "average_path_length": "Σ hops / pairs over the joined pairs i < j, exact"}
+             "average_path_length": "Σ hops / pairs over the joined pairs i < j, exact",
+             "betweenness_centrality": "Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact"}
     for kind, definition in paths.items():
         for suffix in ("", "(watts_strogatz_with_seed)", "(barabasi_albert_with_seed)"):
             table[kind + suffix] = (definition, lambda a, f=kind + suffix: e_paths(f, a))

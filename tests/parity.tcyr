@@ -1146,8 +1146,9 @@ fn _par_generator(fp, fl): i64 {
     return 1;
 }
 
-# The clustering or path query `kind` (0 clustering, 1 average clustering, 2 shortest path, 3 average path length) on
-# net, its queries from input at; appends each answer. 1, or −1 when a path passes the harness's buffer.
+# The clustering or path query `kind` (0 clustering, 1 average clustering, 2 shortest path, 3 average path length,
+# 4 betweenness) on net, its queries from input at; appends each answer. 1, or −1 when a path passes the harness's
+# buffer.
 fn _par_path_queries(net: *SngSocialNetwork, kind, at): i64 {
     var e: SngError;
     if (kind == 1) {
@@ -1166,6 +1167,9 @@ fn _par_path_queries(net: *SngSocialNetwork, kind, at): i64 {
         if (kind == 0) {
             var t0, v0 = sng_clustering_coefficient(net, _par_in(at + 1 + k), &e);
             _par_got_result(t0, v0, &e);
+        } elif (kind == 4) {
+            var t4, v4 = sng_betweenness_centrality(net, _par_in(at + 1 + k), &e);
+            _par_got_result(t4, v4, &e);
         } else {
             var t2, v2 = sng_shortest_path(net, _par_in(at + 1 + 2 * k), _par_in(at + 2 + 2 * k), &_par_words, 1024,
               &e);
@@ -1194,11 +1198,12 @@ fn _par_path_kind(np, nl): i64 {
     if (_par_eq(np, nl, "average_clustering_coefficient") == 1) { return 1; }
     if (_par_eq(np, nl, "shortest_path") == 1) { return 2; }
     if (_par_eq(np, nl, "average_path_length") == 1) { return 3; }
+    if (_par_eq(np, nl, "betweenness_centrality") == 1) { return 4; }
     return 0 - 1;
 }
 
-# A clustering or path row (M3c part 1): on the network written in its inputs, or `kind(generator)` on the network a
-# generator makes from its leading inputs. 0 when fp is no such row.
+# A clustering, path or betweenness row (M3c): on the network written in its inputs, or `kind(generator)` on the
+# network a generator makes from its leading inputs. 0 when fp is no such row.
 fn _par_paths(fp, fl): i64 {
     var cut = 0;
     while (cut < fl && load8(fp + cut) != 40) { cut = cut + 1; }

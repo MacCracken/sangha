@@ -1,8 +1,8 @@
-# network.tcyr — rust-old/src/network.rs's unit tests for what M3a and M3b port (the type, its methods, its JSON,
-# `density`, `degree_distribution` and the seeded generators), each naming the Rust test it carries; the paths' and
-# clustering's port in M3c. Then the port's own: a usize's bits (ADR-005 row 5), the shape check, the public adjacency,
-# the reader's order and forms, the generators' refusals and seeds, null pointers, refused allocations and soaks with
-# no heap growth.
+# network.tcyr — all 62 of rust-old/src/network.rs's unit tests and the 2 integration tests that call it (M3a, M3b,
+# M3c), each naming the Rust test it carries. Then the port's own: a usize's bits (ADR-005 row 5), the shape check, the
+# public adjacency, the reader's order and forms, the generators' refusals and seeds, where a malformed list is read,
+# the path buffer, the u128 conversion, betweenness's overflow, null pointers, refused allocations and soaks with no
+# heap growth.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -1584,6 +1584,264 @@ fn test_paths_refused_allocations() {
     return 0;
 }
 
+# The betweenness of node, or −99.0 on a refusal.
+fn tn_bc(net: *SngSocialNetwork, node): f64 {
+    var t, v = sng_betweenness_centrality(net, node);
+    var x: f64 = v;
+    if (is_ok(t) != 1) { x = 0.0 - 99.0; }
+    return x;
+}
+
+# A star: node 0 linked to 1 … n − 1.
+fn tn_star(out: *SngSocialNetwork, n): i64 {
+    var e = sng_network_new(out, n);
+    var i = 1;
+    while (e == SNG_ERR_NONE && i < n) {
+        e = sng_network_add_edge(out, 0, i, 1.0);
+        i = i + 1;
+    }
+    return e;
+}
+
+# A ring of n nodes.
+fn tn_ring(out: *SngSocialNetwork, n): i64 {
+    var e = sng_network_new(out, n);
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < n) {
+        e = sng_network_add_edge(out, i, (i + 1) % n, 1.0);
+        i = i + 1;
+    }
+    return e;
+}
+
+# rust src/network.rs: test_malformed_network_errors_instead_of_panicking
+fn test_malformed_network_errors_instead_of_panicking() {
+    test_group("malformed_network_errors_instead_of_panicking");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "0-1");
+    assert_eq(sng_adjacency_push(sng_network_edges(&net), 1, 9, 1.0), SNG_ERR_NONE, "a dangling neighbour, by hand");
+    assert(sng_network_validate(&net) != SNG_ERR_NONE, "validate");
+    var t1, v1 = sng_clustering_coefficient(&net, 1);
+    var t2, v2 = sng_average_clustering_coefficient(&net);
+    var buf[64];
+    var t3, v3 = sng_shortest_path(&net, 0, 2, &buf, 8);
+    var t4, v4 = sng_average_path_length(&net);
+    var t5, v5 = sng_betweenness_centrality(&net, 0);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1 && is_err_result(t3) == 1, "clustering, its mean, a path");
+    assert(is_err_result(t4) == 1 && is_err_result(t5) == 1, "the mean path length, betweenness");
+    sng_network_drop(&net);
+    var short: SngSocialNetwork;
+    assert_eq(sng_network_new(&short, 2), SNG_ERR_NONE, "two lists");
+    short.node_count = 3;                                  # fewer lists than nodes, as `edges.pop()` leaves them
+    var t6, v6 = sng_network_degree(&short, 2);
+    assert(is_err_result(t6) == 1, "degree");
+    assert(sng_network_add_edge(&short, 0, 2, 1.0) != SNG_ERR_NONE, "add_edge");
+    var t7, v7 = sng_clustering_coefficient(&short, 2);
+    var t8, v8 = sng_shortest_path(&short, 0, 2, &buf, 8);
+    assert(is_err_result(t7) == 1 && is_err_result(t8) == 1, "clustering, a path");
+    short.node_count = 2;
+    sng_network_drop(&short);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_star_center
+fn test_betweenness_centrality_star_center() {
+    test_group("betweenness_centrality_star_center");
+    var net: SngSocialNetwork;
+    assert_eq(tn_star(&net, 5), SNG_ERR_NONE, "a star of 5");
+    assert(tn_near(tn_bc(&net, 0), 1.0, 0.0000000001) == 1, "the centre: 1");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_leaf
+fn test_betweenness_centrality_leaf() {
+    test_group("betweenness_centrality_leaf");
+    var net: SngSocialNetwork;
+    assert_eq(tn_star(&net, 5), SNG_ERR_NONE, "a star of 5");
+    assert(tn_near(tn_bc(&net, 1), 0.0, 0.0000000001) == 1, "a leaf: 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_line_middle
+fn test_betweenness_centrality_line_middle() {
+    test_group("betweenness_centrality_line_middle");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0) + sng_network_add_edge(&net, 1, 2, 1.0), 0, "0-1-2");
+    assert(tn_near(tn_bc(&net, 1), 1.0, 0.0000000001) == 1, "the middle: 1");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_path_of_five
+fn test_betweenness_centrality_path_of_five() {
+    test_group("betweenness_centrality_path_of_five");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 5), SNG_ERR_NONE, "made");
+    var i = 0;
+    while (i < 4) {
+        assert_eq(sng_network_add_edge(&net, i, i + 1, 1.0), SNG_ERR_NONE, "a path edge");
+        i = i + 1;
+    }
+    var w1: f64 = 3.0 / 6.0;
+    var w2: f64 = 4.0 / 6.0;
+    assert(tn_near(tn_bc(&net, 1), w1, 0.000000000001) == 1, "node 1: 3 pairs of 6");
+    assert(tn_near(tn_bc(&net, 2), w2, 0.000000000001) == 1, "node 2: 4 pairs of 6");
+    assert(tn_near(tn_bc(&net, 0), 0.0, 0.000000000001) == 1, "an end: 0");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_split_paths
+fn test_betweenness_centrality_split_paths() {
+    test_group("betweenness_centrality_split_paths");
+    var net: SngSocialNetwork;
+    assert_eq(tn_ring(&net, 4), SNG_ERR_NONE, "a square");
+    var sixth: f64 = 0.5 / 3.0;
+    var all = 1;
+    var v = 0;
+    while (v < 4) {
+        if (tn_near(tn_bc(&net, v), sixth, 0.000000000001) != 1) { all = 0; }
+        v = v + 1;
+    }
+    assert(all == 1, "each corner half a pair: 1/6");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_ignores_parallel_edges_and_self_loops
+fn test_betweenness_ignores_parallel_edges_and_self_loops() {
+    test_group("betweenness_ignores_parallel_edges_and_self_loops");
+    var net: SngSocialNetwork;
+    assert_eq(tn_ring(&net, 4), SNG_ERR_NONE, "a square");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0) + sng_network_add_edge(&net, 2, 2, 1.0), 0,
+      "a parallel edge and a self-loop");
+    var sixth: f64 = 0.5 / 3.0;
+    var all = 1;
+    var v = 0;
+    while (v < 4) {
+        if (tn_near(tn_bc(&net, v), sixth, 0.000000000001) != 1) { all = 0; }
+        v = v + 1;
+    }
+    assert(all == 1, "still 1/6 (1.1.0's review: was 2/9)");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_betweenness_centrality_out_of_bounds
+fn test_betweenness_centrality_out_of_bounds() {
+    test_group("betweenness_centrality_out_of_bounds");
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 3), SNG_ERR_NONE, "made");
+    var t, v = sng_betweenness_centrality(&net, 5);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "refused");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# The port's own: betweenness's refusals in 1.1.0's order, and where a neighbour out of bounds is read: every other
+# node is a source, the node's own list only when another node reaches it; below 3 nodes nothing is searched.
+fn test_betweenness_malformed() {
+    test_group("betweenness_malformed");
+    var net: SngSocialNetwork;
+    var e: SngError;
+    assert_eq(sng_network_new(&net, 4), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0) + sng_network_add_edge(&net, 1, 2, 1.0), 0, "0-1-2, 3 apart");
+    assert_eq(sng_adjacency_push(sng_network_edges(&net), 3, 8, 1.0), SNG_ERR_NONE, "3 lists node 8");
+    var t, v = sng_betweenness_centrality(&net, 3);
+    assert(is_ok(t) == 1, "nobody reaches 3, so its list is never read");
+    var t2, v2 = sng_betweenness_centrality(&net, 1, &e);
+    assert(is_err_result(t2) == 1 && tn_msg(&e, "invalid network: node index 8 out of bounds for 4 nodes") == 1,
+      "3 is a source for node 1");
+    var t3, v3 = sng_betweenness_centrality(&net, 0 - 1, &e);
+    assert(is_err_result(t3) == 1 &&
+      tn_msg(&e, "invalid network: node index 18446744073709551615 out of bounds for 4 nodes") == 1, "usize::MAX");
+    net.node_count = 5;
+    var t4, v4 = sng_betweenness_centrality(&net, 1, &e);
+    assert(is_err_result(t4) == 1 && tn_msg(&e, "invalid network: edges length 4 != node_count 5") == 1, "the shape");
+    net.node_count = 4;
+    sng_network_drop(&net);
+    var two: SngSocialNetwork;
+    assert_eq(sng_network_new(&two, 2), SNG_ERR_NONE, "two nodes");
+    assert_eq(sng_adjacency_push(sng_network_edges(&two), 0, 7, 1.0), SNG_ERR_NONE, "a dangling neighbour");
+    var t5, v5 = sng_betweenness_centrality(&two, 1);
+    var zero: f64 = 0.0;
+    var z: f64 = v5;
+    assert(is_ok(t5) == 1 && z == zero, "below 3 nodes: 0, nothing searched");
+    sng_network_drop(&two);
+    var t6, v6 = sng_betweenness_centrality(0, 0, &e);
+    assert(is_err_result(t6) == 1 && v6 == SNG_ERR_COMPUTATION_ERROR, "a null network");
+    return 0;
+}
+
+# The port's own: past 2^1024 shortest paths σ overflows, as 1.1.0 documents. A chain of 1,030 diamonds has 2^1030
+# shortest paths end to end; ∞ · 0 makes the dependencies NaN, and the result is refused.
+fn test_betweenness_overflow() {
+    test_group("betweenness_overflow");
+    var net: SngSocialNetwork;
+    var layers = 1030;
+    assert_eq(sng_network_new(&net, 3 * layers + 1), SNG_ERR_NONE, "made");
+    var e = 0;
+    var i = 1;
+    while (i <= layers) {
+        var hub = 3 * (i - 1);
+        e = e + sng_network_add_edge(&net, hub, 3 * i - 2, 1.0) + sng_network_add_edge(&net, hub, 3 * i - 1, 1.0);
+        e = e + sng_network_add_edge(&net, 3 * i - 2, 3 * i, 1.0) + sng_network_add_edge(&net, 3 * i - 1, 3 * i, 1.0);
+        i = i + 1;
+    }
+    assert_eq(e, 0, "1,030 diamonds in a chain");
+    var err: SngError;
+    var t, v = sng_betweenness_centrality(&net, 3 * 515, &err);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "refused");
+    assert(tn_msg(&err, "computation error: betweenness centrality is not finite (overflow), got NaN") == 1,
+      "1.1.0's message");
+    sng_network_drop(&net);
+    var small: SngSocialNetwork;
+    assert_eq(sng_network_new(&small, 3 * 40 + 1), SNG_ERR_NONE, "made");
+    i = 1;
+    while (i <= 40) {
+        var h = 3 * (i - 1);
+        e = e + sng_network_add_edge(&small, h, 3 * i - 2, 1.0) + sng_network_add_edge(&small, h, 3 * i - 1, 1.0);
+        e = e + sng_network_add_edge(&small, 3 * i - 2, 3 * i, 1.0);
+        e = e + sng_network_add_edge(&small, 3 * i - 1, 3 * i, 1.0);
+        i = i + 1;
+    }
+    var t2, v2 = sng_betweenness_centrality(&small, 60);
+    var x: f64 = v2;
+    var zero: f64 = 0.0;
+    assert(is_ok(t2) == 1 && x > zero, "40 diamonds: finite");
+    sng_network_drop(&small);
+    return 0;
+}
+
+# The port's own: betweenness's scratch refused (SNG_ERR_OUT_OF_MEMORY, the pool free), then granted.
+fn test_betweenness_refused_allocation() {
+    test_group("betweenness_refused_allocation");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 600, 3, 7), SNG_ERR_NONE, "made");
+    var e: SngError;
+    var k = 0;
+    var done = 0;
+    var clean = 1;
+    while (done == 0 && k < 10) {
+        _sng_alloc_fail_after(k);
+        var t, v = sng_betweenness_centrality(&net, 0, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (is_ok(t) == 1) {
+            done = 1;
+        } elif (v != SNG_ERR_OUT_OF_MEMORY || _sng_scratch_claimed() != 0) {
+            clean = 0;
+        }
+        k = k + 1;
+    }
+    assert(clean == 1 && done == 1, "refused cleanly, then granted");
+    sng_network_drop(&net);
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1660,6 +1918,17 @@ fn main() {
     test_shortest_path_buffer();
     test_u128_to_f64();
     test_paths_refused_allocations();
+    test_malformed_network_errors_instead_of_panicking();
+    test_betweenness_centrality_star_center();
+    test_betweenness_centrality_leaf();
+    test_betweenness_centrality_line_middle();
+    test_betweenness_centrality_path_of_five();
+    test_betweenness_centrality_split_paths();
+    test_betweenness_ignores_parallel_edges_and_self_loops();
+    test_betweenness_centrality_out_of_bounds();
+    test_betweenness_malformed();
+    test_betweenness_overflow();
+    test_betweenness_refused_allocation();
     return assert_summary();
 }
 

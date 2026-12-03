@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**63 functions, 40,079 rows, 150,384 float outputs; 126,508 correctly rounded, 23,876 not.**
+**66 functions, 40,173 rows, 150,878 float outputs; 126,980 correctly rounded, 23,898 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -71,22 +71,25 @@ validate.py checks each of them against the Rust text.
 | `network` | `watts_strogatz` | A | weight 1 on each of the n·k/2 edges, both ends | 3 | 560 | 560 | 0 | 0.000 | network.tsv:3210 [0] |
 | `network` | `barabasi_albert_with_seed` | A | weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends | 53 | 5,444 | 5,444 | 0 | 0.000 | network.tsv:3266 [0] |
 | `network` | `barabasi_albert` | A | weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends | 2 | 326 | 326 | 0 | 0.000 | network.tsv:3319 [0] |
-| `network` | `clustering_coefficient` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 91 | 476 | 476 | 0 | 0.495 | network.tsv:3679 [0] |
-| `network` | `average_clustering_coefficient` | B | the mean of every node's coefficient, exact | 88 | 88 | 72 | 0 | 5.546 | network.tsv:3680 |
-| `network` | `average_path_length` | B | Σ hops / pairs over the joined pairs i < j, exact | 88 | 88 | 88 | 0 | 0.476 | network.tsv:3670 |
-| `network` | `clustering_coefficient(watts_strogatz_with_seed)` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 2 | 7 | 7 | 0 | 0.498 | network.tsv:3776 [0] |
-| `network` | `average_clustering_coefficient(watts_strogatz_with_seed)` | B | the mean of every node's coefficient, exact | 5 | 5 | 1 | 0 | 14.056 | network.tsv:3777 |
-| `network` | `average_path_length(watts_strogatz_with_seed)` | B | Σ hops / pairs over the joined pairs i < j, exact | 4 | 4 | 4 | 0 | 0.491 | network.tsv:3770 |
-| `network` | `average_clustering_coefficient(barabasi_albert_with_seed)` | B | the mean of every node's coefficient, exact | 4 | 4 | 1 | 0 | 91.501 | network.tsv:3786 |
-| `network` | `clustering_coefficient(barabasi_albert_with_seed)` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 2 | 12 | 12 | 0 | 0.477 | network.tsv:3787 [0] |
-| `network` | `average_path_length(barabasi_albert_with_seed)` | B | Σ hops / pairs over the joined pairs i < j, exact | 2 | 2 | 2 | 0 | 0.177 | network.tsv:3782 |
+| `network` | `clustering_coefficient` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 91 | 476 | 476 | 0 | 0.495 | network.tsv:3760 [0] |
+| `network` | `average_clustering_coefficient` | B | the mean of every node's coefficient, exact | 88 | 88 | 72 | 0 | 5.546 | network.tsv:3761 |
+| `network` | `average_path_length` | B | Σ hops / pairs over the joined pairs i < j, exact | 88 | 88 | 88 | 0 | 0.476 | network.tsv:3748 |
+| `network` | `betweenness_centrality` | B | Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact | 88 | 473 | 462 | 0 | 1.431 | network.tsv:3554 [0] |
+| `network` | `clustering_coefficient(watts_strogatz_with_seed)` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 2 | 7 | 7 | 0 | 0.498 | network.tsv:3879 [0] |
+| `network` | `average_clustering_coefficient(watts_strogatz_with_seed)` | B | the mean of every node's coefficient, exact | 5 | 5 | 1 | 0 | 14.056 | network.tsv:3880 |
+| `network` | `average_path_length(watts_strogatz_with_seed)` | B | Σ hops / pairs over the joined pairs i < j, exact | 4 | 4 | 4 | 0 | 0.491 | network.tsv:3873 |
+| `network` | `average_clustering_coefficient(barabasi_albert_with_seed)` | B | the mean of every node's coefficient, exact | 4 | 4 | 1 | 0 | 91.501 | network.tsv:3889 |
+| `network` | `clustering_coefficient(barabasi_albert_with_seed)` | B | the linked fraction of the k(k−1)/2 neighbour pairs, exact | 2 | 12 | 12 | 0 | 0.477 | network.tsv:3890 [0] |
+| `network` | `average_path_length(barabasi_albert_with_seed)` | B | Σ hops / pairs over the joined pairs i < j, exact | 2 | 2 | 2 | 0 | 0.177 | network.tsv:3885 |
+| `network` | `betweenness_centrality(watts_strogatz_with_seed)` | B | Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact | 3 | 9 | 3 | 0 | 4.462 | network.tsv:3894 [0] |
+| `network` | `betweenness_centrality(barabasi_albert_with_seed)` | B | Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact | 3 | 12 | 7 | 0 | 2.200 | network.tsv:3895 [1] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-23,849 outputs, the 40 farthest first.
+23,871 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
@@ -117,7 +120,7 @@ golden value unless it is listed below with distance ∞.
 | 168.041 | population.tsv:1073 [1] | sir_step(0.99, 0.01, 0.0, 0.5, 100.0, 0.01) -> 0.9899505, 4.950000000000093e-5, 0.01 |
 | 130.640 | opinion.tsv:1922 | echo_chamber_index([1000], 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, ... |
 | 96.889 | population.tsv:536 | logistic_growth(662.9049562068315, 1.2570496050198385, 660.4073007937702) -> -3.1515509... |
-| 91.501 | network.tsv:3786 | average_clustering_coefficient(barabasi_albert_with_seed(2000, 10, 7), 1 queries) -> 0.... |
+| 91.501 | network.tsv:3889 | average_clustering_coefficient(barabasi_albert_with_seed(2000, 10, 7), 1 queries) -> 0.... |
 | 74.449 | population.tsv:1539 [1] | sir_step(0.29613308960601015, 0.464035833820999, 0.47568098910064305, 0.191223711533378... |
 | 58.080 | population.tsv:1630 [0] | sir_step(0.1294595441070271, 0.13422178330042406, 0.057767871707099794, 1.4458999568402... |
 | 52.861 | population.tsv:766 | logistic_growth(759.1503614671096, 2.700977353564275, 764.5319924288618) -> 14.43334510... |

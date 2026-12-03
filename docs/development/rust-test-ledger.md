@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 188 ported; 8 at M3c part 2, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 196 ported; 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -20,12 +20,12 @@
 | `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
-| `src/network.rs` | 62 | 54 | 0 | 8 (M3c part 2) |
+| `src/network.rs` | 62 | 62 | 0 | — |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
 | `tests/integration.rs` | 14 | 7 | 0 | 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **188** | **0** | |
+| **Total** | **425** | **196** | **0** | |
 
 ## Where each is ported
 
@@ -130,6 +130,13 @@
 | `src/network.rs` `test_barabasi_albert_node_count` | `tests/network.tcyr` `test_barabasi_albert_node_count` |
 | `src/network.rs` `test_barabasi_albert_power_law` | `tests/network.tcyr` `test_barabasi_albert_power_law` |
 | `src/network.rs` `test_barabasi_albert_seeded_output_unchanged_from_1_0` | `tests/network.tcyr` `test_barabasi_albert_seeded_output_unchanged_from_1_0` |
+| `src/network.rs` `test_betweenness_centrality_leaf` | `tests/network.tcyr` `test_betweenness_centrality_leaf` |
+| `src/network.rs` `test_betweenness_centrality_line_middle` | `tests/network.tcyr` `test_betweenness_centrality_line_middle` |
+| `src/network.rs` `test_betweenness_centrality_out_of_bounds` | `tests/network.tcyr` `test_betweenness_centrality_out_of_bounds` |
+| `src/network.rs` `test_betweenness_centrality_path_of_five` | `tests/network.tcyr` `test_betweenness_centrality_path_of_five` |
+| `src/network.rs` `test_betweenness_centrality_split_paths` | `tests/network.tcyr` `test_betweenness_centrality_split_paths` |
+| `src/network.rs` `test_betweenness_centrality_star_center` | `tests/network.tcyr` `test_betweenness_centrality_star_center` |
+| `src/network.rs` `test_betweenness_ignores_parallel_edges_and_self_loops` | `tests/network.tcyr` `test_betweenness_ignores_parallel_edges_and_self_loops` |
 | `src/network.rs` `test_clustering_coefficient_complete` | `tests/network.tcyr` `test_clustering_coefficient_complete` |
 | `src/network.rs` `test_clustering_coefficient_isolated` | `tests/network.tcyr` `test_clustering_coefficient_isolated` |
 | `src/network.rs` `test_clustering_coefficient_out_of_bounds` | `tests/network.tcyr` `test_clustering_coefficient_out_of_bounds` |
@@ -146,6 +153,7 @@
 | `src/network.rs` `test_dunbar_layers` | `tests/network.tcyr` `test_dunbar_layers` |
 | `src/network.rs` `test_empty_network` | `tests/network.tcyr` `test_empty_network` |
 | `src/network.rs` `test_huge_generators_are_error_not_panic` | `tests/network.tcyr` `test_huge_generators_are_error_not_panic` |
+| `src/network.rs` `test_malformed_network_errors_instead_of_panicking` | `tests/network.tcyr` `test_malformed_network_errors_instead_of_panicking` |
 | `src/network.rs` `test_network_deserialize_rejects_malformed` | `tests/network.tcyr` `test_network_deserialize_rejects_malformed` |
 | `src/network.rs` `test_network_serde_roundtrip` | `tests/network.tcyr` `test_network_serde_roundtrip` |
 | `src/network.rs` `test_self_loop_edge_count` | `tests/network.tcyr` `test_self_loop_edge_count` |
