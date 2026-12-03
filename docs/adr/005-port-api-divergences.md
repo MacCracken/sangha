@@ -271,3 +271,22 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   1.1.0's `try_reserve_exact(n.saturating_add(1))`, are pool scratch. They are refused as 1.1.0 refuses them, with
   `jury_size {n} is too large` (error form 11): at once when (n + 1) · 8 passes isize::MAX, and otherwise when the
   pool can't have them.
+
+**Amended 2026-12-03 (M4b part 1): the public goods game and the auctions.**
+- **Plain structs.** `PublicGoodsGame { player_count, multiplier, endowment }` and `AuctionResult { winner, price }`
+  hold no vector. Each is a struct in the caller's storage, filled by `_new` (the game's checks, in 1.1.0's order) and
+  written as serde JSON; plain structs are compared field by field (row 12). A function takes a game by pointer and
+  runs its `validate()` first, as 1.1.0 does, so a game whose fields were edited is refused.
+- **Row 4.** `PublicGoodsOutcome` is `SngPublicGoodsOutcome { payoffs, count, total_contribution }`, its payoffs owned
+  by the counted allocator, as `VoteResult`'s scores are. `public_goods_round` fills one.
+- **Row 3.** `free_rider_equilibrium` and `social_optimum` return 1.1.0's `Vec<f64>` into a caller buffer `(out, cap)`
+  as Ok(player_count). A null out asks for the length alone, as `degree_distribution`'s does. 1.1.0 builds the vector
+  with `try_filled_vec`, so a count whose words pass isize::MAX is refused first, with its `cannot allocate {n}
+  elements`. A shorter cap is `SNG_ERR_BUFFER_TOO_SMALL`, with nothing written.
+- **Enums.** `AuctionType` is `SNG_AUCTION_TYPE_FIRST_PRICE` (0) and `_SECOND_PRICE` (1), append-only, with
+  `SNG_AUCTION_TYPE_COUNT`. A word that is neither is refused first, as a null pointer is.
+- **Messages.** `contributions[{i}] = {c} exceeds endowment {e}` holds two f64s, so error form 12 is a typed
+  template: `{u}` takes the record's usize, `{f}` and `{g}` its two f64s, each in Rust's Display. Later modules'
+  messages with f64s use it too.
+- **Row 15.** `PublicGoodsGame`'s reader runs `new`'s checks on what serde's derive reads, and refuses with their code
+  and message before it looks at the trailing text, as the network's does.

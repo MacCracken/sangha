@@ -66,6 +66,10 @@ decision rather than a bug fix:
     grows with n, and `exp` turns an absolute error in a logarithm into a relative one: about 3 ulp up to n = 5, 59 at
     25, 924 at 101 and 5.9·10⁵ at 5000, with 155 of 522 outputs correctly rounded. Candidate: the terms by the
     recurrence C(n, k + 1) = C(n, k)·(n − k)/(k + 1) with a compensated sum, or a regularized incomplete beta function.
+- The accuracy report (M4b part 1) finds `coordination::public_goods_round` within 2.9 ulp of the exact payoffs
+  (e − cᵢ) + m·Σc/n, with 825 of 1,352 outputs correctly rounded. There are three roundings: the pool's running sum,
+  the share's product and quotient, and the payoff's subtraction and addition. Candidate: exact accumulation, as for
+  `mean`.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

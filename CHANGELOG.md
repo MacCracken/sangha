@@ -318,6 +318,35 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     harness runs `AggregationMethod`'s reader.
   - The Rust twins at load 4: `jury_theorem_101` 8.33 µs (Rust 889 ns, its 103 correctly rounded `ln` and 51 `exp`
     are 8.2 µs), `wisdom_median_1001` 12.0 µs (2.47 µs) and `wisdom_trimmed_mean_1001` 35.1 µs (4.51 µs).
+- M4b part 1: `coordination`'s public goods game and auctions.
+  - `src/coordination.cyr` has five types:
+    - `SngPublicGoodsGame`, with `_new`, `_validate` and serde JSON. Its reader validates through `new` before it
+      checks the trailing text (ADR-005 row 15).
+    - `SngPublicGoodsOutcome`, a record whose payoffs the counted allocator owns (`_new`, `_drop`, `_clone`, `_eq`,
+      JSON).
+    - `SngAuctionType`, an append-only enum with its name and JSON.
+    - `SngAuctionResult`, with `_new` and JSON.
+  - It also has the functions:
+    - `sng_public_goods_round`, which fills an outcome;
+    - `sng_free_rider_equilibrium` and `sng_social_optimum`, into a caller buffer, a null `out` asking the length
+      (ADR-005 amended). A player count whose words pass isize::MAX is 1.1.0's own `cannot allocate {n} elements`;
+    - `sng_sealed_bid_auction` and `sng_mechanism_efficiency`.
+  - Error form 12, a typed template, renders `contributions[{i}] = {c} exceeds endowment {e}` with the f64s in Rust's
+    Display.
+  - Golden `coordination`, 780 rows agreed by both models, replays on four targets. 3 rows are accepted by
+    ADR-005 row 5 (a usize of 2⁶³ or more in a document). The rows cover:
+    - every check's edges and its order;
+    - edited games;
+    - the excess tolerance's last accepted double and the next;
+    - MPCR one ulp either side of 1;
+    - ties and signed zeros in the auctions;
+    - the five types' JSON, the validating reader's tails among them.
+
+    `public_goods_round` is within 2.9 ulp of its exact payoffs (roadmap).
+  - 31 of coordination.rs's tests and `test_public_goods_social_dilemma` are ported (275 of 425 in all), with the
+    port's own: messages and their order, the buffers, the JSON forms, every allocation refused and a soak. The fuzz
+    harness runs the four new readers.
+  - The Rust twins at load 3.6: `public_goods_100` 792 ns (Rust 172 ns) and `auction_100` 557 ns (179 ns).
 
 ### Changed
 
@@ -325,6 +354,12 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M4b part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
+  - the contribution and bid loops step a pointer;
+  - a contribution's two checks are one test, 0 ≤ c ≤ hi. hi is the excess limit, or `f64::MAX` when the limit
+    overflows, so NaN, ±inf, a negative and an excess all fail it, and then 1.1.0's chain names the failure.
+
+  `public_goods_round` on 100 players went from 1.00 to 0.77 µs, and the 100-bid auction from 590 to 563 ns.
 - M4a part 2's review, against the plain forms (a full sort; a select, then the `f64::max` fold), interleaved and
   pinned, three runs each, every golden row unchanged:
   - the wisdom of crowds copies the estimates as total-order keys in one pass, and maps back only what it returns;

@@ -75,6 +75,13 @@ Modules (in tests/golden/modules.txt order):
   crowds, the trimmed mean summed in ascending total order (P12a); `jury_theorem` (C), the log-space sum transcribed
   with MPFR's `ln` and `exp`, over a grid of p and jury sizes, both sides of every check and the usizes no machine can
   allocate; and `AggregationMethod`'s JSON (A).
+- coordination: src/coordination.rs (M4b part 1): `PublicGoodsGame` (A: `new`, `validate` and its validating JSON,
+  checked before the trailing text), `public_goods_round` (B: the payoffs and the total; the excess message with the
+  contribution and the endowment in Rust's Display), `free_rider_equilibrium` and `social_optimum` (A, either side of
+  MPCR = 1, player counts to 1,000 and past isize::MAX's words), `sealed_bid_auction` (A, each `AuctionType` an `e:`
+  token), `mechanism_efficiency` (B), and `PublicGoodsOutcome`, `AuctionType` and `AuctionResult` with their JSON (A).
+  A game is `i:player_count f:multiplier f:endowment`, edited ones among them; an outcome `v:n`, the payoffs, then
+  the total; an auction result `i:winner f:price`.
 """
 import decimal
 import math
@@ -3437,10 +3444,337 @@ def gen_wisdom_jury(m, t, row):
             f"jury_theorem({p!r}, {n})")
 
 
+# ── coordination (rust-old/src/coordination.rs, M4b part 1): the public goods game and the auctions ──
+
+COORD_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Serialize)] #[non_exhaustive] pub struct PublicGoodsGame { pub player_count: "
+    "usize, pub multiplier: f64, pub endowment: f64, }",
+    "#[derive(Deserialize)] struct Raw { player_count: usize, multiplier: f64, endowment: f64, } let raw = "
+    "Raw::deserialize(deserializer)?; PublicGoodsGame::new(raw.player_count, raw.multiplier, raw.endowment) "
+    ".map_err(serde::de::Error::custom)",
+    'pub fn new(player_count: usize, multiplier: f64, endowment: f64) -> Result<Self> { if player_count == 0 { '
+    'return Err(SanghaError::ComputationError( "player_count must be > 0".into(), )); } validate_finite(multiplier, '
+    '"multiplier")?; if multiplier <= 1.0 { return Err(SanghaError::ComputationError( "multiplier must be > 1.0 for '
+    'a social dilemma".into(), )); } validate_positive(endowment, "endowment")?;',
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct PublicGoodsOutcome { pub "
+    "payoffs: Vec<f64>, pub total_contribution: f64, }",
+    "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[non_exhaustive] pub enum AuctionType { "
+    "FirstPrice, SecondPrice, }",
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct AuctionResult { pub "
+    "winner: usize, pub price: f64, }",
+    'game.validate()?; if contributions.len() != game.player_count { return Err(SanghaError::ComputationError(format!( '
+    '"contributions length {} != player_count {}", contributions.len(), game.player_count ))); } let n = '
+    'game.player_count as f64; let mut total = 0.0; for (i, &c) in contributions.iter().enumerate() { '
+    'validate_non_negative_at(c, "contributions", i)?; if c > game.endowment * (1.0 + 1e-9) + 1e-15 { return '
+    'Err(SanghaError::ComputationError(format!( "contributions[{i}] = {c} exceeds endowment {}", game.endowment ))); } '
+    'total += c; } let public_share = finite_result(game.multiplier * total / n, "public share")?; let payoffs: '
+    'Vec<f64> = contributions .iter() .map(|&c| (game.endowment - c) + public_share) .collect(); '
+    'Ok(PublicGoodsOutcome::new(payoffs, total))',
+    "game.validate()?; let mpcr = game.multiplier / game.player_count as f64; if mpcr >= 1.0 { "
+    "try_filled_vec(game.endowment, game.player_count) } else { try_filled_vec(0.0, game.player_count) }",
+    "game.validate()?; try_filled_vec(game.endowment, game.player_count)",
+    'if bids.is_empty() { return Err(SanghaError::ComputationError("no bids provided".into())); } for (i, &b) in '
+    'bids.iter().enumerate() { validate_non_negative_at(b, "bids", i)?; } let mut winner = 0; let mut highest = '
+    'bids[0]; let mut second_highest = 0.0_f64; for (i, &b) in bids.iter().enumerate().skip(1) { if b > highest { '
+    'second_highest = highest; highest = b; winner = i; } else if b > second_highest { second_highest = b; } } let '
+    'price = match auction_type { AuctionType::FirstPrice => highest, AuctionType::SecondPrice => second_highest, };',
+    'validate_finite(actual_welfare, "actual_welfare")?; validate_positive(optimal_welfare, "optimal_welfare")?; '
+    'Ok((actual_welfare / optimal_welfare).clamp(0.0, 1.0))',
+)
+
+
+def auction_variants():
+    """AuctionType's variants, read from coordination.rs, in declaration order."""
+    body = rustsrc.require("coordination", COORD_SNIPPETS[4])
+    return re.findall(r"\b([A-Z][A-Za-z]+),", body.split("{", 1)[1])
+
+
+def pgg_check(t, pc, m, e):
+    """PublicGoodsGame::new's (and validate's) checks, in order."""
+    if pc == 0:
+        fail("player_count must be > 0")
+    v_finite(m, "multiplier", t)
+    if m <= 1.0:
+        fail("multiplier must be > 1.0 for a social dilemma")
+    v_positive(e, "endowment", t)
+
+
+def coord_try_filled(t, n):
+    """`try_filled_vec(x, n)` of f64s: refused when n · 8 passes isize::MAX (a capacity overflow); the rows hold no
+    count between 1,000 and that, which only a machine's allocator would refuse."""
+    if n * 8 > ISIZE_MAX:
+        fail(error_message(t, "allocation", index=n))
+
+
+def coord_round(t, pc, m, e, cs):
+    """public_goods_round: the game, the length, each contribution (its range, then the excess), the share, the
+    payoffs; Σc from +0 in order."""
+    pgg_check(t, pc, m, e)
+    if len(cs) != pc:
+        fail(f"contributions length {len(cs)} != player_count {pc}")
+    total = 0.0
+    for i, c in enumerate(cs):
+        v_range_at(c, "contributions", i, lambda v: 0.0 <= v < INF, "non-negative", t)
+        if c > e * (1.0 + 1e-9) + 1e-15:
+            fail(f"contributions[{i}] = {rust_display(c)} exceeds endowment {rust_display(e)}")
+        total = total + c
+    share = finite_result(m * total / float(pc), "public share", t)
+    return [(e - c) + share for c in cs], total
+
+
+def coord_free_rider(t, pc, m, e):
+    pgg_check(t, pc, m, e)
+    each = e if m / float(pc) >= 1.0 else 0.0
+    coord_try_filled(t, pc)
+    return [each] * pc
+
+
+def coord_optimum(t, pc, m, e):
+    pgg_check(t, pc, m, e)
+    coord_try_filled(t, pc)
+    return [e] * pc
+
+
+def coord_auction(t, bids, kind):
+    """sealed_bid_auction: (winner, price); kind 0 FirstPrice, 1 SecondPrice."""
+    if not bids:
+        fail("no bids provided")
+    for i, b in enumerate(bids):
+        v_range_at(b, "bids", i, lambda v: 0.0 <= v < INF, "non-negative", t)
+    winner, highest, second = 0, bids[0], 0.0
+    for i in range(1, len(bids)):
+        b = bids[i]
+        if b > highest:
+            second, highest, winner = highest, b, i
+        elif b > second:
+            second = b
+    return winner, (highest if kind == 0 else second)
+
+
+def coord_efficiency(t, a, o):
+    v_finite(a, "actual_welfare", t)
+    v_positive(o, "optimal_welfare", t)
+    return rclamp(a / o, 0.0, 1.0)
+
+
+def game_toks(pc, m, e):
+    return [g.i(i64(pc)), g.f(m), g.f(e)]
+
+
+def game_doc(pc, m, e):
+    return '{"player_count":' + str(pc) + ',"multiplier":' + json_f64(m) + ',"endowment":' + json_f64(e) + "}"
+
+
+def outcome_toks(pay, total):
+    return [g.v(len(pay))] + [g.f(x) for x in pay] + [g.f(total)]
+
+
+def outcome_doc(pay, total):
+    return '{"payoffs":[' + ",".join(json_f64(x) for x in pay) + '],"total_contribution":' + json_f64(total) + "}"
+
+
+def read_game(t, raw):
+    """PublicGoodsGame's Deserialize under serde_json's `from_str`: `Raw` by serde's derive, then `new` (its error
+    through `Error::custom`), then `end()`."""
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["player_count", "multiplier", "endowment"])
+    pc = read_usize_node(got["player_count"])
+    m = read_f64_node(got["multiplier"])
+    e = read_f64_node(got["endowment"])
+    pgg_check(t, pc, m, e)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return pc, m, e
+
+
+def read_outcome(raw):
+    got = read_struct(serde_parse(raw), ["payoffs", "total_contribution"])
+    if not is_seq(got["payoffs"]):
+        raise Refuse()
+    return [read_f64_node(x) for x in got["payoffs"]], read_f64_node(got["total_contribution"])
+
+
+def read_auction_result(raw):
+    got = read_struct(serde_parse(raw), ["winner", "price"])
+    return read_usize_node(got["winner"]), read_f64_node(got["price"])
+
+
+def gen_coordination():
+    m = g.Module("coordination")
+    t = error_templates()
+    for snippet in COORD_SNIPPETS:
+        rustsrc.require("coordination", snippet)
+    kinds = auction_variants()
+    E = lambda k: g.e("AuctionType", kinds[k])   # noqa: E731
+    rng = Rng(0x636F6F72)                     # "coor"
+
+    def row(fn, cls, ins, compute, text):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        m.row(fn, cls, ins, outs, text=f"{text} -> {g.human_list(outs[:12])}")
+    # PublicGoodsGame: each check's edges, alone and with the later ones failing too (the order), usize counts.
+    nxt1 = 1.0000000000000002
+    games = [(4, 2.0, 10.0), (3, 0.5, 10.0), (3, 1.0, 10.0), (0, 2.0, 10.0), (3, 5.0, 10.0), (3, 3.0, 10.0),
+             (5, 1.5, 20.0), (100, 2.0, 10.0), (1, nxt1, SUB), (M64, 2.0, 1.0), (1 << 63, 2.0, 1.0), (0, NAN, -1.0),
+             (3, NAN, 0.0), (3, 1.0, -1.0), (2, MAX, MAX), (3, 2.0, 0.0), (3, 2.0, -0.0), (7, INF, 1.0)]
+    for x in SPECIAL + [nxt1, 0.9999999999999999, 2.0, 5.0]:
+        games += [(3, x, 10.0), (3, 2.0, x)]
+    for pc, mu, en in games:
+        row("PublicGoodsGame::new", "A", game_toks(pc, mu, en),
+            lambda pc=pc, mu=mu, en=en: pgg_check(t, pc, mu, en) or game_toks(pc, mu, en),
+            f"PublicGoodsGame::new({pc}, {mu!r}, {en!r})")
+        row("PublicGoodsGame::validate", "A", game_toks(pc, mu, en), lambda pc=pc, mu=mu, en=en:
+            pgg_check(t, pc, mu, en) or [], f"PublicGoodsGame::validate({pc}, {mu!r}, {en!r})")
+    for pc, mu, en in [(3, 2.0, 10.0), (M64, 2.5, 0.1), (1, NAN, INF), (0, -0.0, 1e300), (100, nxt1, SUB)]:
+        m.row("PublicGoodsGame::to_json", "A", game_toks(pc, mu, en), [g.s(game_doc(pc, mu, en))])
+    docs = ['{"player_count":3,"multiplier":2.0,"endowment":10.0}', ' [4, 2.5, 1e1] ',
+            '{"player_count":3,"multiplier":0.5,"endowment":10.0}', '{"player_count":0,"multiplier":2.0,"endowment":1}',
+            '{"player_count":0,"multiplier":2.0,"endowment":1} x', '{"player_count":1,"multiplier":2.0,"endowment":1} x',
+            '{"player_count":1,"multiplier":2.0}', '{"player_count":1,"multiplier":2.0,"endowment":-0.0}',
+            '{"player_count":9223372036854775808,"multiplier":2.0,"endowment":1.0}',
+            '{"player_count":18446744073709551615,"multiplier":2.0,"endowment":1.0}',
+            '{"player_count":9223372036854775807,"multiplier":2.0,"endowment":1.0}',
+            '{"player_count":-1,"multiplier":2.0,"endowment":1.0}', '{"player_count":2.0,"multiplier":2,"endowment":1}',
+            '{"player_count":2,"multiplier":null,"endowment":1}', '{"player_count":2,"multiplier":1e400,"endowment":1}',
+            '{"x":[1,{}],"endowment":3,"multiplier":1.25,"player_count":2}', '[1,1.5]', '[1,1.5,2,3]', '{}', '[]',
+            '{"player_count":1,"multiplier":1,"endowment":1} [', '{"player_count":1,"multiplier":1.0,"endowment":1',
+            '{"player_count":2,"player_count":2,"multiplier":2,"endowment":1}', '"x"', 'null']
+    for d in docs:
+        raw = d.encode()
+        try:
+            outs = game_toks(*read_game(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("PublicGoodsGame::from_json", "A", [g.sb(raw)], outs)
+    # public_goods_round: 1.1.0's tests' calls, the benchmark's, each refusal at each place, the tolerance's edge
+    # (endowment · (1 + 1e-9) + 1e-15 accepted, the next double refused), signed zeros, a share that overflows, edited
+    # games, then seeded rounds.
+    lim = 10.0 * (1.0 + 1e-9) + 1e-15
+    above = struct.unpack("<d", struct.pack("<Q", bits(lim) + 1))[0]
+    rounds = [((4, 2.0, 10.0), [10.0] * 4), ((4, 2.0, 10.0), [0.0, 10.0, 10.0, 10.0]), ((3, 2.0, 10.0), [0.0] * 3),
+              ((3, 2.0, 10.0), [5.0, 5.0]), ((3, 2.0, 10.0), [-1.0, 5.0, 5.0]), ((3, 2.0, 10.0), [11.0, 5.0, 5.0]),
+              ((100, 2.0, 10.0), [float(i % 11) for i in range(100)]), ((3, 2.0, 10.0), [lim, 0.0, 0.0]),
+              ((3, 2.0, 10.0), [0.0, above, 0.0]), ((3, 2.0, 10.0), [1.0, 10.5, NAN]), ((3, 2.0, 10.0), [-0.0] * 3),
+              ((2, MAX, MAX), [MAX, MAX]), ((2, 2.0, MAX), [MAX, MAX]), ((3, 0.5, 10.0), [1.0] * 3),
+              ((3, 2.0, 10.0), []), ((0, 2.0, 10.0), []), ((M64, 2.0, 1.0), [1.0] * 3), ((1, 2.0, 1e-300), [1e-300]),
+              ((2, 1.5, SUB), [SUB, 0.0]), ((2, 1.5, 1.0), [SUB, 1.0]), ((3, 2.0, 0.1), [0.1, 0.2, 0.3])]
+    for x in SPECIAL:
+        rounds += [((3, 2.0, 10.0), [x, 1.0, 1.0]), ((3, 2.0, 10.0), [1.0, 1.0, x])]
+    for _ in range(80):
+        pc = rng.int(1, 30)
+        mu = 1.0 + rng.unit() * 4.0
+        en = rng.unit() * 100.0 + 1e-3
+        cs = [rng.unit() * en for _ in range(pc)]
+        pick = rng.int(0, 9)
+        if pick == 0:
+            cs[rng.int(0, pc - 1)] = en * 1.5
+        elif pick == 1:
+            cs[rng.int(0, pc - 1)] = en
+        rounds.append(((pc, mu, en), cs))
+    for (pc, mu, en), cs in rounds:
+        def play(pc=pc, mu=mu, en=en, cs=cs):
+            pay, total = coord_round(t, pc, mu, en, cs)
+            return outcome_toks(pay, total)
+        row("public_goods_round", "B", game_toks(pc, mu, en) + slice_ins(cs), play,
+            f"public_goods_round(({pc}, {mu!r}, {en!r}), {len(cs)} contributions)")
+    # The equilibria: either side of MPCR = 1 (a multiplier one ulp each way of the count), counts to 1,000 and past
+    # isize::MAX's words, edited games.
+    eqs = [(4, 2.0, 10.0), (3, 5.0, 10.0), (3, 3.0, 10.0), (5, 1.5, 20.0), (1, nxt1, 7.5), (2, 2.0, SUB),
+           (2, 1.9999999999999998, 1.0), (2, 2.0000000000000004, 1.0), (1000, 999.9999999999999, 1.0),
+           (1000, 1000.0, 3.0), (M64, 2.0, 1.0), (1 << 63, 2.0, 1.0), ((1 << 60) + 1, 2.0, 1.0), (1 << 61, 5e18, 1.0),
+           (3, 0.5, 10.0), (0, 2.0, 1.0), (3, 2.0, NAN), (7, MAX, MAX), (10, 10.0, 0.1)]
+    for _ in range(20):
+        pc = rng.int(1, 60)
+        eqs.append((pc, 1.0 + rng.unit() * 2.0 * pc, rng.unit() * 50.0 + 0.5))
+    for pc, mu, en in eqs:
+        row("free_rider_equilibrium", "A", game_toks(pc, mu, en), lambda pc=pc, mu=mu, en=en:
+            [g.v(pc)] + [g.f(x) for x in coord_free_rider(t, pc, mu, en)], f"free_rider_equilibrium({pc}, {mu!r})")
+        row("social_optimum", "A", game_toks(pc, mu, en), lambda pc=pc, mu=mu, en=en:
+            [g.v(pc)] + [g.f(x) for x in coord_optimum(t, pc, mu, en)], f"social_optimum({pc}, {mu!r})")
+    # sealed_bid_auction: 1.1.0's tests' calls, the benchmark's, ties at every rank, signed zeros, each refusal at
+    # each place, then seeded bids with many ties.
+    auctions = [[10.0, 30.0, 20.0], [100.0], [50.0, 50.0], [], [10.0, -5.0], [40.0, 70.0, 70.0, 10.0],
+                [float(i) * 1.5 for i in range(100)], [-0.0, 0.0, -0.0], [0.0, -0.0], [-0.0], [5.0, 3.0, 4.0, 9.0],
+                [1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [2.0, 2.0, 2.0], [1.0, 3.0, 2.0, 3.0], [MAX, MAX], [SUB, 0.0, SUB],
+                [1.0, NAN], [INF], [1.0, 2.0, -INF], [7.0, 7.0, 9.0, 9.0, 8.0]]
+    for x in SPECIAL:
+        auctions += [[x], [1.0, x, 2.0]]
+    for _ in range(50):
+        auctions.append([float(rng.int(0, 6)) for _ in range(rng.int(1, 20))])
+    for _ in range(20):
+        auctions.append([rng.unit() * 1000.0 for _ in range(rng.int(1, 40))])
+    for bids in auctions:
+        for k in range(len(kinds)):
+            row("sealed_bid_auction", "A", slice_ins(bids, [E(k)]), lambda bids=bids, k=k:
+                (lambda w, pr: [g.i(w), g.f(pr)])(*coord_auction(t, bids, k)),
+                f"sealed_bid_auction({len(bids)} bids, {kinds[k]})")
+    # mechanism_efficiency: 1.1.0's tests' calls, each side of each check, the clamp's ends and −0, overflow.
+    effs = [(100.0, 100.0), (50.0, 100.0), (50.0, 0.0), (-10.0, 100.0), (200.0, 100.0), (-0.0, 3.0), (0.0, 3.0),
+            (MAX, SUB), (-MAX, SUB), (1.0, 3.0), (2.0, 3.0), (SUB, MAX), (0.3, 0.1), (0.1, 0.3)]
+    for x in SPECIAL:
+        effs += [(x, 7.0), (7.0, x), (x, x)]
+    for _ in range(40):
+        effs.append(((rng.unit() - 0.2) * 150.0, rng.unit() * 100.0 + 1e-9))
+    for a, o in effs:
+        row("mechanism_efficiency", "B", [g.f(a), g.f(o)], lambda a=a, o=o: [g.f(coord_efficiency(t, a, o))],
+            f"mechanism_efficiency({a!r}, {o!r})")
+    # The types: new and the JSON, written and read in every form.
+    for pay, total in (([15.0, 15.0], 20.0), ([], 0.0), ([-0.0, SUB, MAX, NAN, INF], -1.5), ([0.1, 1e300], 3.0)):
+        toks = outcome_toks(pay, total)
+        m.row("PublicGoodsOutcome::new", "A", toks, toks, text=f"PublicGoodsOutcome::new({len(pay)} payoffs)")
+        m.row("PublicGoodsOutcome::to_json", "A", toks, [g.s(outcome_doc(pay, total))])
+    odocs = ['{"payoffs":[15.0,15.0],"total_contribution":20.0}', '[[1,-0.5e1],2]', '{"payoffs":[],"total_contribution":0}',
+             '{"payoffs":[null],"total_contribution":0}', '{"payoffs":[1],"total_contribution":null}',
+             '{"payoffs":{},"total_contribution":0}', '{"payoffs":[1e400],"total_contribution":0}',
+             '{"total_contribution":-0,"payoffs":[1e-400]}', '{"payoffs":[1]}', '{"payoffs":[1],"total_contribution":2} x',
+             '[[1],2,3]', '{"payoffs":[1],"total_contribution":2,"x":[{}]}']
+    for d in odocs:
+        raw = d.encode()
+        try:
+            outs = outcome_toks(*read_outcome(raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("PublicGoodsOutcome::from_json", "A", [g.sb(raw)], outs)
+    for k in range(len(kinds)):
+        m.row("AuctionType::to_json", "A", [E(k)], [g.s(json_str(kinds[k]))])
+    adocs = [json_str(v) for v in kinds] + ['{"%s":null}' % v for v in kinds]
+    adocs += ['"firstPrice"', '"SECONDPRICE"', '"Vickrey"', "0", "1", "null", "[]", "{}", '{"FirstPrice":0}',
+              '{"FirstPrice":null,"SecondPrice":null}', ' "SecondPrice" ', '"\\u0046irstPrice"', '"FirstPrice',
+              '"FirstPrice"x']
+    for d in adocs:
+        try:
+            outs = [E(read_unit_variant(serde_parse(d.encode()), kinds))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("AuctionType::from_json", "A", [g.s(d)], outs)
+    for w, pr in ((2, 50.0), (0, 0.0), (M64, NAN), (1 << 63, -0.0), (7, 1e300)):
+        toks = [g.i(i64(w)), g.f(pr)]
+        m.row("AuctionResult::new", "A", toks, toks, text=f"AuctionResult::new({w}, {pr!r})")
+        m.row("AuctionResult::to_json", "A", toks, [g.s('{"winner":' + str(w) + ',"price":' + json_f64(pr) + "}")])
+    rdocs = ['{"winner":2,"price":50.0}', '[7, 1.5]', '{"winner":-1,"price":1}', '{"winner":1.0,"price":1}',
+             '{"winner":9223372036854775808,"price":1}', '{"winner":9223372036854775807,"price":-0.0}',
+             '{"winner":1,"price":null}', '{"price":1,"winner":0}', '{"winner":1}', '[1]', '{"winner":1,"price":1} x',
+             '{"winner":1,"price":1e400}']
+    for d in rdocs:
+        raw = d.encode()
+        try:
+            w, pr = read_auction_result(raw)
+            outs = [g.i(i64(w)), g.f(pr)]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("AuctionResult::from_json", "A", [g.sb(raw)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
-              "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective}
+              "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective,
+              "coordination": gen_coordination}
 
 
 def render_all():

@@ -28,9 +28,9 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective"]
+          "network", "collective", "coordination"]
 SCHEDULED = {
-    "coordination": "M4b", "coalition": "M5a",
+    "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
@@ -46,6 +46,11 @@ TYPES = {
     "RankedBallot": ("SngRankedBallot", "ranked_ballot"),
     "VoteResult": ("SngVoteResult", "vote_result"),
     "AggregationMethod": ("SngAggregationMethod", "aggregation_method"),
+    "PublicGoodsGame": ("SngPublicGoodsGame", "public_goods_game"),
+    "PublicGoodsOutcome": ("SngPublicGoodsOutcome", "public_goods_outcome"),
+    "AuctionType": ("SngAuctionType", "auction_type"),
+    "AuctionResult": ("SngAuctionResult", "auction_result"),
+    "TragedyOfCommons": ("SngTragedyOfCommons", "tragedy_of_commons"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -58,7 +63,20 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {}
+WAITING = {
+    # coordination (M4b part 1 ported the public goods game and the auctions): the commons, the discount and the folk
+    # theorem in part 2.
+    "coordination::struct TragedyOfCommons": "M4b part 2",
+    "coordination::TragedyOfCommons: Serialize": "M4b part 2",
+    "coordination::TragedyOfCommons::new": "M4b part 2",
+    "coordination::TragedyOfCommons::validate": "M4b part 2",
+    "coordination::TragedyOfCommons: Deserialize": "M4b part 2",
+    "coordination::tragedy_of_commons_round": "M4b part 2",
+    "coordination::commons_nash_equilibrium": "M4b part 2",
+    "coordination::commons_social_optimum": "M4b part 2",
+    "coordination::repeated_game_discount": "M4b part 2",
+    "coordination::folk_theorem_threshold": "M4b part 2",
+}
 
 
 def snake(camel):

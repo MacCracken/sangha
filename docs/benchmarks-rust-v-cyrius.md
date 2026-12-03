@@ -70,6 +70,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       where 1.1.0 selects twice and sums in the order the selection leaves (ADR-005 row 9).
     - Against the plain forms, interleaved: the median 16.2 → 12.2 µs and the trimmed mean 41.1 → 35.5 µs. The
       full sorts measured 1–1.5 % slower through the windowed introsort.
+  - ♦ The public goods and auction twins (M4b part 1, 2026-12-03): the lowest of three pinned runs at load 3.6. The
+    round allocates and drops each outcome's payoffs, as criterion drops 1.1.0's. Both loops step a pointer, and a
+    contribution's two checks are one test. Interleaved, the round went from 1.00 to 0.77 µs and the auction from 590
+    to 563 ns.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -99,8 +103,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.1 µs ‖ | 7.8× |
 | `coalition/shapley_value_10p` | 15.8 µs | B | — | — |
 | `coalition/is_core_stable_10p` | 988 ns | B | — | — |
-| `coordination/public_goods_100` | 172 ns | B | — | — |
-| `coordination/auction_100` | 179 ns | B | — | — |
+| `coordination/public_goods_100` | 172 ns | B | 792 ns ♦ | 4.6× |
+| `coordination/auction_100` | 179 ns | B | 557 ns ♦ | 3.1× |
 | `coordination/tragedy_100` | 385 ns | B | — | — |
 | `coordination/folk_theorem` | 8.26 ns | B | — | — |
 | `coordination/repeated_discount` | 11.4 ns | B | — | — |

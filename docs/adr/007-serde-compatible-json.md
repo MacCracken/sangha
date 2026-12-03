@@ -235,3 +235,14 @@ So every network was parsed twice. `_sng_json_open_sized(doc, text, n, factor)` 
 only a hint: a low one costs a parse, a high one memory. The network reader starts at 48. A 100-node network now reads
 in 381 µs, not 608. About 275 µs of that is bayan's own parse, which runs about 70 ns per byte of these documents even
 on the stdlib's allocator: a roadmap finding.
+
+## Amendment, 2026-12-03 (M4b part 1): the second validating struct
+
+`PublicGoodsGame`'s `Deserialize` reads 1.1.0's private `Raw { player_count: usize, multiplier: f64, endowment: f64 }`
+by serde's derive and passes it to `new`, whose error goes through `Error::custom`. The reader follows M3a's rule:
+`_sng_json_value_end` finds the leading value's end, the prefix is read and checked, and only then must the rest be
+whitespace. So `{"player_count":0,…} x` refuses for its player count, and the same document with a valid count
+refuses for its tail. `PublicGoodsOutcome` and `AuctionResult` are plain derives (map or sequence form), and
+`AuctionType` reads through the unit-variant reader. The `coordination` corpus reads 25 game documents, among them the
+sequence form, each field's wrong types, a missing and a repeated field, unknown members, `-0.0` endowments, player
+counts either side of 2⁶³, and the validation's refusals with tails.

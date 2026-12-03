@@ -544,6 +544,40 @@ def e_vote_doc(text):
     return [Fraction(x) for x in scores]
 
 
+# ── coordination (M4b part 1): the definitions in 1.1.0's documentation, exactly ──
+
+def e_round(pc, m, e, cs):
+    """`payoff_i = (endowment − contribution_i) + multiplier · total / player_count`, and the total."""
+    total = sum((Fraction(c) for c in cs), Fraction(0))
+    share = Fraction(m) * total / pc
+    return [(Fraction(e) - Fraction(c)) + share for c in cs] + [total]
+
+
+def e_second_price(bids, kind):
+    """The winner's price: the highest bid (FirstPrice), or the highest of the others, 0 when there are none
+    (SecondPrice)."""
+    top = max(bids)
+    if kind[1].endswith("FirstPrice"):
+        return [Fraction(top)]
+    winner = bids.index(top)
+    rest = bids[:winner] + bids[winner + 1:]
+    return [Fraction(max(rest, default=0.0))]
+
+
+def e_doc_fields(text, names):
+    """The named numbers of a struct document, map or sequence form, as the decimals they spell."""
+    v = d_json_tree(text)
+    if isinstance(v, dict):
+        return [Fraction(v[k]) for k in names]
+    return [Fraction(v[i]) for i in range(len(names))]
+
+
+def e_outcome_doc(text):
+    v = d_json_tree(text)
+    pay, total = (v["payoffs"], v["total_contribution"]) if isinstance(v, dict) else (v[0], v[1])
+    return [Fraction(x) for x in pay] + [Fraction(total)]
+
+
 def e_wisdom(xs, method):
     """1.1.0's doc: Mean the arithmetic mean; Median the middle value, or the midpoint of the two middle values; and
     TrimmedMean the mean once the ⌊n/10⌋ lowest and highest are removed. Nothing when 1.1.0 refuses (no estimates, a
@@ -883,6 +917,23 @@ def models(root):
     table["wisdom_of_crowds"] = ("the mean, the middle value(s), or the mean of the middle 80 %, exact",
                                  lambda a: e_wisdom(a[0], a[1]))
     table["jury_theorem"] = ("Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact", lambda a: e_jury(a[0], a[1]))
+    # coordination (M4b part 1).
+    table["PublicGoodsGame::new"] = ("the fields given", lambda a: [ext(a[1]), ext(a[2])])
+    table["PublicGoodsGame::from_json"] = ("the decimals the document spells",
+                                           lambda a: e_doc_fields(a[0], ["player_count", "multiplier", "endowment"])[1:])
+    table["public_goods_round"] = ("(e − cᵢ) + m · Σc / n, and Σc, exact", lambda a: e_round(*a))
+    table["free_rider_equilibrium"] = ("e each when m/n ≥ 1, else 0", lambda a:
+                                       [Fraction(a[2]) if Fraction(a[1]) / a[0] >= 1 else Fraction(0)] * a[0])
+    table["social_optimum"] = ("e each", lambda a: [Fraction(a[2])] * a[0])
+    table["sealed_bid_auction"] = ("the highest bid, or the highest other one (0 for none)",
+                                   lambda a: e_second_price(a[0], a[1]))
+    table["mechanism_efficiency"] = ("actual / optimal in [0, 1], exact",
+                                     lambda a: [min(max(Fraction(a[0]) / Fraction(a[1]), Fraction(0)), Fraction(1))])
+    table["PublicGoodsOutcome::new"] = ("the values given", lambda a: [ext(x) for x in a[0]] + [ext(a[1])])
+    table["PublicGoodsOutcome::from_json"] = ("the decimals the document spells", lambda a: e_outcome_doc(a[0]))
+    table["AuctionResult::new"] = ("the price given", lambda a: [ext(a[1])])
+    table["AuctionResult::from_json"] = ("the decimal the document spells",
+                                         lambda a: e_doc_fields(a[0], ["winner", "price"])[1:])
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",

@@ -17,6 +17,7 @@ import ast
 import ctypes
 import ctypes.util
 import decimal
+import itertools
 import json
 import math
 from fractions import Fraction
@@ -1931,7 +1932,6 @@ def vc_wisdom(xs, method):
 
 def vc_jury(p, size):
     """jury_theorem: the checks, the n + 1 log-factorials' capacity, then 1.1.0's sum in its order."""
-    import itertools
     vp_check(p, "p", "validate_finite")
     if not 0.5 < p < 1.0:
         vc_fail(vc_text("p must be in (0.5, 1.0) for the jury theorem to hold"))
@@ -2054,6 +2054,160 @@ def collective_model(fn, ins):
         return f.toks
 
 
+# ── coordination (M4b part 1), modelled separately from gen.py ──
+
+def vk_text(literal):
+    """A message literal of coordination.rs, which must be in the source."""
+    if literal not in lib_text("coordination"):
+        raise ValueError(f"validate: coordination.rs has no {literal!r}")
+    return literal
+
+
+def vk_tolerance():
+    """public_goods_round's excess test's two literals, read from the source: (relative, absolute)."""
+    rel = one("coordination", r"c > game\.endowment \* \(1\.0 \+ ([0-9e.-]+)\) \+ [0-9e.-]+ \{")
+    absolute = one("coordination", r"c > game\.endowment \* \(1\.0 \+ [0-9e.-]+\) \+ ([0-9e.-]+) \{")
+    return float(rel), float(absolute)
+
+
+def vk_kinds():
+    body = one("coordination", r"pub enum AuctionType \{([^}]*)\}")
+    return [w.strip() for w in body.split(",") if w.strip()]
+
+
+def vk_game(pc, m, e):
+    """PublicGoodsGame::new's checks, in 1.1.0's order."""
+    if pc == 0:
+        vc_fail(vk_text("player_count must be > 0"))
+    vp_check(m, "multiplier", "validate_finite")
+    if not m > 1.0:
+        vc_fail(vk_text("multiplier must be > 1.0 for a social dilemma"))
+    vp_check(e, "endowment", "validate_positive")
+
+
+def vk_filled(n, x):
+    """`try_filled_vec(x, n)`: its capacity check, then n copies."""
+    vc_vec(n, 8)
+    return [f"v:{n}"] + [f_tok(x)] * n
+
+
+def vk_auction(bids, kind):
+    """The first highest bid wins and pays itself (FirstPrice), or the greatest of the other bids, +0 when there are
+    none above 0, except that 1.1.0's scan keeps a leading −0 it has passed over (SecondPrice)."""
+    if not bids:
+        vc_fail(vk_text("no bids provided"))
+    for k, b in enumerate(bids):
+        vo_at(b, "bids", k, "validate_non_negative")
+    top = max(bids)
+    winner = next(k for k, b in enumerate(bids) if b == top)
+    if kind == "FirstPrice":
+        return winner, bids[winner]
+    rest = [b for k, b in enumerate(bids) if k != winner]
+    second = max(rest, default=0.0)
+    if second == 0.0:
+        second = -0.0 if winner != 0 and math.copysign(1.0, bids[0]) < 0 else 0.0
+    return winner, second
+
+
+def vk_game_doc(raw):
+    d = VDoc(raw)
+    fields = v_struct(d.value(0), ("player_count", "multiplier", "endowment"))
+    node = fields["player_count"]
+    if node[0] != "num" or v_num(node[1])[0] != "u64":
+        raise VRefuse()
+    pc = v_num(node[1])[1]
+    m, e = v_f64_field(fields["multiplier"]), v_f64_field(fields["endowment"])
+    vk_game(pc, m, e)
+    d.skip_ws()
+    if d.i != len(d.b):
+        raise VRefuse()
+    return [f"i:{as_i64(pc)}", f_tok(m), f_tok(e)]
+
+
+def coordination_model(fn, ins):
+    try:
+        if fn in ("PublicGoodsGame::new", "PublicGoodsGame::validate"):
+            pc, m, e = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
+            vk_game(pc, m, e)
+            return list(ins) if fn.endswith("new") else []
+        if fn == "PublicGoodsGame::to_json":
+            doc = {"player_count": tok_i(ins[0]) % TWO64, "multiplier": "M", "endowment": "E"}
+            text = json.dumps(doc, separators=(",", ":"))
+            return [s_tok(text.replace('"M"', vg_num(tok_f(ins[1]))).replace('"E"', vg_num(tok_f(ins[2]))))]
+        if fn == "PublicGoodsGame::from_json":
+            try:
+                return vk_game_doc(tok_raw(ins[0]))
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "public_goods_round":
+            pc, m, e = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
+            cs, _ = vo_slice(ins[3:])
+            vk_game(pc, m, e)
+            if len(cs) != pc:
+                vk_text('"contributions length {} != player_count {}"')
+                vc_fail(f"contributions length {len(cs)} != player_count {pc}")
+            rel, absolute = vk_tolerance()
+            ceiling = e * (1.0 + rel) + absolute
+            sums = list(itertools.accumulate(cs, initial=0.0))
+            for k, c in enumerate(cs):
+                vo_at(c, "contributions", k, "validate_non_negative")
+                if c > ceiling:
+                    vk_text('"contributions[{i}] = {c} exceeds endowment {}"')
+                    vc_fail(f"contributions[{k}] = {display_f64(c)} exceeds endowment {display_f64(e)}")
+            total = sums[-1]
+            share = vp_finite_result(m * total / float(pc), "public share")
+            return [f"v:{pc}"] + [f_tok((e - c) + share) for c in cs] + [f_tok(total)]
+        if fn in ("free_rider_equilibrium", "social_optimum"):
+            pc, m, e = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
+            vk_game(pc, m, e)
+            if fn == "social_optimum" or m / float(pc) >= 1.0:
+                return vk_filled(pc, e)
+            return vk_filled(pc, 0.0)
+        if fn == "sealed_bid_auction":
+            bids, rest = vo_slice(ins)
+            kind = rest[0].split(".", 1)[1]
+            if kind not in vk_kinds():
+                return None
+            w, price = vk_auction(bids, kind)
+            return [f"i:{w}", f_tok(price)]
+        if fn == "mechanism_efficiency":
+            a, o = tok_f(ins[0]), tok_f(ins[1])
+            vp_check(a, "actual_welfare", "validate_finite")
+            vp_check(o, "optimal_welfare", "validate_positive")
+            return [f_tok(r_clamp(a / o, 0.0, 1.0))]
+        if fn in ("PublicGoodsOutcome::new", "AuctionResult::new"):
+            return list(ins)
+        if fn == "PublicGoodsOutcome::to_json":
+            pay = [vg_num(tok_f(x)) for x in ins[1:-1]]
+            return [s_tok('{"payoffs":[' + ",".join(pay) + '],"total_contribution":' + vg_num(tok_f(ins[-1])) + "}")]
+        if fn == "AuctionResult::to_json":
+            return [s_tok('{"winner":' + str(tok_i(ins[0]) % TWO64) + ',"price":' + vg_num(tok_f(ins[1])) + "}")]
+        if fn == "AuctionType::to_json":
+            name = ins[0].split(".", 1)[1]
+            return [s_tok(json.dumps(name))] if name in vk_kinds() else None
+        if fn in ("AuctionType::from_json", "PublicGoodsOutcome::from_json", "AuctionResult::from_json"):
+            try:
+                node = VDoc(tok_raw(ins[0])).document()
+                if fn == "AuctionType::from_json":
+                    return ["e:AuctionType." + vg_unit(node, vk_kinds())]
+                if fn == "AuctionResult::from_json":
+                    got = v_struct(node, ("winner", "price"))
+                    w = got["winner"]
+                    if w[0] != "num" or v_num(w[1])[0] != "u64":
+                        raise VRefuse()
+                    return [f"i:{as_i64(v_num(w[1])[1])}", f_tok(v_f64_field(got["price"]))]
+                got = v_struct(node, ("payoffs", "total_contribution"))
+                if got["payoffs"][0] != "arr":
+                    raise VRefuse()
+                pay = [v_f64_field(x) for x in got["payoffs"][1]]
+                return [f"v:{len(pay)}"] + [f_tok(x) for x in pay] + [f_tok(v_f64_field(got["total_contribution"]))]
+            except VRefuse:
+                return ["E:Deserialize"]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -2126,6 +2280,9 @@ def model(fn, ins, consts):
     col_rows = collective_model(fn, ins)
     if col_rows is not None:
         return col_rows
+    coord_rows = coordination_model(fn, ins)
+    if coord_rows is not None:
+        return coord_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

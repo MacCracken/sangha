@@ -1759,3 +1759,82 @@ file's fmt and lint, the build and its tests pass.
 - Coverage is 95 of 95 public functions.
 - Surface parity, the ledgers (243 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 26. M4b part 1: coordination's public goods game and auctions (2026-12-03)
+
+M4b is split in two by subject, as M4a was. This part ports the public goods game, its equilibria, the sealed-bid
+auctions and mechanism efficiency, with their four types. Part 2 ports the tragedy of the commons, the discount
+(class C, three branches) and the folk theorem. Two of 1.1.0's tests, `test_huge_player_count_is_error_not_panic`
+and `test_edited_game_is_rejected`, call both halves, so they wait for part 2.
+
+**The types.**
+- `PublicGoodsGame` and `AuctionResult` hold no vector, so each is a struct in the caller's storage, filled by `_new`.
+  A function takes a game by pointer and runs its checks first, as 1.1.0's `validate()` does, so a game whose fields
+  were edited is refused (1.1.0's own test edits one).
+- `PublicGoodsOutcome` owns its payoffs, a record like `VoteResult` (`_new`, `_drop`, `_clone`, `_eq`).
+- `AuctionType` is an append-only enum, `SNG_AUCTION_TYPE_FIRST_PRICE` and `_SECOND_PRICE`.
+
+**The equilibria** return 1.1.0's `Vec<f64>` into a caller buffer, a null `out` asking for the length. 1.1.0 builds
+the vector with `try_filled_vec`, so a count whose words pass isize::MAX gets its `cannot allocate {n} elements` first.
+Counts between 1,000 and that bound, which only a machine's allocator refuses, are kept out of the corpus.
+
+**The excess message**, `contributions[{i}] = {c} exceeds endowment {e}`, carries two f64s. Error form 12 is a typed
+template: `{u}` takes the record's usize, `{f}` and `{g}` its two f64s, each in Rust's Display (ADR-005 amended).
+
+**The validating reader.** `PublicGoodsGame`'s JSON runs `new`'s checks on what serde's derive reads, before the
+trailing text, as the network's does (ADR-007 amended): `{"player_count":0,…} x` refuses for its count.
+
+**Golden `coordination`: 780 rows**, both models in agreement:
+- `PublicGoodsGame::new` and `validate`: 60 games each. They cover every check's edges, alone and with a later
+  check failing too, and player counts of usize::MAX and 2⁶³.
+- `public_goods_round` (B): 135 rounds, among them:
+  - 1.1.0's tests' and the benchmark's;
+  - each refusal at each place;
+  - the excess tolerance's last accepted double (10.000000010000002 for an endowment of 10) and the next, refused;
+  - signed zeros, and a share that overflows;
+  - edited games;
+  - and 80 seeded rounds.
+- `free_rider_equilibrium` and `social_optimum`: 39 games each. They include multipliers one ulp either side of the
+  count (MPCR = 1), counts to 1,000, and counts past isize::MAX's words.
+- `sealed_bid_auction`: 125 bid lists, each under both types, with ties at every rank, signed zeros and refusals.
+- `mechanism_efficiency` (B): 105 calls, covering the clamp's ends, −0, and a ratio that overflows to +∞ (clamped
+  to 1).
+- The JSON of the five types: 25 game documents, 12 outcome, 12 result and 18 type documents read, and their writers.
+
+The two models differ:
+- gen.py transcribes 1.1.0's loops;
+- validate.py reads the tolerance's two literals from the source and sums with `itertools.accumulate`. It also takes
+  the second price as the greatest of the other bids. 1.1.0's scan keeps a leading −0 it passes over, which
+  validate.py states as a rule of its own.
+
+780 rows replay on four targets. 3 of them are accepted by ADR-005 row 5: documents with a usize of 2⁶³ or more,
+which 1.1.0 reads. The accuracy report finds the payoffs within 2.9 ulp of (e − cᵢ) + m·Σc/n, with 825 of 1,352
+correctly rounded (roadmap). Every other output is exact against its definition.
+
+**Tests:** 31 of coordination.rs's tests and `test_public_goods_social_dilemma` (`tests/coordination.tcyr`, 164
+assertions; 275 of 425 Rust tests in all). The port's own tests cover:
+- each message, in order, with form 12 and usize counts;
+- the buffers (the length query, a short cap);
+- signed zeros in the auction and the clamp;
+- the JSON forms;
+- every allocation of the round, the outcome's copy and its reader refused in turn;
+- a 10³-round soak with the heap and the pool unmoved.
+
+The fuzz harness runs the four new readers.
+
+**The review.** Interleaved A/Bs, pinned, three runs each:
+- the contribution and bid loops step a pointer, and a contribution's two checks are one test, 0 ≤ c ≤ hi, with hi the
+  limit or `f64::MAX` when the limit overflows. The round went from 1.00 to 0.77 µs, the auction from 590 to 563 ns.
+
+**The twins** at load 3.6, the lowest of three pinned runs: `public_goods_100` 792 ns (Rust 172 ns, 4.6×) and
+`auction_100` 557 ns (179 ns, 3.1×).
+
+**Surface.** 23 of coordination.rs's 33 public items are mapped; `TragedyOfCommons`, its functions, the discount and
+the folk theorem wait for part 2.
+
+**Gates:** every step exits 0 in 372 s at load about 4, except `cyrius distlib --check`: `dist/sangha.cyr` had not
+been regenerated for the new module. Regenerated, `distlib --check` passes.
+- The seventeen test files pass on four targets, with one parity summary line on all four (56,659 ok, 17 accepted).
+- Coverage is 116 of 116 public functions.
+- Surface parity, the ledgers (275 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

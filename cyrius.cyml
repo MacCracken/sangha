@@ -40,4 +40,5 @@ modules = [
     "src/game_theory.cyr",
     "src/network.cyr",
     "src/collective.cyr",
+    "src/coordination.cyr",
 ]

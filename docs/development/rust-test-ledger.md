@@ -6,14 +6,14 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 243 ported; 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 275 ported; 30 at M4b part 2, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
 | `src/coalition.rs` | 32 | 0 | 0 | 32 (M5a) |
 | `src/collective.rs` | 45 | 45 | 0 | — |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
-| `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
+| `src/coordination.rs` | 60 | 31 | 0 | 29 (M4b part 2) |
 | `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 16 | 0 | — |
 | `src/group.rs` | 16 | 16 | 0 | — |
@@ -24,8 +24,8 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 9 | 0 | 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **243** | **0** | |
+| `tests/integration.rs` | 14 | 10 | 0 | 1 (M4b part 2), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **275** | **0** | |
 
 ## Where each is ported
 
@@ -76,6 +76,37 @@
 | `src/collective.rs` `test_wisdom_single_estimate` | `tests/collective.tcyr` `test_wisdom_single_estimate` |
 | `src/collective.rs` `test_wisdom_trimmed_mean` | `tests/collective.tcyr` `test_wisdom_trimmed_mean` |
 | `src/collective.rs` `test_wisdom_trimmed_mean_small_input` | `tests/collective.tcyr` `test_wisdom_trimmed_mean_small_input` |
+| `src/coordination.rs` `test_auction_empty_error` | `tests/coordination.tcyr` `test_auction_empty_error` |
+| `src/coordination.rs` `test_auction_negative_bid_error` | `tests/coordination.tcyr` `test_auction_negative_bid_error` |
+| `src/coordination.rs` `test_auction_result_serde_roundtrip` | `tests/coordination.tcyr` `test_auction_result_serde_roundtrip` |
+| `src/coordination.rs` `test_auction_single_bidder` | `tests/coordination.tcyr` `test_auction_single_bidder` |
+| `src/coordination.rs` `test_auction_tied_bids` | `tests/coordination.tcyr` `test_auction_tied_bids` |
+| `src/coordination.rs` `test_auction_type_serde_roundtrip` | `tests/coordination.tcyr` `test_auction_type_serde_roundtrip` |
+| `src/coordination.rs` `test_first_price_auction` | `tests/coordination.tcyr` `test_first_price_auction` |
+| `src/coordination.rs` `test_free_rider_equilibrium_high_mpcr` | `tests/coordination.tcyr` `test_free_rider_equilibrium_high_mpcr` |
+| `src/coordination.rs` `test_free_rider_equilibrium_low_mpcr` | `tests/coordination.tcyr` `test_free_rider_equilibrium_low_mpcr` |
+| `src/coordination.rs` `test_free_rider_equilibrium_mpcr_exactly_one` | `tests/coordination.tcyr` `test_free_rider_equilibrium_mpcr_exactly_one` |
+| `src/coordination.rs` `test_game_invalid_multiplier` | `tests/coordination.tcyr` `test_game_invalid_multiplier` |
+| `src/coordination.rs` `test_game_zero_players` | `tests/coordination.tcyr` `test_game_zero_players` |
+| `src/coordination.rs` `test_mechanism_efficiency_clamp_above_one` | `tests/coordination.tcyr` `test_mechanism_efficiency_clamp_above_one` |
+| `src/coordination.rs` `test_mechanism_efficiency_clamp_negative` | `tests/coordination.tcyr` `test_mechanism_efficiency_clamp_negative` |
+| `src/coordination.rs` `test_mechanism_efficiency_half` | `tests/coordination.tcyr` `test_mechanism_efficiency_half` |
+| `src/coordination.rs` `test_mechanism_efficiency_perfect` | `tests/coordination.tcyr` `test_mechanism_efficiency_perfect` |
+| `src/coordination.rs` `test_mechanism_efficiency_zero_optimal_error` | `tests/coordination.tcyr` `test_mechanism_efficiency_zero_optimal_error` |
+| `src/coordination.rs` `test_public_goods_all_contribute` | `tests/coordination.tcyr` `test_public_goods_all_contribute` |
+| `src/coordination.rs` `test_public_goods_deserialize_rejects_invalid` | `tests/coordination.tcyr` `test_public_goods_deserialize_rejects_invalid` |
+| `src/coordination.rs` `test_public_goods_excess_contribution_error` | `tests/coordination.tcyr` `test_public_goods_excess_contribution_error` |
+| `src/coordination.rs` `test_public_goods_free_rider` | `tests/coordination.tcyr` `test_public_goods_free_rider` |
+| `src/coordination.rs` `test_public_goods_game_serde_roundtrip` | `tests/coordination.tcyr` `test_public_goods_game_serde_roundtrip` |
+| `src/coordination.rs` `test_public_goods_negative_contribution_error` | `tests/coordination.tcyr` `test_public_goods_negative_contribution_error` |
+| `src/coordination.rs` `test_public_goods_none_contribute` | `tests/coordination.tcyr` `test_public_goods_none_contribute` |
+| `src/coordination.rs` `test_public_goods_outcome_serde_roundtrip` | `tests/coordination.tcyr` `test_public_goods_outcome_serde_roundtrip` |
+| `src/coordination.rs` `test_public_goods_wrong_length_error` | `tests/coordination.tcyr` `test_public_goods_wrong_length_error` |
+| `src/coordination.rs` `test_second_price_auction` | `tests/coordination.tcyr` `test_second_price_auction` |
+| `src/coordination.rs` `test_second_price_tie_pays_tied_bid` | `tests/coordination.tcyr` `test_second_price_tie_pays_tied_bid` |
+| `src/coordination.rs` `test_social_dilemma_gap` | `tests/coordination.tcyr` `test_social_dilemma_gap` |
+| `src/coordination.rs` `test_social_optimum_direct` | `tests/coordination.tcyr` `test_social_optimum_direct` |
+| `src/coordination.rs` `test_social_optimum_full_contribution` | `tests/coordination.tcyr` `test_social_optimum_full_contribution` |
 | `src/error.rs` `test_error_display` | `tests/error.tcyr` `test_error_display` |
 | `src/error.rs` `test_error_serde_roundtrip` | `tests/json.tcyr` `test_error_serde_roundtrip` |
 | `src/error.rs` `test_finite_result` | `tests/error.tcyr` `test_finite_result` |
@@ -272,5 +303,6 @@
 | `tests/integration.rs` `test_jury_theorem_increases_with_size` | `tests/collective.tcyr` `test_jury_theorem_increases_with_size` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
 | `tests/integration.rs` `test_prisoners_dilemma_nash` | `tests/game_theory.tcyr` `test_prisoners_dilemma_nash` |
+| `tests/integration.rs` `test_public_goods_social_dilemma` | `tests/coordination.tcyr` `test_public_goods_social_dilemma` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |
 | `tests/integration.rs` `test_watts_strogatz_regular_lattice_clustering` | `tests/network.tcyr` `test_watts_strogatz_regular_lattice_clustering` |

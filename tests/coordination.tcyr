@@ -1,0 +1,790 @@
+# coordination.tcyr — rust-old/src/coordination.rs's unit tests for what M4b part 1 ports (the public goods game, the
+# equilibria, the auctions, mechanism efficiency, their types' JSON) and tests/integration.rs's
+# `test_public_goods_social_dilemma`, each naming the Rust test it carries; the commons', the discount's and the folk
+# theorem's tests port in part 2. Then the port's own: the messages and their order, a usize's bits, the caller
+# buffers, the JSON forms, null pointers, refused allocations and a soak.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/coordination.cyr"
+
+# |a − b| < tol.
+fn tc_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tc_msg(e: *SngError, want): i64 {
+    var msg[1024];
+    var mt, mn = sng_error_message(e, &msg, 1024);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tc_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# The f64s at xs[0, n) set to the n values a, b, c, d (as many as n names).
+fn tc_f4(xs, n, a: f64, b: f64, c: f64, d: f64): i64 {
+    if (n > 0) { store64(xs, load64(&a)); }
+    if (n > 1) { store64(xs + 8, load64(&b)); }
+    if (n > 2) { store64(xs + 16, load64(&c)); }
+    if (n > 3) { store64(xs + 24, load64(&d)); }
+    return xs;
+}
+
+# Element k of the f64s at p.
+fn tc_at(p, k): f64 {
+    var x: f64 = load64(p + k * 8);
+    return x;
+}
+
+# A valid game, asserted.
+fn tc_game(g: *SngPublicGoodsGame, n, m: f64, e: f64): i64 {
+    assert_eq(sng_public_goods_game_new(g, n, m, e), SNG_ERR_NONE, "a valid game");
+    return 0;
+}
+
+# 1 when every one of the n f64s at p is within 1e-10 of want.
+fn tc_all(p, n, want: f64): i64 {
+    var k = 0;
+    while (k < n) {
+        if (tc_near(tc_at(p, k), want, 0.0000000001) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Σ of the outcome's payoffs from −0.0, in order (Rust's `iter().sum()`).
+fn tc_welfare(o: *SngPublicGoodsOutcome): f64 {
+    var s: f64 = _sng_sum(o.payoffs, o.count);
+    return s;
+}
+
+# rust src/coordination.rs: test_public_goods_all_contribute
+fn test_public_goods_all_contribute() {
+    test_group("public_goods_all_contribute");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var c[32];
+    tc_f4(&c, 4, 10.0, 10.0, 10.0, 10.0);
+    var o: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, &c, 4, &o), SNG_ERR_NONE, "played");
+    assert(tc_all(o.payoffs, 4, 20.0) == 1, "each 20");
+    assert(tc_near(o.total_contribution, 40.0, 0.0000000001) == 1, "40 in the pool");
+    sng_public_goods_outcome_drop(&o);
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_free_rider
+fn test_public_goods_free_rider() {
+    test_group("public_goods_free_rider");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var c[32];
+    tc_f4(&c, 4, 0.0, 10.0, 10.0, 10.0);
+    var o: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, &c, 4, &o), SNG_ERR_NONE, "played");
+    assert(tc_near(tc_at(o.payoffs, 0), 25.0, 0.0000000001) == 1, "the free rider gets 25");
+    assert(tc_near(tc_at(o.payoffs, 1), 15.0, 0.0000000001) == 1, "a contributor 15");
+    sng_public_goods_outcome_drop(&o);
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_none_contribute
+fn test_public_goods_none_contribute() {
+    test_group("public_goods_none_contribute");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    var c[24];
+    tc_f4(&c, 3, 0.0, 0.0, 0.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, &c, 3, &o), SNG_ERR_NONE, "played");
+    assert(tc_all(o.payoffs, 3, 10.0) == 1, "each keeps 10");
+    sng_public_goods_outcome_drop(&o);
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_wrong_length_error
+fn test_public_goods_wrong_length_error() {
+    test_group("public_goods_wrong_length_error");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    var c[16];
+    tc_f4(&c, 2, 5.0, 5.0, 0.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert(sng_public_goods_round(&g, &c, 2, &o) != SNG_ERR_NONE, "two for three");
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_negative_contribution_error
+fn test_public_goods_negative_contribution_error() {
+    test_group("public_goods_negative_contribution_error");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    var c[24];
+    tc_f4(&c, 3, -1.0, 5.0, 5.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert(sng_public_goods_round(&g, &c, 3, &o) != SNG_ERR_NONE, "-1");
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_excess_contribution_error
+fn test_public_goods_excess_contribution_error() {
+    test_group("public_goods_excess_contribution_error");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    var c[24];
+    tc_f4(&c, 3, 11.0, 5.0, 5.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert(sng_public_goods_round(&g, &c, 3, &o) != SNG_ERR_NONE, "11 of 10");
+    return 0;
+}
+
+# rust src/coordination.rs: test_game_invalid_multiplier
+fn test_game_invalid_multiplier() {
+    test_group("game_invalid_multiplier");
+    var g: SngPublicGoodsGame;
+    assert(sng_public_goods_game_new(&g, 3, 0.5, 10.0) != SNG_ERR_NONE, "0.5");
+    assert(sng_public_goods_game_new(&g, 3, 1.0, 10.0) != SNG_ERR_NONE, "1.0");
+    return 0;
+}
+
+# rust src/coordination.rs: test_game_zero_players
+fn test_game_zero_players() {
+    test_group("game_zero_players");
+    var g: SngPublicGoodsGame;
+    assert(sng_public_goods_game_new(&g, 0, 2.0, 10.0) != SNG_ERR_NONE, "no players");
+    return 0;
+}
+
+# rust src/coordination.rs: test_free_rider_equilibrium_low_mpcr
+fn test_free_rider_equilibrium_low_mpcr() {
+    test_group("free_rider_equilibrium_low_mpcr");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var q[32];
+    var t, v = sng_free_rider_equilibrium(&g, &q, 4);
+    assert(is_ok(t) == 1 && v == 4, "four players");
+    assert(tc_all(&q, 4, 0.0) == 1, "MPCR 0.5: nothing");
+    return 0;
+}
+
+# rust src/coordination.rs: test_free_rider_equilibrium_high_mpcr
+fn test_free_rider_equilibrium_high_mpcr() {
+    test_group("free_rider_equilibrium_high_mpcr");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 5.0, 10.0);
+    var q[24];
+    var t, v = sng_free_rider_equilibrium(&g, &q, 3);
+    assert(is_ok(t) == 1 && v == 3, "three players");
+    assert(tc_all(&q, 3, 10.0) == 1, "MPCR 5/3: everything");
+    return 0;
+}
+
+# rust src/coordination.rs: test_social_optimum_full_contribution
+fn test_social_optimum_full_contribution() {
+    test_group("social_optimum_full_contribution");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var q[32];
+    var t, v = sng_social_optimum(&g, &q, 4);
+    assert(is_ok(t) == 1 && v == 4 && tc_all(&q, 4, 10.0) == 1, "everything");
+    return 0;
+}
+
+# rust src/coordination.rs: test_social_dilemma_gap
+fn test_social_dilemma_gap() {
+    test_group("social_dilemma_gap");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var nash[32];
+    var opt[32];
+    var t1, v1 = sng_free_rider_equilibrium(&g, &nash, 4);
+    var t2, v2 = sng_social_optimum(&g, &opt, 4);
+    var a: SngPublicGoodsOutcome;
+    var b: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, &nash, v1, &a), SNG_ERR_NONE, "Nash played");
+    assert_eq(sng_public_goods_round(&g, &opt, v2, &b), SNG_ERR_NONE, "optimum played");
+    var wa: f64 = tc_welfare(&a);
+    var wb: f64 = tc_welfare(&b);
+    assert(wa < wb, "a social dilemma");
+    sng_public_goods_outcome_drop(&a);
+    sng_public_goods_outcome_drop(&b);
+    return 0;
+}
+
+# rust src/coordination.rs: test_first_price_auction
+fn test_first_price_auction() {
+    test_group("first_price_auction");
+    var bids[24];
+    tc_f4(&bids, 3, 10.0, 30.0, 20.0, 0.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 3, SNG_AUCTION_TYPE_FIRST_PRICE, &r), SNG_ERR_NONE, "run");
+    assert(r.winner == 1 && tc_near(r.price, 30.0, 0.0000000001) == 1, "bidder 1 pays 30");
+    return 0;
+}
+
+# rust src/coordination.rs: test_second_price_auction
+fn test_second_price_auction() {
+    test_group("second_price_auction");
+    var bids[24];
+    tc_f4(&bids, 3, 10.0, 30.0, 20.0, 0.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 3, SNG_AUCTION_TYPE_SECOND_PRICE, &r), SNG_ERR_NONE, "run");
+    assert(r.winner == 1 && tc_near(r.price, 20.0, 0.0000000001) == 1, "bidder 1 pays 20");
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_single_bidder
+fn test_auction_single_bidder() {
+    test_group("auction_single_bidder");
+    var bids[8];
+    tc_f4(&bids, 1, 100.0, 0.0, 0.0, 0.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 1, SNG_AUCTION_TYPE_SECOND_PRICE, &r), SNG_ERR_NONE, "run");
+    assert(r.winner == 0 && tc_near(r.price, 0.0, 0.0000000001) == 1, "pays 0");
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_tied_bids
+fn test_auction_tied_bids() {
+    test_group("auction_tied_bids");
+    var bids[16];
+    tc_f4(&bids, 2, 50.0, 50.0, 0.0, 0.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 2, SNG_AUCTION_TYPE_FIRST_PRICE, &r), SNG_ERR_NONE, "run");
+    assert_eq(r.winner, 0, "the first wins a tie");
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_empty_error
+fn test_auction_empty_error() {
+    test_group("auction_empty_error");
+    var bids[8];
+    var r: SngAuctionResult;
+    assert(sng_sealed_bid_auction(&bids, 0, SNG_AUCTION_TYPE_FIRST_PRICE, &r) != SNG_ERR_NONE, "no bids");
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_negative_bid_error
+fn test_auction_negative_bid_error() {
+    test_group("auction_negative_bid_error");
+    var bids[16];
+    tc_f4(&bids, 2, 10.0, -5.0, 0.0, 0.0);
+    var r: SngAuctionResult;
+    assert(sng_sealed_bid_auction(&bids, 2, SNG_AUCTION_TYPE_FIRST_PRICE, &r) != SNG_ERR_NONE, "-5");
+    return 0;
+}
+
+# The efficiency's value, asserting it is Ok (NaN otherwise).
+fn tc_eff(a: f64, o: f64): f64 {
+    var t, v = sng_mechanism_efficiency(a, o);
+    assert_eq(is_ok(t), 1, "mechanism_efficiency is Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# rust src/coordination.rs: test_mechanism_efficiency_perfect
+fn test_mechanism_efficiency_perfect() {
+    test_group("mechanism_efficiency_perfect");
+    assert(tc_near(tc_eff(100.0, 100.0), 1.0, 0.0000000001) == 1, "1");
+    return 0;
+}
+
+# rust src/coordination.rs: test_mechanism_efficiency_half
+fn test_mechanism_efficiency_half() {
+    test_group("mechanism_efficiency_half");
+    assert(tc_near(tc_eff(50.0, 100.0), 0.5, 0.0000000001) == 1, "0.5");
+    return 0;
+}
+
+# rust src/coordination.rs: test_mechanism_efficiency_zero_optimal_error
+fn test_mechanism_efficiency_zero_optimal_error() {
+    test_group("mechanism_efficiency_zero_optimal_error");
+    var t, v = sng_mechanism_efficiency(50.0, 0.0);
+    assert_eq(is_err_result(t), 1, "an optimum of 0");
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_game_serde_roundtrip
+fn test_public_goods_game_serde_roundtrip() {
+    test_group("public_goods_game_serde_roundtrip");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    var sb = str_builder_new();
+    assert_eq(sng_public_goods_game_to_json(&g, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"player_count\":3,\"multiplier\":2.0,\"endowment\":10.0}") == 1, "serde's text");
+    var back: SngPublicGoodsGame;
+    assert_eq(sng_public_goods_game_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(back.player_count == 3 && back.multiplier == 2.0 && back.endowment == 10.0, "equal");
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_outcome_serde_roundtrip
+fn test_public_goods_outcome_serde_roundtrip() {
+    test_group("public_goods_outcome_serde_roundtrip");
+    var pay[16];
+    tc_f4(&pay, 2, 15.0, 15.0, 0.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_outcome_new(&o, &pay, 2, 20.0), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_public_goods_outcome_to_json(&o, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"payoffs\":[15.0,15.0],\"total_contribution\":20.0}") == 1, "serde's text");
+    var back: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_outcome_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_public_goods_outcome_eq(&o, &back), 1, "equal");
+    sng_public_goods_outcome_drop(&o);
+    sng_public_goods_outcome_drop(&back);
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_type_serde_roundtrip
+fn test_auction_type_serde_roundtrip() {
+    test_group("auction_type_serde_roundtrip");
+    var sb = str_builder_new();
+    var t = 0;
+    while (t < SNG_AUCTION_TYPE_COUNT) {
+        store64(sb + 8, 0);
+        assert_eq(sng_auction_type_to_json(t, sb), SNG_ERR_NONE, "written");
+        var back = 0 - 1;
+        assert_eq(sng_auction_type_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+        assert_eq(back, t, "the same type");
+        t = t + 1;
+    }
+    return 0;
+}
+
+# rust src/coordination.rs: test_auction_result_serde_roundtrip
+fn test_auction_result_serde_roundtrip() {
+    test_group("auction_result_serde_roundtrip");
+    var r: SngAuctionResult;
+    assert_eq(sng_auction_result_new(&r, 2, 50.0), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_auction_result_to_json(&r, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"winner\":2,\"price\":50.0}") == 1, "serde's text");
+    var back: SngAuctionResult;
+    assert_eq(sng_auction_result_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(back.winner == 2 && back.price == 50.0, "equal");
+    return 0;
+}
+
+# rust src/coordination.rs: test_second_price_tie_pays_tied_bid
+fn test_second_price_tie_pays_tied_bid() {
+    test_group("second_price_tie_pays_tied_bid");
+    var bids[32];
+    tc_f4(&bids, 4, 40.0, 70.0, 70.0, 10.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 4, SNG_AUCTION_TYPE_SECOND_PRICE, &r), SNG_ERR_NONE, "run");
+    assert(r.winner == 1 && r.price == 70.0, "AuctionResult::new(1, 70.0)");
+    return 0;
+}
+
+# rust src/coordination.rs: test_mechanism_efficiency_clamp_negative
+fn test_mechanism_efficiency_clamp_negative() {
+    test_group("mechanism_efficiency_clamp_negative");
+    assert(tc_near(tc_eff(-10.0, 100.0), 0.0, 0.0000000001) == 1, "clamped to 0");
+    return 0;
+}
+
+# rust src/coordination.rs: test_mechanism_efficiency_clamp_above_one
+fn test_mechanism_efficiency_clamp_above_one() {
+    test_group("mechanism_efficiency_clamp_above_one");
+    assert(tc_near(tc_eff(200.0, 100.0), 1.0, 0.0000000001) == 1, "clamped to 1");
+    return 0;
+}
+
+# rust src/coordination.rs: test_free_rider_equilibrium_mpcr_exactly_one
+fn test_free_rider_equilibrium_mpcr_exactly_one() {
+    test_group("free_rider_equilibrium_mpcr_exactly_one");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 3.0, 10.0);
+    var q[24];
+    var t, v = sng_free_rider_equilibrium(&g, &q, 3);
+    assert(is_ok(t) == 1 && tc_all(&q, 3, 10.0) == 1, "MPCR exactly 1: everything");
+    return 0;
+}
+
+# rust src/coordination.rs: test_social_optimum_direct
+fn test_social_optimum_direct() {
+    test_group("social_optimum_direct");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 5, 1.5, 20.0);
+    var q[40];
+    var t, v = sng_social_optimum(&g, &q, 5);
+    assert(is_ok(t) == 1 && v == 5, "five");
+    assert(tc_all(&q, 5, 20.0) == 1, "each 20");
+    return 0;
+}
+
+# rust src/coordination.rs: test_public_goods_deserialize_rejects_invalid
+fn test_public_goods_deserialize_rejects_invalid() {
+    test_group("public_goods_deserialize_rejects_invalid");
+    var doc = "{\"player_count\":3,\"multiplier\":0.5,\"endowment\":10.0}";
+    var g: SngPublicGoodsGame;
+    assert(sng_public_goods_game_from_json(doc, strlen(doc), &g) != SNG_ERR_NONE, "multiplier 0.5");
+    return 0;
+}
+
+# rust tests/integration.rs: test_public_goods_social_dilemma
+fn test_public_goods_social_dilemma() {
+    test_group("public_goods_social_dilemma");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var nash[32];
+    var opt[32];
+    var t1, v1 = sng_free_rider_equilibrium(&g, &nash, 4);
+    var t2, v2 = sng_social_optimum(&g, &opt, 4);
+    var a: SngPublicGoodsOutcome;
+    var b: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, &nash, v1, &a) + sng_public_goods_round(&g, &opt, v2, &b), 0, "played");
+    var wa: f64 = tc_welfare(&a);
+    var wb: f64 = tc_welfare(&b);
+    assert(wa < wb, "Nash's total below the optimum's");
+    sng_public_goods_outcome_drop(&a);
+    sng_public_goods_outcome_drop(&b);
+    return 0;
+}
+
+# The port's own: 1.1.0's messages, their order, error form 12 and a usize's bits (ADR-005 row 5).
+fn test_messages() {
+    test_group("messages");
+    var e: SngError;
+    var g: SngPublicGoodsGame;
+    var nan: f64 = 0x7FF8000000000000;
+    var inf: f64 = 0x7FF0000000000000;
+    assert(sng_public_goods_game_new(&g, 0, nan, 0.0, &e) != 0 &&
+      tc_msg(&e, "computation error: player_count must be > 0") == 1, "the players first");
+    assert(sng_public_goods_game_new(&g, 3, nan, 0.0, &e) != 0 &&
+      tc_msg(&e, "computation error: multiplier must be finite, got NaN") == 1, "then a finite multiplier");
+    assert(sng_public_goods_game_new(&g, 3, 1.0, 0.0, &e) != 0 &&
+      tc_msg(&e, "computation error: multiplier must be > 1.0 for a social dilemma") == 1, "then above 1");
+    assert(sng_public_goods_game_new(&g, 3, 2.0, 0.0, &e) != 0 &&
+      tc_msg(&e, "computation error: endowment must be positive, got 0") == 1, "then the endowment");
+    assert(sng_public_goods_game_new(&g, 3, 2.0, inf, &e) != 0 &&
+      tc_msg(&e, "computation error: endowment must be finite, got inf") == 1, "an infinite endowment");
+    tc_game(&g, 3, 2.0, 10.0);
+    var c[24];
+    tc_f4(&c, 3, 1.0, -1.0, 11.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    assert(sng_public_goods_round(&g, &c, 2, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: contributions length 2 != player_count 3") == 1, "the length");
+    assert(sng_public_goods_round(&g, &c, 3, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: contributions[1] must be non-negative, got -1") == 1, "the first refused");
+    tc_f4(&c, 3, 1.0, 10.5, 11.0, 0.0);
+    assert(sng_public_goods_round(&g, &c, 3, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: contributions[1] = 10.5 exceeds endowment 10") == 1, "form 12");
+    var lim: f64 = 10.000000010000001;
+    tc_f4(&c, 3, lim, 0.0, 0.0, 0.0);
+    assert_eq(sng_public_goods_round(&g, &c, 3, &o), SNG_ERR_NONE, "within the tolerance");
+    sng_public_goods_outcome_drop(&o);
+    g.multiplier = 0.5;
+    assert(sng_public_goods_round(&g, &c, 3, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: multiplier must be > 1.0 for a social dilemma") == 1, "an edited game");
+    var q[24];
+    var t, v = sng_social_optimum(&g, &q, 3, &e);
+    assert(is_err_result(t) == 1, "an edited game, for the optimum too");
+    var big: SngPublicGoodsGame;
+    var max: f64 = 0x7FEFFFFFFFFFFFFF;
+    tc_game(&big, 2, max, max);
+    tc_f4(&c, 2, max, max, 0.0, 0.0);
+    assert(sng_public_goods_round(&big, &c, 2, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: public share is not finite (overflow), got inf") == 1, "the share overflows");
+    tc_game(&big, 0 - 1, 2.0, 1.0);
+    t, v = sng_free_rider_equilibrium(&big, &q, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: cannot allocate 18446744073709551615 elements") == 1,
+      "usize::MAX players");
+    t, v = sng_social_optimum(&big, 0, 0, &e);
+    assert(is_err_result(t) == 1, "before the length query");
+    assert(sng_public_goods_round(&big, &c, 3, &o, &e) != 0 &&
+      tc_msg(&e, "computation error: contributions length 3 != player_count 18446744073709551615") == 1,
+      "the count unsigned");
+    var bids[24];
+    var r: SngAuctionResult;
+    assert(sng_sealed_bid_auction(&bids, 0, SNG_AUCTION_TYPE_FIRST_PRICE, &r, &e) != 0 &&
+      tc_msg(&e, "computation error: no bids provided") == 1, "no bids");
+    tc_f4(&bids, 3, 1.0, nan, -2.0, 0.0);
+    assert(sng_sealed_bid_auction(&bids, 3, SNG_AUCTION_TYPE_FIRST_PRICE, &r, &e) != 0 &&
+      tc_msg(&e, "computation error: bids[1] must be finite, got NaN") == 1, "the first refused bid");
+    assert(sng_sealed_bid_auction(&bids, 3, 2, &r, &e) != 0 &&
+      tc_msg(&e, "computation error: sng_sealed_bid_auction needs an auction type") == 1, "the type first");
+    var t2, v2 = sng_mechanism_efficiency(nan, 0.0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: actual_welfare must be finite, got NaN") == 1,
+      "the actual first");
+    t2, v2 = sng_mechanism_efficiency(1.0, -0.0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: optimal_welfare must be positive, got -0") == 1,
+      "then the optimum");
+    assert_eq(o.count, 0, "out left empty on a refusal");
+    return 0;
+}
+
+# The port's own: the caller buffers (ADR-005 row 3), signed zeros, the auction's order, the clamp's −0.
+fn test_buffers_and_edges() {
+    test_group("buffers_and_edges");
+    var e: SngError;
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var t, v = sng_free_rider_equilibrium(&g, 0, 0);
+    assert(is_ok(t) == 1 && v == 4, "a null out asks the length");
+    var q[32];
+    tc_f4(&q, 4, 7.0, 7.0, 7.0, 7.0);
+    t, v = sng_social_optimum(&g, &q, 3, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL && tc_at(&q, 0) == 7.0, "a short cap, untouched");
+    t, v = sng_free_rider_equilibrium(0, &q, 4, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "a null game");
+    var bids[32];
+    tc_f4(&bids, 4, -0.0, 0.0, -0.0, 0.0);
+    var r: SngAuctionResult;
+    assert_eq(sng_sealed_bid_auction(&bids, 4, SNG_AUCTION_TYPE_FIRST_PRICE, &r), SNG_ERR_NONE, "zeros");
+    assert(r.winner == 0 && load64(&r + 8) == 0x8000000000000000, "-0 first: nothing is above it");
+    tc_f4(&bids, 4, 5.0, 3.0, 4.0, 9.0);
+    assert_eq(sng_sealed_bid_auction(&bids, 4, SNG_AUCTION_TYPE_SECOND_PRICE, &r), SNG_ERR_NONE, "run");
+    assert(r.winner == 3 && r.price == 5.0, "the previous highest becomes the second");
+    var t2, v2 = sng_mechanism_efficiency(-0.0, 3.0);
+    assert(is_ok(t2) == 1 && v2 == 0x8000000000000000, "-0 / 3 stays -0 under clamp");
+    var max: f64 = 0x7FEFFFFFFFFFFFFF;
+    var tiny: f64 = 0.0;
+    store64(&tiny, 1);                                     # 2^-1074, the least subnormal
+    t2, v2 = sng_mechanism_efficiency(max, tiny);
+    var one: f64 = 1.0;
+    assert(is_ok(t2) == 1 && v2 == load64(&one), "an overflowing ratio clamps to 1");
+    var o: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_round(&g, 0, 4, &o, &e), SNG_ERR_COMPUTATION_ERROR, "a null slice");
+    assert_eq(sng_public_goods_round(0, &bids, 4, &o, &e), SNG_ERR_COMPUTATION_ERROR, "a null game");
+    assert_eq(sng_public_goods_round(&g, &bids, 0 - 1, &o, &e), SNG_ERR_COMPUTATION_ERROR, "a negative length");
+    assert(tc_msg(&e, "computation error: contributions.len() must be non-negative, got -1") == 1, "its message");
+    assert_eq(sng_public_goods_game_new(0, 3, 2.0, 1.0, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(sng_public_goods_game_validate(0, &e), SNG_ERR_COMPUTATION_ERROR, "a null game");
+    var pay[16];
+    tc_f4(&pay, 2, 1.0, 0.0, 0.0, 0.0);
+    store64(&pay + 8, 0x7FF8000000000000);
+    assert_eq(sng_public_goods_outcome_new(&o, &pay, 2, 3.0), SNG_ERR_NONE, "made");
+    var cl: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_outcome_clone(&cl, &o), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_public_goods_outcome_eq(&cl, &o), 0, "a NaN payoff equals nothing");
+    store64(cl.payoffs + 8, 0);
+    store64(o.payoffs + 8, 0x8000000000000000);
+    assert_eq(sng_public_goods_outcome_eq(&cl, &o), 1, "+0 equals -0");
+    cl.total_contribution = 4.0;
+    assert_eq(sng_public_goods_outcome_eq(&cl, &o), 0, "the totals differ");
+    store64(&pay, 9);
+    assert(tc_at(o.payoffs, 0) == 1.0, "a copy, not a view");
+    sng_public_goods_outcome_drop(&cl);
+    sng_public_goods_outcome_drop(&o);
+    sng_public_goods_outcome_drop(&o);
+    sng_public_goods_outcome_drop(0);
+    assert_eq(sng_public_goods_outcome_new(&o, 0, 0, 0.0), SNG_ERR_NONE, "an empty outcome");
+    assert(o.count == 0 && o.payoffs == 0, "empty");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: the JSON forms serde reads, the validating reader's order (ADR-005 row 15), and what it refuses.
+fn test_json_forms() {
+    test_group("json_forms");
+    var e: SngError;
+    var g: SngPublicGoodsGame;
+    var seq = " [4, 2.5, 1e1] ";
+    assert_eq(sng_public_goods_game_from_json(seq, strlen(seq), &g), SNG_ERR_NONE, "the sequence form");
+    assert(g.player_count == 4 && g.multiplier == 2.5 && g.endowment == 10.0, "read");
+    var bad = "{\"player_count\":0,\"multiplier\":2.0,\"endowment\":1.0} x";
+    assert_eq(sng_public_goods_game_from_json(bad, strlen(bad), &g, &e), SNG_ERR_COMPUTATION_ERROR,
+      "validated before the tail");
+    assert(tc_msg(&e, "computation error: player_count must be > 0") == 1, "the check's message");
+    var tail = "{\"player_count\":1,\"multiplier\":2.0,\"endowment\":1.0} x";
+    assert_eq(sng_public_goods_game_from_json(tail, strlen(tail), &g, &e), SNG_ERR_DESERIALIZE, "then the tail");
+    var big = "{\"player_count\":9223372036854775808,\"multiplier\":2.0,\"endowment\":1.0}";
+    assert_eq(sng_public_goods_game_from_json(big, strlen(big), &g, &e), SNG_ERR_DESERIALIZE, "2^63 (row 5)");
+    var miss = "{\"player_count\":1,\"multiplier\":2.0}";
+    assert_eq(sng_public_goods_game_from_json(miss, strlen(miss), &g, &e), SNG_ERR_DESERIALIZE, "a missing field");
+    assert(g.player_count == 4, "out untouched");
+    var o: SngPublicGoodsOutcome;
+    var oseq = "[[1,-0.5e1],2]";
+    assert_eq(sng_public_goods_outcome_from_json(oseq, strlen(oseq), &o), SNG_ERR_NONE, "the outcome's sequence form");
+    assert(o.count == 2 && tc_at(o.payoffs, 1) == -5.0 && o.total_contribution == 2.0, "read");
+    sng_public_goods_outcome_drop(&o);
+    var onull = "{\"payoffs\":[null],\"total_contribution\":0}";
+    assert_eq(sng_public_goods_outcome_from_json(onull, strlen(onull), &o, &e), SNG_ERR_DESERIALIZE, "a null payoff");
+    assert_eq(o.count, 0, "out empty");
+    var r: SngAuctionResult;
+    var rs = "[7, 1.5]";
+    assert_eq(sng_auction_result_from_json(rs, strlen(rs), &r), SNG_ERR_NONE, "the result's sequence form");
+    assert(r.winner == 7 && r.price == 1.5, "read");
+    var rneg = "{\"winner\":-1,\"price\":1}";
+    assert_eq(sng_auction_result_from_json(rneg, strlen(rneg), &r, &e), SNG_ERR_DESERIALIZE, "a negative winner");
+    var at = 0 - 1;
+    var obj = "{\"SecondPrice\":null}";
+    assert_eq(sng_auction_type_from_json(obj, strlen(obj), &at), SNG_ERR_NONE, "the object form");
+    assert_eq(at, SNG_AUCTION_TYPE_SECOND_PRICE, "SecondPrice");
+    var low = "\"firstPrice\"";
+    assert_eq(sng_auction_type_from_json(low, strlen(low), &at, &e), SNG_ERR_DESERIALIZE, "another case");
+    assert_eq(at, SNG_AUCTION_TYPE_SECOND_PRICE, "out untouched");
+    var sb = str_builder_new();
+    assert_eq(sng_auction_type_to_json(2, sb, &e), SNG_ERR_COMPUTATION_ERROR, "no type");
+    assert(streq(sng_auction_type_name(SNG_AUCTION_TYPE_FIRST_PRICE), "FirstPrice") == 1, "the name");
+    assert(streq(sng_auction_type_name(9), "Unknown") == 1, "no type's name");
+    var nanr: SngAuctionResult;
+    assert_eq(sng_auction_result_new(&nanr, 0 - 1, 0x7FF8000000000000), SNG_ERR_NONE, "made");
+    assert_eq(sng_auction_result_to_json(&nanr, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"winner\":18446744073709551615,\"price\":null}") == 1, "usize::MAX and null");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of the round, the outcome's copy and its reader refused in turn, cleanly, then
+# granted.
+fn test_refused_allocations() {
+    test_group("refused_allocations");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 4, 2.0, 10.0);
+    var c[32];
+    tc_f4(&c, 4, 1.0, 2.0, 3.0, 4.0);
+    var doc = "{\"payoffs\":[1.0,2.0,3.0],\"total_contribution\":6.0}";
+    var e: SngError;
+    var o: SngPublicGoodsOutcome;
+    var clean = 1;
+    var which = 0;
+    while (which < 3) {
+        var live = _sng_alloc_live_blocks();
+        var done = 0;
+        var j = 0;
+        while (done == 0 && j < 10) {
+            _sng_alloc_fail_after(j);
+            var code = SNG_ERR_NONE;
+            if (which == 0) {
+                code = sng_public_goods_round(&g, &c, 4, &o, &e);
+            } elif (which == 1) {
+                code = sng_public_goods_outcome_new(&o, &c, 4, 1.0, &e);
+            } else {
+                code = sng_public_goods_outcome_from_json(doc, strlen(doc), &o, &e);
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (code == SNG_ERR_NONE) {
+                done = 1;
+                sng_public_goods_outcome_drop(&o);
+            } elif (code != SNG_ERR_OUT_OF_MEMORY || o.count != 0 || o.payoffs != 0) {
+                clean = 0;
+            }
+            if (_sng_scratch_claimed() != 0) { clean = 0; }
+            j = j + 1;
+        }
+        if (done == 0 || j < 2 || _sng_alloc_live_blocks() != live) { clean = 0; }
+        which = which + 1;
+    }
+    assert(clean == 1, "each refused cleanly, then granted");
+    return 0;
+}
+
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of the game, the equilibria, an auction and the JSON move
+# neither the heap nor the pool.
+fn test_soak() {
+    test_group("soak");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 100, 2.0, 10.0);
+    var c[800];
+    var k = 0;
+    while (k < 100) {
+        var x: f64 = f64_from(k % 11);
+        store64(&c + k * 8, load64(&x));
+        k = k + 1;
+    }
+    var q[800];
+    var sb = str_builder_new();
+    var o: SngPublicGoodsOutcome;
+    var back: SngPublicGoodsOutcome;
+    var gb: SngPublicGoodsGame;
+    var r: SngAuctionResult;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var code = sng_public_goods_round(&g, &c, 100, &o);
+        store64(sb + 8, 0);
+        code = code + sng_public_goods_outcome_to_json(&o, sb);
+        code = code + sng_public_goods_outcome_from_json(load64(sb), load64(sb + 8), &back);
+        if (sng_public_goods_outcome_eq(&o, &back) != 1) { same = 0; }
+        sng_public_goods_outcome_drop(&o);
+        sng_public_goods_outcome_drop(&back);
+        store64(sb + 8, 0);
+        code = code + sng_public_goods_game_to_json(&g, sb);
+        code = code + sng_public_goods_game_from_json(load64(sb), load64(sb + 8), &gb);
+        code = code + sng_sealed_bid_auction(&c, 100, SNG_AUCTION_TYPE_SECOND_PRICE, &r);
+        var t, v = sng_free_rider_equilibrium(&g, &q, 100);
+        if (code != 0 || is_ok(t) != 1 || r.winner != 10 || r.price != 10.0) { same = 0; }
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_public_goods_all_contribute();
+    test_public_goods_free_rider();
+    test_public_goods_none_contribute();
+    test_public_goods_wrong_length_error();
+    test_public_goods_negative_contribution_error();
+    test_public_goods_excess_contribution_error();
+    test_game_invalid_multiplier();
+    test_game_zero_players();
+    test_free_rider_equilibrium_low_mpcr();
+    test_free_rider_equilibrium_high_mpcr();
+    test_social_optimum_full_contribution();
+    test_social_dilemma_gap();
+    test_first_price_auction();
+    test_second_price_auction();
+    test_auction_single_bidder();
+    test_auction_tied_bids();
+    test_auction_empty_error();
+    test_auction_negative_bid_error();
+    test_mechanism_efficiency_perfect();
+    test_mechanism_efficiency_half();
+    test_mechanism_efficiency_zero_optimal_error();
+    test_public_goods_game_serde_roundtrip();
+    test_public_goods_outcome_serde_roundtrip();
+    test_auction_type_serde_roundtrip();
+    test_auction_result_serde_roundtrip();
+    test_second_price_tie_pays_tied_bid();
+    test_mechanism_efficiency_clamp_negative();
+    test_mechanism_efficiency_clamp_above_one();
+    test_free_rider_equilibrium_mpcr_exactly_one();
+    test_social_optimum_direct();
+    test_public_goods_deserialize_rejects_invalid();
+    test_public_goods_social_dilemma();
+    test_messages();
+    test_buffers_and_edges();
+    test_json_forms();
+    test_refused_allocations();
+    test_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

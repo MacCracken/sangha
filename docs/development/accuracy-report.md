@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**72 functions, 41,506 rows, 152,763 float outputs; 128,375 correctly rounded, 24,388 not.**
+**83 functions, 41,999 rows, 159,684 float outputs; 134,769 correctly rounded, 24,915 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -89,13 +89,24 @@ validate.py checks each of them against the Rust text.
 | `collective` | `VoteResult::from_json` | A | the decimals the document spells | 5 | 10 | 10 | 0 | 0.000 | collective.tsv:368 [1] |
 | `collective` | `wisdom_of_crowds` | B | the mean, the middle value(s), or the mean of the middle 80 %, exact | 672 | 672 | 549 | 3 | ∞ | collective.tsv:532 |
 | `collective` | `jury_theorem` | C | Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact | 522 | 522 | 155 | 0 | 5.858e+05 | collective.tsv:1620 |
+| `coordination` | `PublicGoodsGame::new` | A | the fields given | 26 | 52 | 52 | 0 | 0.000 | coordination.tsv:6 [0] |
+| `coordination` | `PublicGoodsGame::from_json` | A | the decimals the document spells | 6 | 12 | 12 | 0 | 0.000 | coordination.tsv:131 [0] |
+| `coordination` | `public_goods_round` | B | (e − cᵢ) + m · Σc / n, and Σc, exact | 89 | 1,352 | 825 | 0 | 2.885 | coordination.tsv:278 [3] |
+| `coordination` | `free_rider_equilibrium` | A | e each when m/n ≥ 1, else 0 | 32 | 2,591 | 2,591 | 0 | 0.000 | coordination.tsv:291 [0] |
+| `coordination` | `social_optimum` | A | e each | 32 | 2,591 | 2,591 | 0 | 0.000 | coordination.tsv:292 [0] |
+| `coordination` | `sealed_bid_auction` | A | the highest bid, or the highest other one (0 for none) | 208 | 208 | 208 | 0 | 0.000 | coordination.tsv:369 |
+| `coordination` | `mechanism_efficiency` | B | actual / optimal in [0, 1], exact | 81 | 81 | 81 | 0 | 0.477 | coordination.tsv:707 |
+| `coordination` | `PublicGoodsOutcome::new` | A | the values given | 4 | 13 | 13 | 2 | 0.000 | coordination.tsv:724 [0] |
+| `coordination` | `PublicGoodsOutcome::from_json` | A | the decimals the document spells | 5 | 11 | 11 | 0 | 0.000 | coordination.tsv:739 [0] |
+| `coordination` | `AuctionResult::new` | A | the price given | 5 | 5 | 5 | 1 | 0.000 | coordination.tsv:764 |
+| `coordination` | `AuctionResult::from_json` | A | the decimal the document spells | 5 | 5 | 5 | 0 | 0.000 | coordination.tsv:774 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-24,361 outputs, the 40 farthest first.
+24,888 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|

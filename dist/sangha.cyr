@@ -579,9 +579,11 @@ struct SngError {
 # cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
 # count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed; 10 network.rs's `edges length {index} != node_count
 # {value}`; 11 the template at `{name}`, its first `{}` filled with {index} and its second with {value} (a module's
-# `format!` text with one or two usizes: `vote index {v} out of bounds for {n} candidates`). Forms 4, 5, 10 and 11
-# print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's 18446744073709551615, as 1.1.0 prints
-# it (ADR-005, M3a). 0: nothing recorded.
+# `format!` text with one or two usizes: `vote index {v} out of bounds for {n} candidates`); 12 the template at
+# `{name}` with typed holes, `{u}` filled with {index} as a usize, `{f}` with the f64 whose bits are {value} and `{g}`
+# with the f64 whose bits are {req}, each f64 in Rust's Display (a module's `format!` text with f64s:
+# `contributions[{u}] = {f} exceeds endowment {g}`). Forms 4, 5, 10, 11 and 12 print their integers unsigned: they are
+# a usize's bits, so −1 is usize::MAX's 18446744073709551615, as 1.1.0 prints it (ADR-005, M3a). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -594,6 +596,7 @@ const _SNG_FORM_ADOPTERS = 8;
 const _SNG_FORM_COUNT = 9;
 const _SNG_FORM_SHAPE = 10;
 const _SNG_FORM_UFMT = 11;
+const _SNG_FORM_TFMT = 12;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -661,6 +664,11 @@ fn _sng_fail_text(err: *SngError, kind, text): i64 {
 # A template (form 11) under `kind`: the C string `template`, its `{}`s filled with the usizes a, then b.
 fn _sng_fail_ufmt(err: *SngError, kind, template, a, b): i64 {
     return _sng_fail(err, kind, _SNG_FORM_UFMT, template, a, "", b);
+}
+
+# A typed template (form 12) under `kind`: `{u}` takes the usize u, `{f}` the f64 x and `{g}` the f64 y.
+fn _sng_fail_tfmt(err: *SngError, kind, template, u, x: f64, y: f64): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_TFMT, template, u, load64(&y), load64(&x));
 }
 
 # A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
@@ -879,6 +887,30 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
             } else {
                 at = _sng_err_put(buf, cap, at, t + k, 1);
                 k = k + 1;
+            }
+        }
+        return at;
+    }
+    if (form == _SNG_FORM_TFMT) {
+        var tt = err.name;
+        var kt = 0;
+        while (load8(tt + kt) != 0) {
+            var hole = 0;
+            if (load8(tt + kt) == 123 && load8(tt + kt + 1) != 0) {
+                if (load8(tt + kt + 2) == 125) { hole = load8(tt + kt + 1); }
+            }
+            if (hole == 117) {
+                at = _sng_err_udec(buf, cap, at, err.index);
+                kt = kt + 3;
+            } elif (hole == 102) {
+                at = _sng_err_f64(buf, cap, at, err.value);
+                kt = kt + 3;
+            } elif (hole == 103) {
+                at = _sng_err_f64(buf, cap, at, err.req);
+                kt = kt + 3;
+            } else {
+                at = _sng_err_put(buf, cap, at, tt + kt, 1);
+                kt = kt + 1;
             }
         }
         return at;
@@ -8960,5 +8992,611 @@ fn sng_jury_theorem(p: f64, jury_size, err: *SngError = 0): Result {
     }
     _sng_scratch_give(fact, slot);
     var r: f64 = _sng_min(prob, 1.0);
+    return Ok(load64(&r));
+}
+
+# --- coordination.cyr ---
+
+# coordination.cyr — sangha 1.1.0's src/coordination.rs: multi-agent coordination. M4b part 1 ports the public goods
+# game and the auctions: `PublicGoodsGame` (validated, with its validating serde JSON), `PublicGoodsOutcome` and
+# `AuctionResult` with their JSON, `AuctionType`, `public_goods_round`, `free_rider_equilibrium`, `social_optimum`,
+# `sealed_bid_auction` and `mechanism_efficiency`; part 2 the tragedy of the commons, the discount and the folk
+# theorem.
+#
+# `PublicGoodsGame` and `AuctionResult` hold no vector, so each is a plain struct in the caller's storage, filled by its
+# constructor. `PublicGoodsOutcome { payoffs: Vec<f64>, total_contribution }` owns one, so it is a record whose vector
+# the counted allocator owns (ADR-005 row 4), as `VoteResult` is: `_new` copies, `_drop` frees, `_clone` and `_eq` are
+# the derives. The equilibria, 1.1.0's `Vec<f64>`, go into a caller buffer (row 3): a null `out` asks for the length,
+# and a count whose words pass isize::MAX is 1.1.0's own `cannot allocate {n} elements` (`try_filled_vec`). A player
+# count is a usize's bits, compared and printed unsigned (row 5).
+
+# 1.1.0's `AuctionType`, in declaration order (append-only, never renumbered: the Cyrius form of #[non_exhaustive]).
+enum SngAuctionType {
+    SNG_AUCTION_TYPE_FIRST_PRICE = 0;
+    SNG_AUCTION_TYPE_SECOND_PRICE = 1;
+}
+
+# The number of auction types: every type is in 0 .. SNG_AUCTION_TYPE_COUNT − 1.
+const SNG_AUCTION_TYPE_COUNT = 2;
+
+# 1.1.0's `PublicGoodsGame`: the players, the pool's multiplier (> 1) and each player's endowment (> 0).
+struct SngPublicGoodsGame {
+    player_count;
+    multiplier: f64;
+    endowment: f64;
+}
+
+# 1.1.0's `PublicGoodsOutcome`: `count` payoffs, one f64 per player, at `payoffs`, and the total contributed.
+struct SngPublicGoodsOutcome {
+    payoffs;
+    count;
+    total_contribution: f64;
+}
+
+# 1.1.0's `AuctionResult`: the winning bidder's index and the price it pays.
+struct SngAuctionResult {
+    winner;
+    price: f64;
+}
+
+# ── PublicGoodsGame ────────────────────────────────────────────────────────────────────
+
+# 1.1.0's checks of a game, in its order: `player_count must be > 0`, `validate_finite(multiplier)`, `multiplier must
+# be > 1.0 for a social dilemma`, `validate_positive(endowment)`. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the
+# message recorded. The ranges are tested inline first; the chain runs only to name a failure.
+#must_use
+fn _sng_pgg_check(player_count, multiplier: f64, endowment: f64, err: *SngError = 0): i64 {
+    if (player_count != 0 && multiplier - multiplier == 0.0 && multiplier > 1.0 && endowment > 0.0 &&
+      endowment < _SNG_F64_INF) {
+        return SNG_ERR_NONE;
+    }
+    if (player_count == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "player_count must be > 0"); }
+    var c = _sng_validate_finite(multiplier, "multiplier", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (multiplier <= 1.0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "multiplier must be > 1.0 for a social dilemma");
+    }
+    return _sng_validate_positive(endowment, "endowment", err);
+}
+
+# `PublicGoodsGame::new(player_count, multiplier, endowment)`: fills *out. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_COMPUTATION_ERROR for no players, a multiplier that is not finite or not above 1, an endowment that is not
+# positive and finite, in that order, or a null out. player_count is a usize.
+#must_use
+fn sng_public_goods_game_new(out: *SngPublicGoodsGame, player_count, multiplier: f64, endowment: f64,
+  err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_game_new needs a game"); }
+    var c = _sng_pgg_check(player_count, multiplier, endowment, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.player_count = player_count;
+    out.multiplier = multiplier;
+    out.endowment = endowment;
+    return SNG_ERR_NONE;
+}
+
+# `PublicGoodsGame::validate()`: the constructor's checks on a game whose fields may have been edited. SNG_ERR_NONE,
+# or SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null game included).
+#must_use
+fn sng_public_goods_game_validate(game: *SngPublicGoodsGame, err: *SngError = 0): i64 {
+    if (game == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_game_validate needs a game");
+    }
+    return _sng_pgg_check(game.player_count, game.multiplier, game.endowment, err);
+}
+
+# Appends `{"player_count":3,"multiplier":2.0,"endowment":10.0}`, serde's derive of PublicGoodsGame (written as it
+# stands, unvalidated, `null` for a field that is not finite). Room is reserved first, so sb gets all of it or
+# nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null game or builder.
+#must_use
+fn sng_public_goods_game_to_json(game: *SngPublicGoodsGame, sb, err: *SngError = 0): i64 {
+    if (game == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_game_to_json needs a game and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, 2 * _SNG_JSON_F64_ROOM + 80);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "player_count", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, game.player_count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "multiplier", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, game.multiplier); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "endowment", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, game.endowment); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# serde_json's `end()`: 1 when text[from, n) is only whitespace, else 0.
+#must_use
+fn _sng_coord_tail_ok(text, from, n): i64 {
+    var k = from;
+    while (k < n) {
+        if (_sng_json_ws(load8(text + k)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads a PublicGoodsGame document, text[0, n), into *out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"player_count": …, "multiplier": …, "endowment": …}` (or `[3, 2.0, 10.0]`), then
+# `PublicGoodsGame::new` checks it, then only whitespace may follow. SNG_ERR_NONE, or (out untouched):
+# - the check's code and record (ADR-005 row 15), even with malformed text after the document;
+# - SNG_ERR_DESERIALIZE for what serde_json refuses itself (a player count of 2⁶³ or more among them, which 1.1.0
+#   reads: row 5), or text after a valid document;
+# - SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_public_goods_game_from_json(text, n, out: *SngPublicGoodsGame, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_game_from_json needs a game and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var names[24];
+    store64(&names, "player_count");
+    store64(&names + 8, "multiplier");
+    store64(&names + 16, "endowment");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[24];
+    var pc[8];
+    var m[8];
+    var en[8];
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &m); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &en); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var multiplier: f64 = load64(&m);
+    var endowment: f64 = load64(&en);
+    var c = _sng_pgg_check(load64(&pc), multiplier, endowment, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_coord_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.player_count = load64(&pc);
+    out.multiplier = multiplier;
+    out.endowment = endowment;
+    return SNG_ERR_NONE;
+}
+
+# ── PublicGoodsOutcome ─────────────────────────────────────────────────────────────────
+
+# `PublicGoodsOutcome::new(payoffs, total_contribution)`: fills out with a copy of the count f64s at payoffs.
+# SNG_ERR_NONE, or (out empty) ComputationError for a negative count or a null payoffs with count > 0 (ADR-005 row 5),
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_public_goods_outcome_new(out: *SngPublicGoodsOutcome, payoffs, count, total_contribution: f64,
+  err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_outcome_new needs an outcome");
+    }
+    out.payoffs = 0;
+    out.count = 0;
+    out.total_contribution = 0.0;
+    var c = _sng_validate_slice(payoffs, count, "payoffs.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var p = 0;
+    if (count > 0) {
+        p = _sng_alloc(_sng_sz_mul(count, 8));
+        if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+        _sng_copy_words(p, payoffs, count);
+    }
+    out.payoffs = p;
+    out.count = count;
+    out.total_contribution = total_contribution;
+    return SNG_ERR_NONE;
+}
+
+# Frees the outcome's payoffs; o is then empty. Safe twice, and on a null o.
+fn sng_public_goods_outcome_drop(o: *SngPublicGoodsOutcome): i64 {
+    if (o == 0) { return 0; }
+    _sng_free(o.payoffs);
+    o.payoffs = 0;
+    o.count = 0;
+    return 0;
+}
+
+# `PartialEq` (derived): 1 when the payoffs and the totals are equal as f64s (a NaN equals nothing, +0 equals −0),
+# else 0 (and 0 when either is null).
+#must_use
+fn sng_public_goods_outcome_eq(a: *SngPublicGoodsOutcome, b: *SngPublicGoodsOutcome): i64 {
+    if (a == 0 || b == 0 || a.count != b.count) { return 0; }
+    var k = 0;
+    while (k < a.count) {
+        var x: f64 = load64(a.payoffs + k * 8);
+        var y: f64 = load64(b.payoffs + k * 8);
+        if (!(x == y)) { return 0; }
+        k = k + 1;
+    }
+    var ta: f64 = a.total_contribution;
+    var tb: f64 = b.total_contribution;
+    if (!(ta == tb)) { return 0; }
+    return 1;
+}
+
+# `Clone` (derived): fills out with a copy of o. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_public_goods_outcome_clone(out: *SngPublicGoodsOutcome, o: *SngPublicGoodsOutcome, err: *SngError = 0): i64 {
+    if (o == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_outcome_clone needs an outcome");
+    }
+    return sng_public_goods_outcome_new(out, o.payoffs, o.count, o.total_contribution, err);
+}
+
+# Appends `{"payoffs":[15.0,15.0],"total_contribution":20.0}`, serde's derive (`null` for a value that is not finite).
+# Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null outcome or builder.
+#must_use
+fn sng_public_goods_outcome_to_json(o: *SngPublicGoodsOutcome, sb, err: *SngError = 0): i64 {
+    if (o == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_outcome_to_json needs an outcome and a builder");
+    }
+    var need = _sng_sz_add(48 + _SNG_JSON_F64_ROOM, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, o.count));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "payoffs", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < o.count) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        var x: f64 = load64(o.payoffs + k * 8);
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, x); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "total_contribution", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, o.total_contribution); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a PublicGoodsOutcome document, text[0, n), into out as serde's derive reads it:
+# `{"payoffs":[…],"total_contribution":…}` or `[[…], …]`, each value any JSON number in f64's range. SNG_ERR_NONE with
+# out filled (drop it), or (out empty) SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a
+# null out or text, or a negative n.
+#must_use
+fn sng_public_goods_outcome_from_json(text, n, out: *SngPublicGoodsOutcome, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_outcome_from_json needs an outcome and a text");
+    }
+    out.payoffs = 0;
+    out.count = 0;
+    out.total_contribution = 0.0;
+    var doc[_SNG_JSON_DOC_SIZE];
+    var names[16];
+    store64(&names, "payoffs");
+    store64(&names + 8, "total_contribution");
+    var slots[16];
+    var tot[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    var pv = load64(&slots);
+    if (e == SNG_ERR_NONE && bayan_json_v_tag(pv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }
+    var count = 0;
+    var p = 0;
+    if (e == SNG_ERR_NONE) {
+        count = bayan_json_v_arr_len(pv);
+        if (count > 0) {
+            p = _sng_alloc(_sng_sz_mul(count, 8));
+            if (p == 0) { e = SNG_ERR_OUT_OF_MEMORY; }
+        }
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < count) {
+            e = _sng_json_f64(bayan_json_v_arr_get(pv, k), p + k * 8);
+            k = k + 1;
+        }
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &tot); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) {
+        _sng_free(p);
+        return _sng_fail_plain(err, e);
+    }
+    var total: f64 = load64(&tot);
+    out.payoffs = p;
+    out.count = count;
+    out.total_contribution = total;
+    return SNG_ERR_NONE;
+}
+
+# ── AuctionType and AuctionResult ──────────────────────────────────────────────────────
+
+# A type's Rust variant name ("SecondPrice"), as serde writes it; "Unknown" for a value that is no auction type.
+#must_use
+fn sng_auction_type_name(auction_type): cstring {
+    match auction_type {
+        SNG_AUCTION_TYPE_FIRST_PRICE => { return "FirstPrice"; }
+        SNG_AUCTION_TYPE_SECOND_PRICE => { return "SecondPrice"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# 1 when the value is an auction type.
+#must_use
+#pure
+fn _sng_is_auction_type(t): i64 {
+    if (t >= 0 && t < SNG_AUCTION_TYPE_COUNT) { return 1; }
+    return 0;
+}
+
+# The types' names in order, into names[0, SNG_AUCTION_TYPE_COUNT).
+fn _sng_auction_type_names(names): i64 {
+    var k = 0;
+    while (k < SNG_AUCTION_TYPE_COUNT) {
+        store64(names + k * 8, sng_auction_type_name(k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the type's JSON, serde's unit variant `"FirstPrice"`, to the builder sb. SNG_ERR_NONE, or
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a value that is no auction type or a null builder.
+#must_use
+fn sng_auction_type_to_json(auction_type, sb, err: *SngError = 0): i64 {
+    if (sb == 0 || _sng_is_auction_type(auction_type) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_auction_type_to_json needs a type and a builder");
+    }
+    var name = sng_auction_type_name(auction_type);
+    var e = _sng_json_w_reserve(sb, strlen(name) + 2);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, name); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an AuctionType document, text[0, n), into *out as serde reads a unit variant: `"FirstPrice"` or
+# `{"FirstPrice":null}`. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out untouched), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_auction_type_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_auction_type_from_json needs a type and a text");
+    }
+    var names[16];
+    _sng_auction_type_names(&names);
+    var doc[_SNG_JSON_DOC_SIZE];
+    var j[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(_sng_json_root(&doc), &names, SNG_AUCTION_TYPE_COUNT, &j); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    store64(out, load64(&j));
+    return SNG_ERR_NONE;
+}
+
+# `AuctionResult::new(winner, price)`: fills *out. SNG_ERR_NONE; it fails only for a null out
+# (SNG_ERR_COMPUTATION_ERROR). winner is a usize.
+fn sng_auction_result_new(out: *SngAuctionResult, winner, price: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_auction_result_new needs a result"); }
+    out.winner = winner;
+    out.price = price;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"winner":2,"price":50.0}`, serde's derive (the winner unsigned, `null` for a price that is not finite).
+# Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null result or builder.
+#must_use
+fn sng_auction_result_to_json(r: *SngAuctionResult, sb, err: *SngError = 0): i64 {
+    if (r == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_auction_result_to_json needs a result and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM + 48);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "winner", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, r.winner); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "price", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, r.price); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an AuctionResult document, text[0, n), into *out as serde's derive reads it: `{"winner":…,"price":…}` or
+# `[winner, price]`, the winner a usize and the price any JSON number in f64's range. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_DESERIALIZE (a winner of 2⁶³ or more among them: ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_auction_result_from_json(text, n, out: *SngAuctionResult, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_auction_result_from_json needs a result and a text");
+    }
+    var names[16];
+    store64(&names, "winner");
+    store64(&names + 8, "price");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[16];
+    var w[8];
+    var pr[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &w); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &pr); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var price: f64 = load64(&pr);
+    out.winner = load64(&w);
+    out.price = price;
+    return SNG_ERR_NONE;
+}
+
+# ── the public goods game ──────────────────────────────────────────────────────────────
+
+# `public_goods_round(game, contributions)`: each player keeps what it doesn't contribute and gets an equal share of
+# the multiplied pool, `(endowment − cᵢ) + multiplier · Σc / n`, Σc summed in order from +0. Fills out (drop it) with
+# the n payoffs and Σc. SNG_ERR_NONE, or (out empty), in 1.1.0's order after a malformed slice: the game's own check;
+# `contributions length {} != player_count {}`; then each contribution in turn, `validate_non_negative_at` and
+# `contributions[{i}] = {c} exceeds endowment {e}` past endowment · (1 + 10⁻⁹) + 10⁻¹⁵ (error form 12); then
+# `public share is not finite (overflow)`. SNG_ERR_OUT_OF_MEMORY when the payoffs can't be had, or
+# SNG_ERR_COMPUTATION_ERROR for a null game or out.
+#must_use
+fn sng_public_goods_round(game: *SngPublicGoodsGame, contributions, n, out: *SngPublicGoodsOutcome,
+  err: *SngError = 0): i64 {
+    if (game == 0 || out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_round needs a game and an outcome");
+    }
+    out.payoffs = 0;
+    out.count = 0;
+    out.total_contribution = 0.0;
+    var c = _sng_validate_slice(contributions, n, "contributions.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var endowment: f64 = game.endowment;
+    var multiplier: f64 = game.multiplier;
+    c = _sng_pgg_check(game.player_count, multiplier, endowment, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (n != game.player_count) {
+        return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "contributions length {} != player_count {}", n,
+          game.player_count);
+    }
+    var rel: f64 = 1.0 + _SNG_ENDOWMENT_REL_TOLERANCE;
+    var scaled: f64 = endowment * rel;
+    var limit: f64 = scaled + _SNG_ENDOWMENT_ABS_TOLERANCE;
+    # One test for both checks: 0 ≤ c ≤ hi, hi the limit, or f64::MAX when the limit overflows (any finite c is
+    # then within it), so NaN, ±inf, a negative and an excess all fail it.
+    var hi: f64 = limit;
+    if (!(hi < _SNG_F64_INF)) { hi = 0x7FEFFFFFFFFFFFFF; }
+    var total: f64 = 0.0;
+    var q = contributions;
+    var end = contributions + n * 8;
+    while (q < end) {
+        var x: f64 = load64(q);
+        if (!(x >= 0.0 && x <= hi)) {
+            var k = (q - contributions) >> 3;
+            c = _sng_validate_non_negative_at(x, "contributions", k, err);
+            if (c != SNG_ERR_NONE) { return c; }
+            return _sng_fail_tfmt(err, SNG_ERR_COMPUTATION_ERROR, "contributions[{u}] = {f} exceeds endowment {g}", k,
+              x, endowment);
+        }
+        total = total + x;
+        q = q + 8;
+    }
+    var nf: f64 = _sng_usize_f64(game.player_count);
+    var pool: f64 = multiplier * total;
+    var share: f64 = pool / nf;
+    if (!(share - share == 0.0)) { return _sng_finite_result(share, "public share", err); }
+    var p = _sng_alloc(_sng_sz_mul(n, 8));
+    if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    q = contributions;
+    var w = p;
+    while (q < end) {
+        var y: f64 = load64(q);
+        var kept: f64 = endowment - y;
+        var pay: f64 = kept + share;
+        store64(w, load64(&pay));
+        q = q + 8;
+        w = w + 8;
+    }
+    out.payoffs = p;
+    out.count = n;
+    out.total_contribution = total;
+    return SNG_ERR_NONE;
+}
+
+# The equilibria's shared tail, 1.1.0's `try_filled_vec(value, n)` into a caller buffer: Err(`cannot allocate {n}
+# elements`) when n words pass isize::MAX, as 1.1.0 refuses them; then Ok(n) for a null out (the length alone);
+# Err(SNG_ERR_BUFFER_TOO_SMALL) for cap < n (nothing written); else out[0, n) = value and Ok(n).
+#must_use
+fn _sng_coord_fill(value: f64, n, out, cap, err: *SngError = 0): Result {
+    if (n < 0 || n > 9223372036854775807 / 8) { return Err(_sng_allocation_failed(n, err)); }
+    if (out == 0) { return Ok(n); }
+    if (cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    var k = 0;
+    while (k < n) {
+        store64(out + k * 8, load64(&value));
+        k = k + 1;
+    }
+    return Ok(n);
+}
+
+# `free_rider_equilibrium(game)`: every player contributes nothing when the marginal per-capita return
+# multiplier / player_count is below 1, else the whole endowment, into the caller's f64s out[0, cap) (ADR-005 row 3).
+# Ok(player_count), or Err: the game's own check (a null game too), then `cannot allocate {n} elements` for a count
+# 1.1.0 can't allocate; Ok(player_count) with nothing written for a null out; SNG_ERR_BUFFER_TOO_SMALL for a short cap.
+#must_use
+fn sng_free_rider_equilibrium(game: *SngPublicGoodsGame, out, cap, err: *SngError = 0): Result {
+    var c = sng_public_goods_game_validate(game, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var nf: f64 = _sng_usize_f64(game.player_count);
+    var mpcr: f64 = game.multiplier / nf;
+    var each: f64 = 0.0;
+    if (mpcr >= 1.0) { each = game.endowment; }
+    var t, v = _sng_coord_fill(each, game.player_count, out, cap, err);
+    if (is_err_result(t) == 1) { return Err(v); }
+    return Ok(v);
+}
+
+# `social_optimum(game)`: every player contributes its whole endowment, into the caller's f64s out[0, cap). Ok, Err
+# and the null out as `sng_free_rider_equilibrium`.
+#must_use
+fn sng_social_optimum(game: *SngPublicGoodsGame, out, cap, err: *SngError = 0): Result {
+    var c = sng_public_goods_game_validate(game, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var t, v = _sng_coord_fill(game.endowment, game.player_count, out, cap, err);
+    if (is_err_result(t) == 1) { return Err(v); }
+    return Ok(v);
+}
+
+# ── the auctions and mechanism efficiency ──────────────────────────────────────────────
+
+# `sealed_bid_auction(bids, auction_type)`: the highest bidder wins, the first on a tie, and pays its own bid
+# (FirstPrice) or the second-highest (SecondPrice: Vickrey's; the tied amount on a tie, 0 for a lone bidder). Fills
+# *out. SNG_ERR_NONE, or (out untouched) ComputationError for a type that is none of the two or a malformed slice, then,
+# in 1.1.0's order, for no bids (`no bids provided`) or the first bid that is negative or not finite; or
+# SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_sealed_bid_auction(bids, n, auction_type, out: *SngAuctionResult, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sealed_bid_auction needs a result"); }
+    if (_sng_is_auction_type(auction_type) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sealed_bid_auction needs an auction type");
+    }
+    var c = _sng_validate_slice(bids, n, "bids.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (n == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "no bids provided"); }
+    var q = bids;
+    var end = bids + n * 8;
+    while (q < end) {
+        var x: f64 = load64(q);
+        if (!(x >= 0.0 && x < _SNG_F64_INF)) { return _sng_validate_non_negative_at(x, "bids", (q - bids) >> 3, err); }
+        q = q + 8;
+    }
+    var winner = 0;
+    var highest: f64 = load64(bids);
+    var second: f64 = 0.0;
+    var k = 1;
+    q = bids + 8;
+    while (q < end) {
+        var b: f64 = load64(q);
+        if (b > highest) {
+            second = highest;
+            highest = b;
+            winner = k;
+        } elif (b > second) {
+            second = b;
+        }
+        k = k + 1;
+        q = q + 8;
+    }
+    var price: f64 = highest;
+    if (auction_type == SNG_AUCTION_TYPE_SECOND_PRICE) { price = second; }
+    out.winner = winner;
+    out.price = price;
+    return SNG_ERR_NONE;
+}
+
+# `mechanism_efficiency(actual_welfare, optimal_welfare)`: actual / optimal, clamped to [0, 1] by `f64::clamp` (two
+# comparisons, so −0 stays −0). Ok(its bits), or Err(ComputationError), in 1.1.0's order, for an actual welfare that is
+# not finite or an optimal one that is not positive and finite.
+#must_use
+fn sng_mechanism_efficiency(actual_welfare: f64, optimal_welfare: f64, err: *SngError = 0): Result {
+    if (!(actual_welfare - actual_welfare == 0.0 && optimal_welfare > 0.0 && optimal_welfare < _SNG_F64_INF)) {
+        var c = _sng_validate_finite(actual_welfare, "actual_welfare", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(optimal_welfare, "optimal_welfare", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var ratio: f64 = actual_welfare / optimal_welfare;
+    var r: f64 = _sng_clamp(ratio, 0.0, 1.0);
     return Ok(load64(&r));
 }

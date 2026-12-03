@@ -59,9 +59,11 @@ struct SngError {
 # cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
 # count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed; 10 network.rs's `edges length {index} != node_count
 # {value}`; 11 the template at `{name}`, its first `{}` filled with {index} and its second with {value} (a module's
-# `format!` text with one or two usizes: `vote index {v} out of bounds for {n} candidates`). Forms 4, 5, 10 and 11
-# print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's 18446744073709551615, as 1.1.0 prints
-# it (ADR-005, M3a). 0: nothing recorded.
+# `format!` text with one or two usizes: `vote index {v} out of bounds for {n} candidates`); 12 the template at
+# `{name}` with typed holes, `{u}` filled with {index} as a usize, `{f}` with the f64 whose bits are {value} and `{g}`
+# with the f64 whose bits are {req}, each f64 in Rust's Display (a module's `format!` text with f64s:
+# `contributions[{u}] = {f} exceeds endowment {g}`). Forms 4, 5, 10, 11 and 12 print their integers unsigned: they are
+# a usize's bits, so −1 is usize::MAX's 18446744073709551615, as 1.1.0 prints it (ADR-005, M3a). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -74,6 +76,7 @@ const _SNG_FORM_ADOPTERS = 8;
 const _SNG_FORM_COUNT = 9;
 const _SNG_FORM_SHAPE = 10;
 const _SNG_FORM_UFMT = 11;
+const _SNG_FORM_TFMT = 12;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -141,6 +144,11 @@ fn _sng_fail_text(err: *SngError, kind, text): i64 {
 # A template (form 11) under `kind`: the C string `template`, its `{}`s filled with the usizes a, then b.
 fn _sng_fail_ufmt(err: *SngError, kind, template, a, b): i64 {
     return _sng_fail(err, kind, _SNG_FORM_UFMT, template, a, "", b);
+}
+
+# A typed template (form 12) under `kind`: `{u}` takes the usize u, `{f}` the f64 x and `{g}` the f64 y.
+fn _sng_fail_tfmt(err: *SngError, kind, template, u, x: f64, y: f64): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_TFMT, template, u, load64(&y), load64(&x));
 }
 
 # A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
@@ -359,6 +367,30 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
             } else {
                 at = _sng_err_put(buf, cap, at, t + k, 1);
                 k = k + 1;
+            }
+        }
+        return at;
+    }
+    if (form == _SNG_FORM_TFMT) {
+        var tt = err.name;
+        var kt = 0;
+        while (load8(tt + kt) != 0) {
+            var hole = 0;
+            if (load8(tt + kt) == 123 && load8(tt + kt + 1) != 0) {
+                if (load8(tt + kt + 2) == 125) { hole = load8(tt + kt + 1); }
+            }
+            if (hole == 117) {
+                at = _sng_err_udec(buf, cap, at, err.index);
+                kt = kt + 3;
+            } elif (hole == 102) {
+                at = _sng_err_f64(buf, cap, at, err.value);
+                kt = kt + 3;
+            } elif (hole == 103) {
+                at = _sng_err_f64(buf, cap, at, err.req);
+                kt = kt + 3;
+            } else {
+                at = _sng_err_put(buf, cap, at, tt + kt, 1);
+                kt = kt + 1;
             }
         }
         return at;

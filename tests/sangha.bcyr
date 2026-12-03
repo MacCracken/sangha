@@ -34,6 +34,7 @@ include "src/inequality.cyr"
 include "src/game_theory.cyr"
 include "src/network.cyr"
 include "src/collective.cyr"
+include "src/coordination.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -875,6 +876,47 @@ fn bench_collective(): i64 {
     return 0;
 }
 
+# coordination/public_goods_100: public_goods_round of 100 players (2.0, 10.0) contributing i mod 11, 10^5 times, each
+# outcome dropped (as criterion drops 1.1.0's); coordination/auction_100: a second-price sealed-bid auction of the 100
+# bids 1.5 · i, 10^5 times.
+fn bench_coordination(): i64 {
+    var g: SngPublicGoodsGame;
+    _bn_sink = _bn_sink + sng_public_goods_game_new(&g, 100, 2.0, 10.0);
+    var c[800];
+    var bids[800];
+    var i = 0;
+    while (i < 100) {
+        var x: f64 = f64_from(i % 11);
+        store64(&c + i * 8, load64(&x));
+        var fi: f64 = f64_from(i);
+        var b: f64 = fi * 1.5;
+        store64(&bids + i * 8, load64(&b));
+        i = i + 1;
+    }
+    var o: SngPublicGoodsOutcome;
+    var pg = bench_new("coordination/public_goods_100");
+    bench_batch_start(pg);
+    i = 0;
+    while (i < 100000) {
+        _bn_sink = _bn_sink + sng_public_goods_round(&g, &c, 100, &o);
+        sng_public_goods_outcome_drop(&o);
+        i = i + 1;
+    }
+    bench_batch_stop(pg, 100000);
+    bench_report(pg);
+    var r: SngAuctionResult;
+    var au = bench_new("coordination/auction_100");
+    bench_batch_start(au);
+    i = 0;
+    while (i < 100000) {
+        _bn_sink = _bn_sink + sng_sealed_bid_auction(&bids, 100, SNG_AUCTION_TYPE_SECOND_PRICE, &r) + r.winner;
+        i = i + 1;
+    }
+    bench_batch_stop(au, 100000);
+    bench_report(au);
+    return 0;
+}
+
 # Cyrius-only (1.1.0 has no benchmark of these): building the 1,000-node, k = 10 lattice through add_edge (5,000
 # edges, every list grown from empty) and dropping it; the 100-node lattice written as JSON and read back (validated);
 # its degree distribution.
@@ -963,6 +1005,7 @@ fn main(): i64 {
     bench_network_betweenness();
     bench_network_cyrius();
     bench_collective();
+    bench_coordination();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }
