@@ -66,15 +66,7 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {
-    # coalition (M5a part 1 ported the game and its analyses): the coalition structure, merge and split in part 2.
-    "coalition::struct CoalitionStructure": "M5a part 2",
-    "coalition::CoalitionStructure: Serialize": "M5a part 2",
-    "coalition::CoalitionStructure: Deserialize": "M5a part 2",
-    "coalition::CoalitionStructure::new": "M5a part 2",
-    "coalition::merge_coalitions": "M5a part 2",
-    "coalition::split_coalition": "M5a part 2",
-}
+WAITING = {}
 
 
 def snake(camel):

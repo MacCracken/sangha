@@ -1,7 +1,7 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
 # part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a),
-# coordination's five (M4b) and coalition's three (M5a part 1), on documents mutated from valid ones by a seeded
+# coordination's five (M4b) and coalition's four (M5a), on documents mutated from valid ones by a seeded
 # xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut; the text truncated; two
 # documents spliced; deep nesting).
 #
@@ -38,7 +38,7 @@ var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[31];
+var fz_seeds: i64[32];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -484,7 +484,7 @@ fn fz_coordination(p, n) {
     return 0;
 }
 
-# coalition's readers on one document (M5a part 1): a refusal is serde_json's, out of memory, or (the game's) the
+# coalition's readers on one document (M5a): a refusal is serde_json's, out of memory, or (the game's) the
 # validation's ComputationError, whose message renders; an accepted value round-trips, the two texts the same bytes,
 # and an accepted game validates.
 fn fz_coalition(p, n) {
@@ -540,6 +540,29 @@ fn fz_coalition(p, n) {
         sng_shapley_values_drop(&sv);
     } elif (sv.count != 0) {
         fz_bad("refused shapley values left filled", p, n);
+    }
+    var cs: SngCoalitionStructure;
+    var c4 = sng_coalition_structure_from_json(p, n, &cs);
+    fz_fold(c4);
+    if (c4 != SNG_ERR_NONE && c4 != SNG_ERR_DESERIALIZE && c4 != SNG_ERR_OUT_OF_MEMORY) {
+        fz_bad("structure code", p, n);
+    }
+    if (c4 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var cs2: SngCoalitionStructure;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w4 = sng_coalition_structure_to_json(&cs, fz_sb);
+        var r4 = sng_coalition_structure_from_json(load64(fz_sb), load64(fz_sb + 8), &cs2);
+        var v4 = sng_coalition_structure_to_json(&cs2, fz_sb2);
+        if (w4 != 0 || r4 != 0 || v4 != 0 || fz_same_text() != 1 || sng_coalition_structure_eq(&cs, &cs2) != 1) {
+            fz_bad("structure round trip", p, n);
+        }
+        fz_fold(cs.total);
+        sng_coalition_structure_drop(&cs2);
+        sng_coalition_structure_drop(&cs);
+    } elif (cs.count != 0 || cs.block != 0) {
+        fz_bad("a refused structure left filled", p, n);
     }
     if (c3 == SNG_ERR_NONE) {
         fz_accepted = fz_accepted + 1;
@@ -672,7 +695,8 @@ fn main() {
     fz_seeds[28] = "{\"player_count\":5,\"resource_capacity\":1000.0,\"extraction_cost\":10.0}";
     fz_seeds[29] = "{\"player_count\":2,\"values\":[0.0,1.0,2.0,3.5]} \"Unstable\"";
     fz_seeds[30] = " [[1.0,-0.5,2e3]] [0, [7]] ";
-    fz_nseeds = 31;
+    fz_seeds[31] = "{\"coalitions\":[[0,1],[],[2,3,4]]}";
+    fz_nseeds = 32;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

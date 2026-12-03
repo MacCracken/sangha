@@ -326,3 +326,14 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   `SNG_ERR_OUT_OF_MEMORY`. A 20-player check needs 8 MiB.
 - **Messages.** `values length {} != 2^{} = {}` holds three usizes, so error form 12 gains `{v}` and `{w}`: the record's
   value and requirement fields read as usizes.
+
+**Amended 2026-12-03 (M5a part 2): the coalition structure.**
+- **Row 4.** `CoalitionStructure { coalitions: Vec<Vec<usize>> }` is `SngCoalitionStructure { block; count; total }`.
+  1.1.0 gives it no method that changes it (merge and split return new ones), so it is one block from the counted
+  allocator: a table of `count` (start, length) word pairs, then the `total` members, the starts counting from the
+  first member. A clone is one copy and a drop one free.
+- **Construction and access.** `sng_coalition_structure_new(out, members, lens, n)` takes 1.1.0's nested vector as
+  flat members and n lengths. A negative length or count is refused (row 5). `sng_coalition_structure_coalition(s,
+  k, &len)` returns coalition k's members, owned by s, and `sng_coalition_structure_len(s)` the count.
+- **Row 5.** `merge_coalitions`' and `split_coalition`'s indices and split point are usizes' bits, compared unsigned,
+  so −1 is out of bounds as usize::MAX is. Members are any words, printed unsigned in the JSON.

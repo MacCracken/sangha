@@ -35,15 +35,7 @@ MILESTONE = {
     "contagion": "M6",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
-WAITING = {
-    # coalition (M5a part 1 ported the game and its analyses): the coalition structure's tests in part 2.
-    ("src/coalition.rs", "test_merge_coalitions"): "M5a part 2",
-    ("src/coalition.rs", "test_merge_coalitions_same_index_error"): "M5a part 2",
-    ("src/coalition.rs", "test_merge_coalitions_out_of_bounds"): "M5a part 2",
-    ("src/coalition.rs", "test_split_coalition"): "M5a part 2",
-    ("src/coalition.rs", "test_split_coalition_boundary_error"): "M5a part 2",
-    ("src/coalition.rs", "test_coalition_structure_serde_roundtrip"): "M5a part 2",
-}
+WAITING = {}
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
 

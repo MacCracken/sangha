@@ -2383,8 +2383,71 @@ def vl_core(pc, vals, alloc):
     return "Stable"
 
 
+def vl_structure(ins):
+    """A structure's tokens: (coalitions as unsigned words, the rest)."""
+    count, at, out = int(ins[0][2:]), 1, []
+    for _ in range(count):
+        size = int(ins[at][2:])
+        out.append([tok_i(x) % TWO64 for x in ins[at + 1:at + 1 + size]])
+        at += 1 + size
+    return out, ins[at:]
+
+
+def vl_structure_toks(cs):
+    return [f"v:{len(cs)}"] + [t for c in cs for t in [f"v:{len(c)}"] + [f"i:{as_i64(x)}" for x in c]]
+
+
+def vl_structures(fn, ins):
+    """M5a part 2's functions, or None: merge as the others in order with the lower one extended by the higher;
+    split as the coalition's head in place and its tail appended."""
+    if fn in ("CoalitionStructure::new",):
+        return list(ins)
+    if fn == "CoalitionStructure::to_json":
+        cs, _ = vl_structure(ins)
+        return [s_tok(json.dumps({"coalitions": cs}, separators=(",", ":")))]
+    if fn == "CoalitionStructure::from_json":
+        try:
+            got = v_struct(VDoc(tok_raw(ins[0])).document(), ("coalitions",))
+            if got["coalitions"][0] != "arr":
+                raise VRefuse()
+            cs = []
+            for c in got["coalitions"][1]:
+                if c[0] != "arr":
+                    raise VRefuse()
+                row = []
+                for x in c[1]:
+                    if x[0] != "num" or v_num(x[1])[0] != "u64":
+                        raise VRefuse()
+                    row.append(v_num(x[1])[1])
+                cs.append(row)
+            return vl_structure_toks(cs)
+        except VRefuse:
+            return ["E:Deserialize"]
+    if fn == "merge_coalitions":
+        cs, rest = vl_structure(ins)
+        i, j = tok_i(rest[0]) % TWO64, tok_i(rest[1]) % TWO64
+        if not (i < len(cs) and j < len(cs)):
+            vc_fail(vl_text("coalition index out of bounds"))
+        if i == j:
+            vc_fail(vl_text("cannot merge a coalition with itself"))
+        lo, hi = min(i, j), max(i, j)
+        return vl_structure_toks([cs[k] + (cs[hi] if k == lo else []) for k in range(len(cs)) if k != hi])
+    if fn == "split_coalition":
+        cs, rest = vl_structure(ins)
+        idx, point = tok_i(rest[0]) % TWO64, tok_i(rest[1]) % TWO64
+        if not idx < len(cs):
+            vc_fail(vl_text("coalition index out of bounds"))
+        if not 0 < point < len(cs[idx]):
+            vc_fail(vl_text("split_point must be in (0, coalition.len())"))
+        return vl_structure_toks(cs[:idx] + [cs[idx][:point]] + cs[idx + 1:] + [cs[idx][point:]])
+    return None
+
+
 def coalition_model(fn, ins):
     try:
+        part2 = vl_structures(fn, ins)
+        if part2 is not None:
+            return part2
         if fn in ("CoalitionGame::new", "CoalitionGame::validate"):
             pc, vals, _ = vl_game(ins)
             vl_shape(pc, vals)

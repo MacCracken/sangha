@@ -1,7 +1,7 @@
 # coalition.cyr — sangha 1.1.0's src/coalition.rs: coalition games. M5a part 1 ports the game and its analyses:
 # `CoalitionGame` (its 2ⁿ values validated, with its validating serde JSON), `ShapleyValues` with its JSON,
-# `StabilityStatus`, `shapley_value`, `coalition_value` and `is_core_stable`; part 2 the coalition structure,
-# `merge_coalitions` and `split_coalition`.
+# `StabilityStatus`, `shapley_value`, `coalition_value` and `is_core_stable`. Part 2 ports the coalition structure
+# (`CoalitionStructure` with its JSON), `merge_coalitions` and `split_coalition`.
 #
 # `CoalitionGame { player_count, values: Vec<f64> }` and `ShapleyValues { values: Vec<f64> }` own vectors, so each is
 # a record whose vector the counted allocator owns (ADR-005 row 4), as `VoteResult` is: `_new` copies, `_drop` frees,
@@ -13,6 +13,11 @@
 # − 1), then for each player the subsets of the others in increasing order, `φᵢ += weight[|S|] · (v(S ∪ {i}) − v(S))`
 # (P11). `is_core_stable` builds each coalition's allocation sum from its lowest member's, in pool scratch, with the
 # tolerance 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|).
+#
+# `CoalitionStructure { coalitions: Vec<Vec<usize>> }` is a value nothing changes in place (merge and split return new
+# ones), so it is one block: a table of (start, length) word pairs, one per coalition, then every member, the starts
+# counting from the members' first word. A clone is one copy and a drop one free; the members are any words, usizes
+# printed unsigned (ADR-005 row 5).
 
 # 1.1.0's `StabilityStatus`, in declaration order (append-only, never renumbered: the Cyrius form of
 # #[non_exhaustive]).
@@ -29,6 +34,13 @@ struct SngCoalitionGame {
     player_count;
     values;
     count;
+}
+
+# 1.1.0's `CoalitionStructure`: `count` coalitions in `block`, `total` members in all (the file header's layout).
+struct SngCoalitionStructure {
+    block;
+    count;
+    total;
 }
 
 # 1.1.0's `ShapleyValues`: `count` f64s at `values`, one per player.
@@ -584,4 +596,331 @@ fn sng_is_core_stable(game: *SngCoalitionGame, allocation, n, err: *SngError = 0
     }
     _sng_scratch_give(sums, slot);
     return Ok(status);
+}
+
+# ── CoalitionStructure ─────────────────────────────────────────────────────────────────
+
+# A block for count coalitions of total members, its table unset: the block, or 0 (none needed for no coalitions, or
+# refused: *ok 0).
+#must_use
+fn _sng_cs_block(count, total, ok): i64 {
+    store64(ok, 1);
+    var words = _sng_sz_add(_sng_sz_mul(count, 2), total);
+    if (words == 0) { return 0; }
+    var p = 0;
+    if (words > 0) { p = _sng_alloc(_sng_sz_mul(words, 8)); }
+    if (p == 0) { store64(ok, 0); }
+    return p;
+}
+
+# The members of coalition k of the structure (no check): the first word's address.
+#must_use
+fn _sng_cs_at(s: *SngCoalitionStructure, k): i64 {
+    return s.block + (2 * s.count + load64(s.block + k * 16)) * 8;
+}
+
+# The length of coalition k of the structure (no check).
+#must_use
+fn _sng_cs_len(s: *SngCoalitionStructure, k): i64 {
+    return load64(s.block + k * 16 + 8);
+}
+
+# `CoalitionStructure::new(coalitions)`: fills out with a copy of n coalitions, the k-th lens[k] words of the flat
+# members, one after another. SNG_ERR_NONE, or (out empty) ComputationError for a malformed slice (a negative count
+# or length, a null pointer with words behind it: ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
+# for a null out.
+#must_use
+fn sng_coalition_structure_new(out: *SngCoalitionStructure, members, lens, n, err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_structure_new needs a structure");
+    }
+    out.block = 0;
+    out.count = 0;
+    out.total = 0;
+    var c = _sng_validate_slice(lens, n, "coalitions.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var total = 0;
+    var k = 0;
+    while (k < n) {
+        var len = load64(lens + k * 8);
+        if (len < 0) { return _sng_validate_count(len, "a coalition's length", err); }
+        total = _sng_sz_add(total, len);
+        if (total < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+        k = k + 1;
+    }
+    c = _sng_validate_slice(members, total, "members.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var ok[8];
+    var p = _sng_cs_block(n, total, &ok);
+    if (load64(&ok) == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var start = 0;
+    k = 0;
+    while (k < n) {
+        store64(p + k * 16, start);
+        store64(p + k * 16 + 8, load64(lens + k * 8));
+        start = start + load64(lens + k * 8);
+        k = k + 1;
+    }
+    if (total > 0) { _sng_copy_words(p + 2 * n * 8, members, total); }
+    out.block = p;
+    out.count = n;
+    out.total = total;
+    return SNG_ERR_NONE;
+}
+
+# Frees the structure's block; s is then empty. Safe twice, and on a null s.
+fn sng_coalition_structure_drop(s: *SngCoalitionStructure): i64 {
+    if (s == 0) { return 0; }
+    _sng_free(s.block);
+    s.block = 0;
+    s.count = 0;
+    s.total = 0;
+    return 0;
+}
+
+# The number of coalitions (0 for a null s).
+#must_use
+fn sng_coalition_structure_len(s: *SngCoalitionStructure): i64 {
+    if (s == 0) { return 0; }
+    return s.count;
+}
+
+# Coalition k's members: their first word's address, its length into *len; 0 (and *len 0) for a k out of range or a
+# null s or len. The words belong to s.
+#must_use
+fn sng_coalition_structure_coalition(s: *SngCoalitionStructure, k, len): i64 {
+    if (len == 0) { return 0; }
+    store64(len, 0);
+    if (s == 0 || k < 0 || k >= s.count) { return 0; }
+    store64(len, _sng_cs_len(s, k));
+    return _sng_cs_at(s, k);
+}
+
+# `PartialEq` (derived): 1 when both hold the same coalitions, member for member, in the same order, else 0 (and 0
+# when either is null).
+#must_use
+fn sng_coalition_structure_eq(a: *SngCoalitionStructure, b: *SngCoalitionStructure): i64 {
+    if (a == 0 || b == 0 || a.count != b.count || a.total != b.total) { return 0; }
+    var k = 0;
+    while (k < a.count) {
+        var len = _sng_cs_len(a, k);
+        if (len != _sng_cs_len(b, k)) { return 0; }
+        var pa = _sng_cs_at(a, k);
+        var pb = _sng_cs_at(b, k);
+        var m = 0;
+        while (m < len) {
+            if (load64(pa + m * 8) != load64(pb + m * 8)) { return 0; }
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `Clone` (derived): fills out with a copy of s. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_coalition_structure_clone(out: *SngCoalitionStructure, s: *SngCoalitionStructure, err: *SngError = 0): i64 {
+    if (out == 0 || s == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_structure_clone needs two structures");
+    }
+    out.block = 0;
+    out.count = 0;
+    out.total = 0;
+    var ok[8];
+    var p = _sng_cs_block(s.count, s.total, &ok);
+    if (load64(&ok) == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    if (p != 0) { _sng_copy_words(p, s.block, 2 * s.count + s.total); }
+    out.block = p;
+    out.count = s.count;
+    out.total = s.total;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"coalitions":[[0,1],[2]]}`, serde's derive, each member a usize printed unsigned. Room is reserved first,
+# so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null
+# structure or builder.
+#must_use
+fn sng_coalition_structure_to_json(s: *SngCoalitionStructure, sb, err: *SngError = 0): i64 {
+    if (s == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_coalition_structure_to_json needs a structure and a builder");
+    }
+    var need = _sng_sz_add(_sng_sz_add(20, _sng_sz_mul(3, s.count)), _sng_sz_mul(21, s.total));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "coalitions", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < s.count) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_usizes(sb, _sng_cs_at(s, k), _sng_cs_len(s, k)); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a CoalitionStructure document, text[0, n), into out as serde's derive reads it: `{"coalitions":[[…],…]}`
+# (unknown members skipped) or `[[[…],…]]`, each member a usize. SNG_ERR_NONE with out filled (drop it), or (out
+# empty) SNG_ERR_DESERIALIZE (a member of 2⁶³ or more among them: ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_coalition_structure_from_json(text, n, out: *SngCoalitionStructure, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_coalition_structure_from_json needs a structure and a text");
+    }
+    out.block = 0;
+    out.count = 0;
+    out.total = 0;
+    var names[8];
+    store64(&names, "coalitions");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    var lv = load64(&slots);
+    if (e == SNG_ERR_NONE && bayan_json_v_tag(lv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }
+    var count = 0;
+    var total = 0;
+    if (e == SNG_ERR_NONE) {
+        count = bayan_json_v_arr_len(lv);
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < count) {
+            var cv = bayan_json_v_arr_get(lv, k);
+            if (bayan_json_v_tag(cv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; } else {
+                total = total + bayan_json_v_arr_len(cv);
+            }
+            k = k + 1;
+        }
+    }
+    var p = 0;
+    if (e == SNG_ERR_NONE) {
+        var ok[8];
+        p = _sng_cs_block(count, total, &ok);
+        if (load64(&ok) == 0) { e = SNG_ERR_OUT_OF_MEMORY; }
+    }
+    var start = 0;
+    var j = 0;
+    while (e == SNG_ERR_NONE && j < count) {
+        var cv2 = bayan_json_v_arr_get(lv, j);
+        var len = bayan_json_v_arr_len(cv2);
+        store64(p + j * 16, start);
+        store64(p + j * 16 + 8, len);
+        var m = 0;
+        while (e == SNG_ERR_NONE && m < len) {
+            e = _sng_json_usize(bayan_json_v_arr_get(cv2, m), p + (2 * count + start + m) * 8);
+            m = m + 1;
+        }
+        start = start + len;
+        j = j + 1;
+    }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) {
+        _sng_free(p);
+        return _sng_fail_plain(err, e);
+    }
+    out.block = p;
+    out.count = count;
+    out.total = total;
+    return SNG_ERR_NONE;
+}
+
+# `merge_coalitions(structure, i, j)`: a new structure, coalition min(i, j) extended by coalition max(i, j)'s members,
+# which is removed (the others keep their order). Fills out (drop it). SNG_ERR_NONE, or (out empty)
+# ComputationError, in 1.1.0's order: `coalition index out of bounds` (i or j, as usizes), `cannot merge a coalition
+# with itself`; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null structure or out.
+#must_use
+fn sng_merge_coalitions(s: *SngCoalitionStructure, i, j, out: *SngCoalitionStructure, err: *SngError = 0): i64 {
+    if (s == 0 || out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_merge_coalitions needs two structures");
+    }
+    out.block = 0;
+    out.count = 0;
+    out.total = 0;
+    if (i < 0 || i >= s.count || j < 0 || j >= s.count) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "coalition index out of bounds");
+    }
+    if (i == j) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "cannot merge a coalition with itself"); }
+    var lo = i;
+    var hi = j;
+    if (j < i) {
+        lo = j;
+        hi = i;
+    }
+    var n = s.count - 1;
+    var ok[8];
+    var p = _sng_cs_block(n, s.total, &ok);
+    if (load64(&ok) == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var start = 0;
+    var k = 0;
+    var w = 0;
+    while (k < s.count) {
+        if (k != hi) {
+            var len = _sng_cs_len(s, k);
+            var dst = p + (2 * n + start) * 8;
+            if (len > 0) { _sng_copy_words(dst, _sng_cs_at(s, k), len); }
+            if (k == lo) {
+                var extra = _sng_cs_len(s, hi);
+                if (extra > 0) { _sng_copy_words(dst + len * 8, _sng_cs_at(s, hi), extra); }
+                len = len + extra;
+            }
+            store64(p + w * 16, start);
+            store64(p + w * 16 + 8, len);
+            start = start + len;
+            w = w + 1;
+        }
+        k = k + 1;
+    }
+    out.block = p;
+    out.count = n;
+    out.total = s.total;
+    return SNG_ERR_NONE;
+}
+
+# `split_coalition(structure, coalition_idx, split_point)`: a new structure, coalition coalition_idx keeping its first
+# split_point members and the rest appended as a new last coalition. Fills out (drop it). SNG_ERR_NONE, or (out empty)
+# ComputationError, in 1.1.0's order: `coalition index out of bounds`, `split_point must be in (0, coalition.len())`
+# (both usizes); SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null structure or out.
+#must_use
+fn sng_split_coalition(s: *SngCoalitionStructure, coalition_idx, split_point, out: *SngCoalitionStructure,
+  err: *SngError = 0): i64 {
+    if (s == 0 || out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_split_coalition needs two structures");
+    }
+    out.block = 0;
+    out.count = 0;
+    out.total = 0;
+    if (coalition_idx < 0 || coalition_idx >= s.count) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "coalition index out of bounds");
+    }
+    var whole = _sng_cs_len(s, coalition_idx);
+    if (split_point <= 0 || split_point >= whole) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "split_point must be in (0, coalition.len())");
+    }
+    var n = s.count + 1;
+    var ok[8];
+    var p = _sng_cs_block(n, s.total, &ok);
+    if (load64(&ok) == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var start = 0;
+    var k = 0;
+    while (k < s.count) {
+        var len = _sng_cs_len(s, k);
+        if (k == coalition_idx) { len = split_point; }
+        if (len > 0) { _sng_copy_words(p + (2 * n + start) * 8, _sng_cs_at(s, k), len); }
+        store64(p + k * 16, start);
+        store64(p + k * 16 + 8, len);
+        start = start + len;
+        k = k + 1;
+    }
+    var right = whole - split_point;
+    _sng_copy_words(p + (2 * n + start) * 8, _sng_cs_at(s, coalition_idx) + split_point * 8, right);
+    store64(p + s.count * 16, start);
+    store64(p + s.count * 16 + 8, right);
+    out.block = p;
+    out.count = n;
+    out.total = s.total;
+    return SNG_ERR_NONE;
 }

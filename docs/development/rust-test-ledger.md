@@ -6,11 +6,11 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 332 ported; 6 at M5a part 2, 40 at M5b, 47 at M6.
+**425 Rust tests:** 338 ported; 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
-| `src/coalition.rs` | 32 | 26 | 0 | 6 (M5a part 2) |
+| `src/coalition.rs` | 32 | 32 | 0 | — |
 | `src/collective.rs` | 45 | 45 | 0 | — |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 60 | 0 | — |
@@ -25,7 +25,7 @@
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
 | `tests/integration.rs` | 14 | 12 | 0 | 1 (M5b), 1 (M6) |
-| **Total** | **425** | **332** | **0** | |
+| **Total** | **425** | **338** | **0** | |
 
 ## Where each is ported
 
@@ -33,6 +33,7 @@
 |---|---|
 | `src/coalition.rs` `test_coalition_game_deserialize_rejects_invalid` | `tests/coalition.tcyr` `test_coalition_game_deserialize_rejects_invalid` |
 | `src/coalition.rs` `test_coalition_game_serde_roundtrip` | `tests/coalition.tcyr` `test_coalition_game_serde_roundtrip` |
+| `src/coalition.rs` `test_coalition_structure_serde_roundtrip` | `tests/coalition.tcyr` `test_coalition_structure_serde_roundtrip` |
 | `src/coalition.rs` `test_coalition_value_empty` | `tests/coalition.tcyr` `test_coalition_value_empty` |
 | `src/coalition.rs` `test_coalition_value_lookup` | `tests/coalition.tcyr` `test_coalition_value_lookup` |
 | `src/coalition.rs` `test_coalition_value_out_of_bounds` | `tests/coalition.tcyr` `test_coalition_value_out_of_bounds` |
@@ -48,6 +49,9 @@
 | `src/coalition.rs` `test_game_nan_values_error` | `tests/coalition.tcyr` `test_game_nan_values_error` |
 | `src/coalition.rs` `test_game_too_many_players` | `tests/coalition.tcyr` `test_game_too_many_players` |
 | `src/coalition.rs` `test_game_wrong_values_length` | `tests/coalition.tcyr` `test_game_wrong_values_length` |
+| `src/coalition.rs` `test_merge_coalitions` | `tests/coalition.tcyr` `test_merge_coalitions` |
+| `src/coalition.rs` `test_merge_coalitions_out_of_bounds` | `tests/coalition.tcyr` `test_merge_coalitions_out_of_bounds` |
+| `src/coalition.rs` `test_merge_coalitions_same_index_error` | `tests/coalition.tcyr` `test_merge_coalitions_same_index_error` |
 | `src/coalition.rs` `test_shapley_asymmetric_dictator` | `tests/coalition.tcyr` `test_shapley_asymmetric_dictator` |
 | `src/coalition.rs` `test_shapley_efficiency` | `tests/coalition.tcyr` `test_shapley_efficiency` |
 | `src/coalition.rs` `test_shapley_empty_game` | `tests/coalition.tcyr` `test_shapley_empty_game` |
@@ -56,6 +60,8 @@
 | `src/coalition.rs` `test_shapley_matches_permutation_definition` | `tests/coalition.tcyr` `test_shapley_matches_permutation_definition` |
 | `src/coalition.rs` `test_shapley_single_player` | `tests/coalition.tcyr` `test_shapley_single_player` |
 | `src/coalition.rs` `test_shapley_values_serde_roundtrip` | `tests/coalition.tcyr` `test_shapley_values_serde_roundtrip` |
+| `src/coalition.rs` `test_split_coalition` | `tests/coalition.tcyr` `test_split_coalition` |
+| `src/coalition.rs` `test_split_coalition_boundary_error` | `tests/coalition.tcyr` `test_split_coalition_boundary_error` |
 | `src/coalition.rs` `test_stability_status_serde_roundtrip` | `tests/coalition.tcyr` `test_stability_status_serde_roundtrip` |
 | `src/collective.rs` `test_aggregation_method_serde_roundtrip` | `tests/collective.tcyr` `test_aggregation_method_serde_roundtrip` |
 | `src/collective.rs` `test_borda_duplicate_candidate_error` | `tests/collective.tcyr` `test_borda_duplicate_candidate_error` |

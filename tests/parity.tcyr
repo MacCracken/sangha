@@ -1935,9 +1935,10 @@ fn _par_coordination(fp, fl): i64 {
     return 1;
 }
 
-# ── coalition rows (M5a part 1) ─────────────────────────────────────────────────────
+# ── coalition rows (M5a) ────────────────────────────────────────────────────────────
 # A game is `i:player_count v:count` and its values, read in place (an edited game reaches the analyses as 1.1.0's
-# do); a status is an `e:StabilityStatus.<V>` token.
+# do); a status is an `e:StabilityStatus.<V>` token; a structure is `v:n`, then each coalition `v:len` and its members,
+# built through `sng_coalition_structure_new`.
 
 # The golden `e:` text of a StabilityStatus.
 fn _par_status_token(s): i64 {
@@ -1992,12 +1993,111 @@ fn _par_got_shapley(sv: *SngShapleyValues) {
     return 0;
 }
 
+var _par_cs_members = 0;
+var _par_cs_lens = 0;
+
+# Builds the structure at input k (`v:n`, then each coalition `v:len` and its members; at most 512 coalitions and
+# 4,096 members) into *s; the next input's index, or -1.
+fn _par_cs_in(k, s: *SngCoalitionStructure): i64 {
+    if (_par_cs_members == 0) {
+        _par_cs_members = alloc(4096 * 8);
+        _par_cs_lens = alloc(512 * 8);
+    }
+    var n = _par_in(k);
+    if (n < 0 || n > 512) { return 0 - 1; }
+    var at = k + 1;
+    var total = 0;
+    var c = 0;
+    while (c < n) {
+        var len = _par_in(at);
+        if (len < 0 || total + len > 4096) { return 0 - 1; }
+        store64(_par_cs_lens + c * 8, len);
+        _sng_copy_words(_par_cs_members + total * 8, _par_in_v + (at + 1) * 8, len);
+        total = total + len;
+        at = at + 1 + len;
+        c = c + 1;
+    }
+    if (sng_coalition_structure_new(s, _par_cs_members, _par_cs_lens, n) != SNG_ERR_NONE) { return 0 - 1; }
+    return at;
+}
+
+# Appends a structure's tokens.
+fn _par_got_cs(s: *SngCoalitionStructure) {
+    _par_got_seq(sng_coalition_structure_len(s));
+    var k = 0;
+    while (k < sng_coalition_structure_len(s)) {
+        var len[8];
+        var p = sng_coalition_structure_coalition(s, k, &len);
+        _par_got_seq(load64(&len));
+        var m = 0;
+        while (m < load64(&len)) {
+            _par_got_i(load64(p + m * 8));
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# One M5a part 2 `coalition` row: 1 handled, 0 not one of them, -1 unusable.
+fn _par_structures(fp, fl): i64 {
+    var e: SngError;
+    var cs: SngCoalitionStructure;
+    var out: SngCoalitionStructure;
+    var c = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "CoalitionStructure::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        c = sng_coalition_structure_from_json(p, n, &cs, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_cs(&cs);
+            sng_coalition_structure_drop(&cs);
+        } else {
+            _par_got_err(c);
+        }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    var is_new = _par_eq(fp, fl, "CoalitionStructure::new");
+    var is_json = _par_eq(fp, fl, "CoalitionStructure::to_json");
+    var is_merge = _par_eq(fp, fl, "merge_coalitions");
+    var is_split = _par_eq(fp, fl, "split_coalition");
+    if (is_new + is_json + is_merge + is_split == 0) { return 0; }
+    var next = _par_cs_in(0, &cs);
+    if (next < 0) { return 0 - 1; }
+    if (is_new == 1) {
+        _par_got_cs(&cs);
+    } elif (is_json == 1) {
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_coalition_structure_to_json(&cs, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+    } else {
+        if (is_merge == 1) {
+            c = sng_merge_coalitions(&cs, _par_in(next), _par_in(next + 1), &out, &e);
+        } else {
+            c = sng_split_coalition(&cs, _par_in(next), _par_in(next + 1), &out, &e);
+        }
+        if (c == SNG_ERR_NONE) {
+            _par_got_cs(&out);
+            sng_coalition_structure_drop(&out);
+        } else {
+            _par_got_failure(c, &e);
+        }
+    }
+    sng_coalition_structure_drop(&cs);
+    return 1;
+}
+
 # One `coalition` row: 1 handled, 0 pending, -1 unusable.
 fn _par_coalition(fp, fl): i64 {
     var e: SngError;
     var g: SngCoalitionGame;
     var sv: SngShapleyValues;
     var c = SNG_ERR_NONE;
+    var part2 = _par_structures(fp, fl);
+    if (part2 != 0) { return part2; }
     if (_par_eq(fp, fl, "StabilityStatus::to_json") == 1) {
         var st = _par_status_in(0);
         if (st < 0) { return 0 - 1; }

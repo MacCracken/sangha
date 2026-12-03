@@ -710,6 +710,20 @@ fn _sng_json_ws(c): i64 {
     return 0;
 }
 
+# Appends `[w0,w1,…]`: n words at p as usizes (a ballot's ranking, a coalition's members).
+#must_use
+fn _sng_json_w_usizes(sb, p, n): i64 {
+    var e = _sng_json_w_lit(sb, "[");
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < n) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(p + k * 8)); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
 # serde_json's `end()` after a validating reader's value: 1 when text[from, n) is only whitespace, else 0.
 #must_use
 fn _sng_json_tail_ok(text, from, n): i64 {

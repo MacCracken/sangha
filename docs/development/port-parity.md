@@ -2067,3 +2067,56 @@ The fuzz harness runs the three new readers.
 - coverage is 144 of 144 public functions;
 - surface parity, the ledgers (332 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 30. M5a part 2: the coalition structure, completing coalition (2026-12-03)
+
+This part ports the rest of coalition.rs: `CoalitionStructure`, `merge_coalitions` and `split_coalition`. M5a is now
+whole: coalition.rs, its 32 tests and its integration test.
+
+**The structure** is 1.1.0's `Vec<Vec<usize>>`. 1.1.0 gives it no method that changes it, since merge and split return
+new structures, so the port holds it in one block from the counted allocator:
+- a table of (start, length) word pairs, one per coalition, then every member, the starts counting from the first
+  member;
+- a clone is one copy and a drop one free;
+- `_new` takes flat members and a lengths array, `_coalition(s, k, &len)` gives coalition k's members, and `_len` the
+  count (ADR-005 amended).
+
+`merge_coalitions` builds the coalitions in order without the higher one, the lower extended by its members.
+`split_coalition` keeps the head in place and appends the tail as the last coalition. Both check in 1.1.0's order,
+bounds first: `merge(7, 7)` on four coalitions is out of bounds, not "with itself". Their indices are usizes,
+so −1 is out of bounds as usize::MAX is. `_sng_json_w_usizes` moves to `src/json.cyr`, now that two modules write usize
+arrays.
+
+**Golden `coalition`: +1,234 rows (1,632 in all)**, both models in agreement:
+- `merge_coalitions`: 681 rows, `split_coalition`: 492. They cover every index pair and split point (0, 1, the length
+  and around it, usize::MAX) of 23 structures: 1.1.0's tests', ones with empty coalitions, the empty structure,
+  members past 2⁶³, and 12 seeded. Larger structures thin the pairs to those touching the first two coalitions.
+- `CoalitionStructure::new`: 23 rows, `to_json`: 22, `from_json`: 16 documents. The documents include the sequence
+  form, non-list members, negative, fractional and 2⁶³ members, duplicate fields, unknown members and trailing text.
+
+The two models differ: gen.py copies and mutates lists as 1.1.0 does; validate.py builds each result with a list
+comprehension. All rows replay on four targets; 2 more are accepted by ADR-005 row 5: members of 2⁶³ and usize::MAX
+in a document. The structure has no float outputs, so the accuracy report is unchanged.
+
+**Tests:** coalition.rs's last 6 tests (`tests/coalition.tcyr`, 198 assertions; 338 of 425 Rust tests in all). The
+port's own tests cover:
+- each message, in order, with usize indices;
+- the accessor's bounds;
+- empty coalitions and structures;
+- the JSON forms;
+- copies and equality;
+- every allocation of the constructor, the clone, the reader, merge and split refused in turn;
+- a 10³-round merge, split and JSON soak with the heap and the pool unmoved.
+
+The fuzz harness runs the structure's reader. A negative length is refused as `a coalition's length must be
+non-negative, got -1`. Form 9 can't carry the index, and an earlier draft read `coalitions[k]` literally.
+
+**Twins:** 1.1.0 has no benchmark of the structure.
+
+**Surface.** coalition.rs's 23 public items are all mapped.
+
+**Gates:** all steps exit 0 in 403 s, at load 4–5, on the first run:
+- the eighteen test files pass on four targets, with one parity summary line on all four (59,043 ok, 21 accepted);
+- coverage is 154 of 154 public functions;
+- surface parity, the ledgers (338 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

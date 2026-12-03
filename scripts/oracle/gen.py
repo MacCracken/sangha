@@ -92,7 +92,10 @@ Modules (in tests/golden/modules.txt order):
   games to 11 players: 1.1.0's tests' (the majority, glove, dictator and permutation games), the benchmark's |S|²,
   seeded games of every scale and sign, edited games), `coalition_value` (A), `is_core_stable` (A, its status an `e:`
   token: each Shapley value, equal splits, the tolerance's edge, overflowing magnitudes) and `ShapleyValues` and
-  `StabilityStatus` with their JSON (A). A game is `i:player_count v:count` and its values.
+  `StabilityStatus` with their JSON (A). A game is `i:player_count v:count` and its values. And (M5a part 2)
+  `CoalitionStructure` (A: `new` and its JSON), `merge_coalitions` and `split_coalition` (A, every index pair and split
+  point of 1.1.0's tests' and seeded structures, out of range as usize::MAX too). A structure is `v:n`, then each
+  coalition `v:len` and its members.
 """
 import decimal
 import math
@@ -4291,7 +4294,103 @@ def gen_coalition():
         except Refuse:
             outs = [g.err("Deserialize")]
         m.row("StabilityStatus::from_json", "A", [g.s(d)], outs)
+    gen_structures(m, row)
     return m
+
+
+COAL2_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] #[non_exhaustive] pub struct CoalitionStructure { "
+    "pub coalitions: Vec<Vec<usize>>, }",
+    'if i >= structure.coalitions.len() || j >= structure.coalitions.len() { return Err(SanghaError::ComputationError( '
+    '"coalition index out of bounds".into(), )); } if i == j { return Err(SanghaError::ComputationError( "cannot merge '
+    'a coalition with itself".into(), )); } let (lo, hi) = if i < j { (i, j) } else { (j, i) }; let mut '
+    'new_coalitions: Vec<Vec<usize>> = structure.coalitions.clone(); let removed = new_coalitions.remove(hi); '
+    'new_coalitions[lo].extend(removed);',
+    'if coalition_idx >= structure.coalitions.len() { return Err(SanghaError::ComputationError( "coalition index out of '
+    'bounds".into(), )); } let coalition = &structure.coalitions[coalition_idx]; if split_point == 0 || split_point >= '
+    'coalition.len() { return Err(SanghaError::ComputationError( "split_point must be in (0, coalition.len())".into(), '
+    ')); } let mut new_coalitions = structure.coalitions.clone(); let right = '
+    'new_coalitions[coalition_idx].split_off(split_point); new_coalitions.push(right);',
+)
+
+
+def cs_merge(cs, i, j):
+    if i >= len(cs) or j >= len(cs):
+        fail("coalition index out of bounds")
+    if i == j:
+        fail("cannot merge a coalition with itself")
+    lo, hi = (i, j) if i < j else (j, i)
+    out = [list(c) for c in cs]
+    removed = out.pop(hi)
+    out[lo].extend(removed)
+    return out
+
+
+def cs_split(cs, idx, point):
+    if idx >= len(cs):
+        fail("coalition index out of bounds")
+    if point == 0 or point >= len(cs[idx]):
+        fail("split_point must be in (0, coalition.len())")
+    out = [list(c) for c in cs]
+    right = out[idx][point:]
+    del out[idx][point:]
+    out.append(right)
+    return out
+
+
+def cs_doc(cs):
+    return '{"coalitions":[' + ",".join("[" + ",".join(str(x) for x in c) + "]" for c in cs) + "]}"
+
+
+def gen_structures(m, row):
+    """M5a part 2's rows: CoalitionStructure, merge_coalitions and split_coalition."""
+    for snippet in COAL2_SNIPPETS:
+        rustsrc.require("coalition", snippet)
+    rng = Rng(0x73747275)                     # "stru"
+    structs = [[[0, 1], [2, 3], [4]], [[0], [1]], [[0]], [[0, 1, 2, 3]], [[0, 1, 2]], [[0, 1], [2]], [], [[]],
+               [[], [5, 6], []], [[M64, 1 << 63], [7]], [[10, 11, 12], [], [13], [14, 15]]]
+    for _ in range(12):
+        structs.append([[rng.int(0, 30) for _ in range(rng.int(0, 5))] for _ in range(rng.int(1, 5))])
+    for cs in structs:
+        toks = ballots_toks(cs)
+        m.row("CoalitionStructure::new", "A", toks, toks, text=f"CoalitionStructure::new({len(cs)} coalitions)")
+        if all(x < 1 << 63 for c in cs for x in c):
+            m.row("CoalitionStructure::to_json", "A", toks, [g.s(cs_doc(cs))])
+        n = len(cs)
+        idx = sorted(set(list(range(n + 1)) + [M64, 1 << 63]))
+        for i in idx:
+            for j in idx:
+                if n > 4 and (i > 1 and j > 1) and i != j:
+                    continue
+                row("merge_coalitions", "A", toks + [g.i(i64(i)), g.i(i64(j))],
+                    lambda cs=cs, i=i, j=j: ballots_toks(cs_merge(cs, i, j)), f"merge_coalitions({cs}, {i}, {j})")
+        for i in idx:
+            size = len(cs[i]) if i < n else 0
+            for point in sorted(set([0, 1, size - 1, size, size + 1, M64])):
+                if point < 0:
+                    continue
+                row("split_coalition", "A", toks + [g.i(i64(i)), g.i(i64(point))],
+                    lambda cs=cs, i=i, point=point: ballots_toks(cs_split(cs, i, point)),
+                    f"split_coalition({cs}, {i}, {point})")
+    docs = ['{"coalitions":[[0,1],[2]]}', ' [[[3, 1], [], [9223372036854775807]]] ', '{"coalitions":[]}',
+            '{"coalitions":[[1],2]}', '{"coalitions":[[1,-1]]}', '{"coalitions":[[1.0]]}', '{"coalitions":[[9223372036854775808]]}',
+            '{"coalitions":[[18446744073709551615]]}', '{"coalitions":{}}', '{}', '[]', '{"coalitions":[[0]],"x":[[]]}',
+            '{"coalitions":[[0]]} x', '{"coalitions":null}', '{"coalitions":[[0]],"coalitions":[[1]]}', '[[[0],[1]],2]']
+    for d in docs:
+        raw = d.encode()
+        try:
+            got = read_struct(serde_parse(raw), ["coalitions"])
+            if not is_seq(got["coalitions"]):
+                raise Refuse()
+            cs = []
+            for c in got["coalitions"]:
+                if not is_seq(c):
+                    raise Refuse()
+                cs.append([read_usize_node(x) for x in c])
+            outs = ballots_toks(cs)
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("CoalitionStructure::from_json", "A", [g.sb(raw)], outs)
 
 
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,

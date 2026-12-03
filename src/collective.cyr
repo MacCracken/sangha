@@ -107,20 +107,6 @@ fn sng_ranked_ballot_clone(out: *SngRankedBallot, b: *SngRankedBallot, err: *Sng
     return sng_ranked_ballot_new(out, b.ranking, b.len, err);
 }
 
-# Appends `[w0,w1,…]`: n words at p as usizes.
-#must_use
-fn _sng_json_w_usizes(sb, p, n): i64 {
-    var e = _sng_json_w_lit(sb, "[");
-    var k = 0;
-    while (e == SNG_ERR_NONE && k < n) {
-        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(p + k * 8)); }
-        k = k + 1;
-    }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-    return e;
-}
-
 # Appends the ballot as serde writes it: `{"ranking":[2,0,1]}`. Room for the whole document is reserved first, so sb
 # gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null ballot or
 # builder.

@@ -1,8 +1,7 @@
-# coalition.tcyr — rust-old/src/coalition.rs's unit tests for what M5a part 1 ports (the game, the Shapley value, a
-# coalition's value, core stability, their types' JSON) and tests/integration.rs's
-# `test_shapley_symmetric_players_equal`, each naming the Rust test it carries; the coalition structure's tests port
-# in part 2. Then the port's own: the messages and their order, a usize's bits, the JSON forms, null pointers, a
-# 14-player game, refused allocations and a soak.
+# coalition.tcyr — rust-old/src/coalition.rs's unit tests (the game, the Shapley value, a coalition's value, core
+# stability, the coalition structure with merge and split, their types' JSON) and tests/integration.rs's
+# `test_shapley_symmetric_players_equal`, each naming the Rust test it carries. Then the port's own: the messages and
+# their order, a usize's bits, the JSON forms, null pointers, a 14-player game, refused allocations and soaks.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -602,6 +601,320 @@ fn test_shapley_symmetric_players_equal() {
     return 0;
 }
 
+# A structure from a flat list: lens at ls[0, n), the members after one another at ms, asserted.
+fn tc_cs(s: *SngCoalitionStructure, ms, ls, n): i64 {
+    assert_eq(sng_coalition_structure_new(s, ms, ls, n), SNG_ERR_NONE, "a structure");
+    return 0;
+}
+
+# 1 when coalition k of s is the n words a, b, c, d (as many as n names).
+fn tc_is(s: *SngCoalitionStructure, k, n, a, b, c, d): i64 {
+    var len[8];
+    var p = sng_coalition_structure_coalition(s, k, &len);
+    if (load64(&len) != n) { return 0; }
+    if (n > 0 && load64(p) != a) { return 0; }
+    if (n > 1 && load64(p + 8) != b) { return 0; }
+    if (n > 2 && load64(p + 16) != c) { return 0; }
+    if (n > 3 && load64(p + 24) != d) { return 0; }
+    return 1;
+}
+
+# rust src/coalition.rs: test_merge_coalitions
+fn test_merge_coalitions() {
+    test_group("merge_coalitions");
+    var ms[40];
+    var k = 0;
+    while (k < 5) {
+        store64(&ms + k * 8, k);
+        k = k + 1;
+    }
+    var ls[24];
+    store64(&ls, 2);
+    store64(&ls + 8, 2);
+    store64(&ls + 16, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 3);
+    var m: SngCoalitionStructure;
+    assert_eq(sng_merge_coalitions(&cs, 0, 2, &m), SNG_ERR_NONE, "merged");
+    assert_eq(sng_coalition_structure_len(&m), 2, "two coalitions");
+    assert_eq(tc_is(&m, 0, 3, 0, 1, 4, 0), 1, "[0, 1, 4]");
+    assert_eq(tc_is(&m, 1, 2, 2, 3, 0, 0), 1, "[2, 3]");
+    sng_coalition_structure_drop(&m);
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# rust src/coalition.rs: test_merge_coalitions_same_index_error
+fn test_merge_coalitions_same_index_error() {
+    test_group("merge_coalitions_same_index_error");
+    var ms[16];
+    store64(&ms, 0);
+    store64(&ms + 8, 1);
+    var ls[16];
+    store64(&ls, 1);
+    store64(&ls + 8, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 2);
+    var m: SngCoalitionStructure;
+    assert(sng_merge_coalitions(&cs, 0, 0, &m) != SNG_ERR_NONE, "with itself");
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# rust src/coalition.rs: test_merge_coalitions_out_of_bounds
+fn test_merge_coalitions_out_of_bounds() {
+    test_group("merge_coalitions_out_of_bounds");
+    var ms[8];
+    store64(&ms, 0);
+    var ls[8];
+    store64(&ls, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 1);
+    var m: SngCoalitionStructure;
+    assert(sng_merge_coalitions(&cs, 0, 5, &m) != SNG_ERR_NONE, "coalition 5 of 1");
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# rust src/coalition.rs: test_split_coalition
+fn test_split_coalition() {
+    test_group("split_coalition");
+    var ms[32];
+    var k = 0;
+    while (k < 4) {
+        store64(&ms + k * 8, k);
+        k = k + 1;
+    }
+    var ls[8];
+    store64(&ls, 4);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 1);
+    var sp: SngCoalitionStructure;
+    assert_eq(sng_split_coalition(&cs, 0, 2, &sp), SNG_ERR_NONE, "split");
+    assert_eq(sng_coalition_structure_len(&sp), 2, "two coalitions");
+    assert_eq(tc_is(&sp, 0, 2, 0, 1, 0, 0), 1, "[0, 1]");
+    assert_eq(tc_is(&sp, 1, 2, 2, 3, 0, 0), 1, "[2, 3]");
+    sng_coalition_structure_drop(&sp);
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# rust src/coalition.rs: test_split_coalition_boundary_error
+fn test_split_coalition_boundary_error() {
+    test_group("split_coalition_boundary_error");
+    var ms[24];
+    store64(&ms, 0);
+    store64(&ms + 8, 1);
+    store64(&ms + 16, 2);
+    var ls[8];
+    store64(&ls, 3);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 1);
+    var sp: SngCoalitionStructure;
+    assert(sng_split_coalition(&cs, 0, 0, &sp) != SNG_ERR_NONE, "not at 0");
+    assert(sng_split_coalition(&cs, 0, 3, &sp) != SNG_ERR_NONE, "not at the length");
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_structure_serde_roundtrip
+fn test_coalition_structure_serde_roundtrip() {
+    test_group("coalition_structure_serde_roundtrip");
+    var ms[24];
+    store64(&ms, 0);
+    store64(&ms + 8, 1);
+    store64(&ms + 16, 2);
+    var ls[16];
+    store64(&ls, 2);
+    store64(&ls + 8, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 2);
+    var sb = str_builder_new();
+    assert_eq(sng_coalition_structure_to_json(&cs, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"coalitions\":[[0,1],[2]]}") == 1, "serde's text");
+    var back: SngCoalitionStructure;
+    assert_eq(sng_coalition_structure_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_coalition_structure_eq(&cs, &back), 1, "equal");
+    sng_coalition_structure_drop(&back);
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
+# The port's own (part 2): the structure's messages and their order, usize indices, the accessor, empty coalitions
+# and structures, the JSON forms, copies and equality.
+fn test_structures() {
+    test_group("structures");
+    var e: SngError;
+    var ms[48];
+    var k = 0;
+    while (k < 6) {
+        store64(&ms + k * 8, 10 + k);
+        k = k + 1;
+    }
+    var ls[32];
+    store64(&ls, 3);
+    store64(&ls + 8, 0);
+    store64(&ls + 16, 1);
+    store64(&ls + 24, 2);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 4);
+    var m: SngCoalitionStructure;
+    assert(sng_merge_coalitions(&cs, 0 - 1, 0, &m, &e) != 0 &&
+      tc_msg(&e, "computation error: coalition index out of bounds") == 1, "usize::MAX: out of bounds");
+    assert(sng_merge_coalitions(&cs, 2, 2, &m, &e) != 0 &&
+      tc_msg(&e, "computation error: cannot merge a coalition with itself") == 1, "the same index");
+    assert(sng_merge_coalitions(&cs, 7, 7, &m, &e) != 0 &&
+      tc_msg(&e, "computation error: coalition index out of bounds") == 1, "bounds before sameness");
+    assert(sng_split_coalition(&cs, 4, 1, &m, &e) != 0 &&
+      tc_msg(&e, "computation error: coalition index out of bounds") == 1, "split's bounds");
+    assert(sng_split_coalition(&cs, 1, 0 - 1, &m, &e) != 0 &&
+      tc_msg(&e, "computation error: split_point must be in (0, coalition.len())") == 1, "an empty coalition");
+    assert(sng_split_coalition(&cs, 0, 0 - 1, &m, &e) != 0, "a usize::MAX split point");
+    assert(m.count == 0 && m.block == 0, "out left empty");
+    assert_eq(sng_merge_coalitions(&cs, 3, 1, &m), SNG_ERR_NONE, "j < i: into the lower");
+    assert(sng_coalition_structure_len(&m) == 3 && tc_is(&m, 1, 2, 14, 15, 0, 0) == 1 &&
+      tc_is(&m, 2, 1, 13, 0, 0, 0) == 1, "[10 11 12] [14 15] [13]");
+    var sp: SngCoalitionStructure;
+    assert_eq(sng_split_coalition(&m, 0, 1, &sp), SNG_ERR_NONE, "split");
+    assert(sng_coalition_structure_len(&sp) == 4 && tc_is(&sp, 0, 1, 10, 0, 0, 0) == 1 &&
+      tc_is(&sp, 3, 2, 11, 12, 0, 0) == 1, "the rest appended last");
+    var len[8];
+    assert(sng_coalition_structure_coalition(&sp, 4, &len) == 0 && load64(&len) == 0, "past the end");
+    assert(sng_coalition_structure_coalition(&sp, 0 - 1, &len) == 0, "a negative index");
+    assert(sng_coalition_structure_coalition(0, 0, &len) == 0 && sng_coalition_structure_len(0) == 0, "null");
+    var c: SngCoalitionStructure;
+    assert_eq(sng_coalition_structure_clone(&c, &sp), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_coalition_structure_eq(&c, &sp), 1, "equal");
+    store64(_sng_cs_at(&c, 3), 99);
+    assert_eq(sng_coalition_structure_eq(&c, &sp), 0, "a member differs");
+    assert_eq(sng_coalition_structure_eq(&c, 0), 0, "null equals nothing");
+    sng_coalition_structure_drop(&c);
+    sng_coalition_structure_drop(&sp);
+    sng_coalition_structure_drop(&m);
+    var empty: SngCoalitionStructure;
+    assert_eq(sng_coalition_structure_new(&empty, 0, 0, 0), SNG_ERR_NONE, "no coalitions");
+    assert(sng_coalition_structure_len(&empty) == 0 && empty.block == 0, "empty, no block");
+    var sb = str_builder_new();
+    assert_eq(sng_coalition_structure_to_json(&empty, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"coalitions\":[]}") == 1, "serde's text");
+    sng_coalition_structure_drop(&empty);
+    store64(&ls + 8, 0 - 1);
+    assert(sng_coalition_structure_new(&c, &ms, &ls, 4, &e) != 0 &&
+      tc_msg(&e, "computation error: a coalition's length must be non-negative, got -1") == 1, "a negative length");
+    assert(sng_coalition_structure_new(&c, &ms, &ls, 0 - 2, &e) != 0 &&
+      tc_msg(&e, "computation error: coalitions.len() must be non-negative, got -2") == 1, "a negative count");
+    store64(&ls + 8, 0);
+    assert_eq(sng_coalition_structure_new(&c, 0, &ls, 4, &e), SNG_ERR_COMPUTATION_ERROR, "null members");
+    var seq = " [[[3, 1], [], [18446744073709551615]]] ";
+    assert_eq(sng_coalition_structure_from_json(seq, strlen(seq), &c, &e), SNG_ERR_DESERIALIZE,
+      "usize::MAX: 2^63 or more (row 5)");
+    var seq2 = " [[[3, 1], [], [9223372036854775807]]] ";
+    assert_eq(sng_coalition_structure_from_json(seq2, strlen(seq2), &c), SNG_ERR_NONE, "the sequence form");
+    assert(sng_coalition_structure_len(&c) == 3 && tc_is(&c, 1, 0, 0, 0, 0, 0) == 1 &&
+      tc_is(&c, 2, 1, 9223372036854775807, 0, 0, 0) == 1, "read");
+    store64(sb + 8, 0);
+    assert_eq(sng_coalition_structure_to_json(&c, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"coalitions\":[[3,1],[],[9223372036854775807]]}") == 1, "and back");
+    sng_coalition_structure_drop(&c);
+    var bad = "{\"coalitions\":[[1],2]}";
+    assert_eq(sng_coalition_structure_from_json(bad, strlen(bad), &c, &e), SNG_ERR_DESERIALIZE, "a member not a list");
+    assert(c.count == 0 && c.block == 0, "out empty");
+    sng_coalition_structure_drop(&cs);
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of the structure's constructor, clone, reader, merge and split refused in turn,
+# cleanly, then granted; then 10^3 rounds of each with the heap and the pool unmoved.
+fn test_structure_allocations_and_soak() {
+    test_group("structure_allocations_and_soak");
+    var ms[48];
+    var k = 0;
+    while (k < 6) {
+        store64(&ms + k * 8, k);
+        k = k + 1;
+    }
+    var ls[24];
+    store64(&ls, 2);
+    store64(&ls + 8, 3);
+    store64(&ls + 16, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 3);
+    var doc = "{\"coalitions\":[[0,1],[2,3,4],[5]]}";
+    var e: SngError;
+    var o: SngCoalitionStructure;
+    o.block = 0;
+    o.count = 0;
+    var clean = 1;
+    var which = 0;
+    while (which < 5) {
+        var live = _sng_alloc_live_blocks() - tc_pool_blocks();
+        var done = 0;
+        var j = 0;
+        while (done == 0 && j < 10) {
+            _sng_alloc_fail_after(j);
+            var code = SNG_ERR_NONE;
+            if (which == 0) {
+                code = sng_coalition_structure_new(&o, &ms, &ls, 3, &e);
+            } elif (which == 1) {
+                code = sng_coalition_structure_clone(&o, &cs, &e);
+            } elif (which == 2) {
+                code = sng_coalition_structure_from_json(doc, strlen(doc), &o, &e);
+            } elif (which == 3) {
+                code = sng_merge_coalitions(&cs, 2, 0, &o, &e);
+            } else {
+                code = sng_split_coalition(&cs, 1, 2, &o, &e);
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (code == SNG_ERR_NONE) {
+                done = 1;
+                sng_coalition_structure_drop(&o);
+            } elif (code != SNG_ERR_OUT_OF_MEMORY || o.count != 0 || o.block != 0) {
+                clean = 0;
+            }
+            if (_sng_scratch_claimed() != 0) { clean = 0; }
+            j = j + 1;
+        }
+        if (done == 0 || j < 2 || _sng_alloc_live_blocks() - tc_pool_blocks() != live) { clean = 0; }
+        which = which + 1;
+    }
+    assert(clean == 1, "each refused cleanly, then granted");
+    var sb = str_builder_new();
+    var a: SngCoalitionStructure;
+    var b: SngCoalitionStructure;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live2 = 0;
+    var held = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live2 = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var code2 = sng_merge_coalitions(&cs, 0, 2, &a);
+        code2 = code2 + sng_split_coalition(&a, 0, 2, &b);
+        store64(sb + 8, 0);
+        code2 = code2 + sng_coalition_structure_to_json(&b, sb);
+        sng_coalition_structure_drop(&a);
+        code2 = code2 + sng_coalition_structure_from_json(load64(sb), load64(sb + 8), &a);
+        if (code2 != 0 || sng_coalition_structure_eq(&a, &b) != 1 || sng_coalition_structure_len(&b) != 3) {
+            same = 0;
+        }
+        sng_coalition_structure_drop(&a);
+        sng_coalition_structure_drop(&b);
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live2 && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    sng_coalition_structure_drop(&cs);
+    return 0;
+}
+
 # The port's own: 1.1.0's messages, their order, error forms 11 and 12, and a usize's bits (ADR-005 row 5).
 fn test_messages() {
     test_group("messages");
@@ -898,12 +1211,20 @@ fn main() {
     test_core_stable_nan_allocation_error();
     test_game_nan_values_error();
     test_coalition_game_deserialize_rejects_invalid();
+    test_merge_coalitions();
+    test_merge_coalitions_same_index_error();
+    test_merge_coalitions_out_of_bounds();
+    test_split_coalition();
+    test_split_coalition_boundary_error();
+    test_coalition_structure_serde_roundtrip();
     test_shapley_symmetric_players_equal();
     test_messages();
     test_json_forms_and_copies();
     test_fourteen_players();
     test_refused_allocations();
     test_soak();
+    test_structures();
+    test_structure_allocations_and_soak();
     return assert_summary();
 }
 

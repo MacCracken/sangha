@@ -403,6 +403,18 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     fuzz harness runs the three new readers.
   - The Rust twins at load 4: `shapley_value_10p` 48.1 µs (Rust 15.8 µs) and `is_core_stable_10p` 8.77 µs (988 ns);
     the Cyrius-only 20-player Shapley value takes 102 ms.
+- M5a part 2, completing `coalition`: the coalition structure.
+  - `src/coalition.cyr` adds `SngCoalitionStructure`, 1.1.0's `Vec<Vec<usize>>` held in one block: a table of
+    (start, length) pairs, then every member. It has `_new` from flat members and a lengths array, `_len`,
+    `_coalition` (an accessor), `_drop`, `_clone`, `_eq` and serde JSON. `sng_merge_coalitions` and
+    `sng_split_coalition` each build a new structure (ADR-005 amended).
+  - `_sng_json_w_usizes` moves to `src/json.cyr`, now that two modules write usize arrays.
+  - Golden `coalition` gains 1,234 rows (1,632 in all), agreed by both models, and replays on four targets; 2 more
+    are accepted by ADR-005 row 5. They cover every index pair and split point of 1.1.0's tests' and seeded
+    structures, indices of 2⁶³ and usize::MAX, empty coalitions and structures, and the JSON in every form.
+  - coalition.rs's last 6 tests are ported (338 of 425 in all), with the port's own: the messages and their order,
+    the accessor's bounds, the JSON forms, copies, every allocation refused, and a 10³-round soak. The fuzz harness
+    runs the structure's reader.
 
 ### Changed
 

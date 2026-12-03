@@ -61,7 +61,9 @@ all"); ADR-004 records them.
 | M4's milestone-end review | ✅ the candidate taken: `jury_theorem`'s log-factorials up to 1,024 are a generated table, `src/collective_data.cyr` (gen.py from MPFR, every word recomputed by validate.py, a seeded one-bit error caught by both), the same bits as 1.1.0's loop: `jury_theorem_101` 8.66 → 2.97 µs (ADR-006 amended). A re-read of the JSON reserves, scratch sizes and divisions found nothing. The eleven twins together at load 3.6–4.1: 2.0–15× Rust |
 | **M4 — Collective choice & coordination** | ✅ **done 2026-12-03**: collective.rs and coordination.rs whole, their 105 tests and 4 integration tests; 3,234 golden rows; eleven twins, 2.0–15× Rust (the discount's correctly rounded `powi` the most) |
 | M5a part 1 — coalition: the game, the Shapley value, the core | ✅ `src/coalition.cyr`: `SngCoalitionGame` (owned 2ⁿ values; `_new` with 1.1.0's checks, `_validate`, `_drop`, `_clone`, `_eq`, its validating JSON), `SngShapleyValues` (JSON), `SngStabilityStatus`, `sng_shapley_value` (1.1.0's recurrence and subset walk, transcribed), `sng_coalition_value`, `sng_is_core_stable` (pool scratch sums); only the shape checked by the analyses, as in 1.1.0 (ADR-005, ADR-007 amended); error form 12's `{v}`/`{w}`; `_sng_popcount` (SWAR) to `src/math.cyr`, `_sng_json_tail_ok` to `src/json.cyr`. Golden `coalition` 398 rows (A, B; both models), ok on four targets, 1 accepted (row 5). 26 tests and 1 integration (`tests/coalition.tcyr`, 137 assertions). The review: the core's inline lowest member (15.8 → 9.1 µs), Shapley's inline count (57.2 → 49.2 µs). A finding: Shapley's cancellation, up to 247 ulp (roadmap). M5a split in two: the coalition structure is part 2 |
-| M5a part 2–M7 | ⏳ next: M5a part 2 (the coalition structure, merge and split) |
+| M5a part 2 — coalition: the coalition structure | ✅ `SngCoalitionStructure` (1.1.0's `Vec<Vec<usize>>` as one block: a (start, length) table, then the members; `_new` from flat members and lengths, `_len`, `_coalition`, `_drop`, `_clone`, `_eq`, serde JSON), `sng_merge_coalitions`, `sng_split_coalition` (ADR-005 amended); `_sng_json_w_usizes` to `src/json.cyr`. Golden `coalition` +1,234 rows (A; both models), ok on four targets, 2 more accepted (row 5). coalition.rs's last 6 tests (`tests/coalition.tcyr`, 198 assertions) |
+| **M5a — Coalition** | ✅ **done 2026-12-03**: coalition.rs whole, its 32 tests and its integration test; 1,632 golden rows; two twins, 3.0× and 8.9× Rust |
+| M5b–M7 | ⏳ next: M5b (trust) |
 
 ## Source
 
@@ -69,8 +71,8 @@ all"); ADR-004 records them.
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
 and the total-order sort; `src/constants.cyr` (M0 part 2b) and `src/collective_data.cyr` (M4's review) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
 `src/coordination.cyr` ports coordination.rs whole: the public goods game and auctions (M4b part 1), the commons,
-the discount and the folk theorem (part 2). `src/coalition.cyr` ports coalition.rs's game, its Shapley value and its
-core (M5a part 1). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+the discount and the folk theorem (part 2). `src/coalition.cyr` ports coalition.rs whole: its game, Shapley value and
+core (M5a part 1) and its coalition structure (part 2). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
@@ -86,7 +88,7 @@ core (M5a part 1). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and
 | `network.rs` | 487 | 17 | 62 | `src/network.cyr` | ✅ M3a (15 tests), M3b (19), M3c part 1 (20, and 2 integration), part 2 (8) |
 | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | ✅ M4a: the voting (part 1), the wisdom of crowds and the jury (part 2); all 45 tests and both integration tests |
 | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | ✅ M4b: the public goods game and the auctions (part 1), the commons, the discount and the folk theorem (part 2); all 60 tests and both integration tests |
-| `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | 🟡 M5a part 1, the game, the Shapley value and the core (26 tests, and 1 integration); part 2 the coalition structure (6) |
+| `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | ✅ M5a: the game, the Shapley value and the core (part 1), the coalition structure (part 2); all 32 tests and the integration test |
 | `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` | M5b |
 | `contagion.rs` | 348 | 11 | 46 | `src/contagion.cyr` | M6 |
 | **Total** | **2,595** (with `lib.rs`) | **98** | **411** (+ 14 integration, 1 doc) | | |
@@ -99,10 +101,10 @@ core (M5a part 1). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
   `tests/network.tcyr` (475), `tests/collective.tcyr` (269), `tests/coordination.tcyr` (695), `tests/coalition.tcyr`
-  (137), carrying 332 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  (198), carrying 338 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a, collective's three from M4a, coordination's five from
-  M4b, coalition's three from M5a part 1);
+  M4b, coalition's four from M5a);
   31 Rust twins of the 39 (1.3–15× Rust; M2's review at load 1.4–2.7: `find_nash_equilibria` 1.3×,
   `deffuant_interaction` 2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.3× at load 3.0–3.6,
   M3's review: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.8×, `betweenness_centrality_50` 3.5×,
@@ -116,10 +118,10 @@ core (M5a part 1). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 57,830 rows in 16 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
+- Golden corpus: 59,064 rows in 16 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
   `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477, `network` 3,892, `collective` 1,698, `coordination` 1,536, `coalition` 398). The parity harness (`tests/parity.tcyr`)
-  replays them: 57,811 ok, 0 failed, 0 pending, 19 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
+  2,477, `network` 3,892, `collective` 1,698, `coordination` 1,536, `coalition` 1,632). The parity harness
+  (`tests/parity.tcyr`) replays them: 59,043 ok, 0 failed, 0 pending, 21 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
   ignored member's depth, repeated key or lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`,
   aarch64 and PE.
 - The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 169,261 float outputs of
