@@ -25,6 +25,7 @@ append, naming its target file in its first line, in the style of that issue's e
 | [field store of a struct call](2026-11-09-field-store-of-struct-call-copies-a-field-argument.addendum.md) | cyrius | addendum (still reproduces) | probe 9 |
 | [correctly rounded exp, …](2026-11-09-correctly-rounded-exp-sin-cos-hypot.addendum.md) | ganita | addendum | ADR-006 |
 | [JSON integer above i64 max](2026-11-09-json-integer-above-i64-max-refuses-the-document.addendum.md) | bayan | addendum | probe 7 |
+| [str_builder grow never frees, and aborts](2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.addendum.md) | cyrius | addendum (M1 part 3a) | the JSON writers, ledger L10 |
 
 Not drafted, because nothing new was found or sangha isn't affected:
 - `no-scoped-allocator-for-alloc`: the freelist and pool cover sangha (ADR-008).

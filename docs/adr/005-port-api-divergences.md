@@ -84,3 +84,10 @@ becomes append-only enum values), `Clone`/`Copy`, the `no_std` machinery and the
   can add it without breaking anything.
 - **Transcribe rustc's `select_nth_unstable` to reproduce row 9's order.** Rejected: about 300 lines that reproduce
   an implementation detail, not a specified result.
+
+**Amended 2026-12-02 (M1 part 3a): row 1's JSON form.** `sng_error_to_json` writes a record as 1.1.0's
+`SanghaError` serializes. The payload is the record's message without its Display prefix. Only the four variants
+1.1.0 has get a document. A record with `SNG_ERR_NONE`, a Cyrius-only code (`OUT_OF_MEMORY`, `BUFFER_TOO_SMALL`,
+`DESERIALIZE`) or a value that is no code is refused with `SNG_ERR_COMPUTATION_ERROR`, and nothing is written. So no
+document sangha writes is one 1.1.0 can't read. The record gains form 7, a counted text of `index` bytes at `name`,
+for a `String` payload that holds NUL or is longer than `SNG_ERROR_MESSAGE_MAX`.

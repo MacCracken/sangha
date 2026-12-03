@@ -75,3 +75,36 @@ It is cut to what sangha needs: `-0` and any integer of 2⁶³ or more get `.0`,
 and a usize reader refuses as ADR-005 row 5 requires. With it, 44 hard number texts read correctly rounded. Ledger row
 L7; an addendum is drafted for bayan.
 
+
+## Amendment, 2026-12-02 (M1 part 3a): the writers
+
+- **Writers append to the caller's `str_builder`** and return `SNG_ERR_NONE` or `SNG_ERR_OUT_OF_MEMORY`. Nothing
+  aborts. `str_builder_putc` (under fmtf's printer) and `str_builder_add_json_str` end the process on a failed grow
+  and have no non-aborting form. So each piece first makes room with the stdlib's `_sb_grow_a`, which returns −1:
+  - 32 bytes before an f64;
+  - the exact escaped length before a string.
+
+  This is ledger row L10's stand-in, with a cyrius addendum drafted. Literals, keys and integers go through
+  `str_builder_add_a`, which has a non-aborting form. A grow never frees the outgrown buffer, so callers reuse one
+  cleared builder.
+- **The error document.** `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes:
+  `{"<Variant>":"<payload>"}`. The payload is the record's message without its Display prefix, which is 1.1.0's
+  `String`. It reserves the document's exact length first, so the builder gets the whole document or nothing. A
+  record whose kind has no `SanghaError` variant is refused with `SNG_ERR_COMPUTATION_ERROR` and nothing written.
+  That covers `SNG_ERR_NONE`, the Cyrius-only codes and any non-code (ADR-005 row 1, amended). So every document
+  sangha writes is one 1.1.0 reads.
+- **A counted text.** The error record gains form 7: the `index` bytes at `name`, NUL included. A `String` payload can
+  hold any byte, which form 6's C string can't. The readers (part 3b) fill it from a decoded document.
+- **Golden rows.** A `json` module of 5,649 rows, class A, is serde_json 1.0.154's text:
+  - `json::f64` (5,369 rows) over special values, every decimal exponent and its neighbours, and seeded bits;
+  - `json::usize` (50 rows);
+  - `json::str` (150 rows): every ASCII character, escapes, UTF-8, and texts longer than 1,024 bytes;
+  - `SanghaError::to_json` (80 rows): every variant with 20 payloads.
+
+  gen.py's f64 model is probe 7's, built on Python's `repr`. validate.py's is separate: it searches for the shortest
+  digits with exact decimal arithmetic. For strings, gen.py uses an explicit escape table and validate.py uses
+  Python's `json.dumps`. The two agree on every row, and the port is byte-identical on x86_64, `--bounds`, aarch64
+  and PE.
+- **Cost.** fmtf's printer is exact, built on Burger and Dybvig's bignum method with no tables. It writes an f64 in
+  about 7.1 µs. pramana measured serde_json's table-driven zmij at about 20 ns for the same job. The cost is recorded
+  here, not changed, because fmtf is impetus's file, vendored by hash.

@@ -63,6 +63,14 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   gated; a stale report, or a float function with no exact model, is. It joins the gates and CI's reference job.
   First reading: 24,438 of 24,503 outputs are correctly rounded. Every one of the 65 others is 1.1.0's
   left-to-right `sum` or `mean` (up to 6·10¹⁵ ulp under cancellation), now a 2.1.x item on the roadmap.
+- M1 part 3a: the JSON writers ([ADR-007](docs/adr/007-serde-compatible-json.md), amended), `src/json.cyr`. They
+  append serde_json 1.0.154's text to the caller's `str_builder`: f64s through the vendored fmtf, usizes, escaped
+  strings, keys, unit and newtype variants, `null`. Each piece reserves its room first, so a failed grow returns
+  `SNG_ERR_OUT_OF_MEMORY` instead of ending the process (ledger L10, with a cyrius addendum drafted).
+  `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes; a Cyrius-only code has no such form and is
+  refused. The error record gains form 7, a counted text that may hold NUL. A new golden `json` module of 5,649 rows
+  (f64, usize, String, `SanghaError`), both models in agreement, replays byte-identical on four targets.
+  `tests/json.tcyr` (50 assertions) and two benchmarks.
 
 ### Changed
 

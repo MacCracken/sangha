@@ -1,0 +1,155 @@
+# json.tcyr — the port's own tests of src/json.cyr's writers and the error codec (M1 part 3a). 1.1.0's one JSON test,
+# error.rs's test_error_serde_roundtrip, reads the documents back, so it is ported with the readers (part 3b).
+#
+# The golden corpus (tests/golden/json.tsv) checks every writer byte for byte against serde_json's text; these check
+# what it can't see: records the validators fill, the refusals, the counted text, the builder's state on failure.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/json.cyr"
+
+# 1 when the builder holds exactly the C string want.
+fn tj_is(sb, want): i64 {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    if (n == 0) { return 1; }
+    return memeq(load64(sb), want, n);
+}
+
+# Empties a builder for reuse (its length word).
+fn tj_clear(sb) {
+    store64(sb + 8, 0);
+    return 0;
+}
+
+# The validators' records serialize with 1.1.0's String payload, the message sng_error_message gives after its prefix.
+fn test_error_records_from_the_validators() {
+    test_group("error_records_from_the_validators");
+    var sb = str_builder_new();
+    var e: SngError;
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    assert_eq(_sng_validate_finite(nan, "x", &e), SNG_ERR_COMPUTATION_ERROR, "NaN fails validate_finite");
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "validate_finite record");
+    assert(tj_is(sb, "{\"ComputationError\":\"x must be finite, got NaN\"}") == 1, "its document");
+    tj_clear(sb);
+    var m: f64 = -0.000001;
+    assert_eq(_sng_validate_unit_at(m, "bids", 3, &e), SNG_ERR_COMPUTATION_ERROR, "-1e-6 fails validate_unit_at");
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "validate_unit_at record");
+    assert(tj_is(sb, "{\"ComputationError\":\"bids[3] must be in [0, 1], got -0.000001\"}") == 1, "its document");
+    tj_clear(sb);
+    _sng_node_out_of_bounds(9, 3, &e);
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "node_out_of_bounds record");
+    assert(tj_is(sb, "{\"InvalidNetwork\":\"node index 9 out of bounds for 3 nodes\"}") == 1, "its document");
+    tj_clear(sb);
+    _sng_allocation_failed(1048576, &e);
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "allocation_failed record");
+    assert(tj_is(sb, "{\"ComputationError\":\"cannot allocate 1048576 elements\"}") == 1, "its document");
+    tj_clear(sb);
+    var big: f64 = 0.0;
+    store64(&big, 0x7FF0000000000000);
+    assert_eq(_sng_finite_result(big, "discounted sum", &e), SNG_ERR_COMPUTATION_ERROR, "inf fails finite_result");
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "finite_result record");
+    var want = "{\"ComputationError\":\"discounted sum is not finite (overflow), got inf\"}";
+    assert(tj_is(sb, want) == 1, "its document");
+    tj_clear(sb);
+    _sng_fail_text(&e, SNG_ERR_SIMULATION_FAILED, "rounds must be > 0");
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "a fixed text");
+    assert(tj_is(sb, "{\"SimulationFailed\":\"rounds must be > 0\"}") == 1, "its document");
+    return 0;
+}
+
+# A record with no SanghaError form, or a null argument, is refused with nothing written.
+fn test_refusals_write_nothing() {
+    test_group("refusals_write_nothing");
+    var sb = str_builder_new();
+    assert_eq(_sng_json_w_lit(sb, "["), SNG_ERR_NONE, "a byte already in the builder");
+    var rec: SngError;
+    var bad: SngError;
+    var codes: i64[4];
+    codes[0] = SNG_ERR_NONE;
+    codes[1] = SNG_ERR_OUT_OF_MEMORY;
+    codes[2] = SNG_ERR_BUFFER_TOO_SMALL;
+    codes[3] = SNG_ERR_DESERIALIZE;
+    var k = 0;
+    while (k < 4) {
+        _sng_fail_plain(&rec, codes[k]);
+        assert_eq(sng_error_to_json(&rec, sb, &bad), SNG_ERR_COMPUTATION_ERROR, "a Cyrius-only kind is refused");
+        assert_eq(load64(sb + 8), 1, "and nothing is written");
+        k = k + 1;
+    }
+    assert_eq(bad.kind, SNG_ERR_COMPUTATION_ERROR, "the refusal is recorded");
+    assert_eq(bad.form, _SNG_FORM_TEXT, "with a fixed text");
+    _sng_fail_plain(&rec, 99);
+    assert_eq(sng_error_to_json(&rec, sb), SNG_ERR_COMPUTATION_ERROR, "a value that is no code");
+    _sng_fail_text(&rec, SNG_ERR_COMPUTATION_ERROR, "x");
+    assert_eq(sng_error_to_json(0, sb), SNG_ERR_COMPUTATION_ERROR, "a null record");
+    assert_eq(sng_error_to_json(&rec, 0), SNG_ERR_COMPUTATION_ERROR, "a null builder");
+    assert_eq(load64(sb + 8), 1, "still nothing written");
+    return 0;
+}
+
+# A counted text (form 7) carries any bytes, NUL included, and any length.
+fn test_counted_text() {
+    test_group("counted_text");
+    var raw = "a\"b";
+    var text[8];
+    store8(&text, 0);                                  # NUL first: a C string would be empty
+    memcpy(&text + 1, raw, 3);
+    var e: SngError;
+    _sng_fail_text_n(&e, SNG_ERR_INVALID_POPULATION, &text, 4);
+    var sb = str_builder_new();
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "a text with a NUL");
+    assert(tj_is(sb, "{\"InvalidPopulation\":\"\\u0000a\\\"b\"}") == 1, "NUL escaped as \\u0000");
+    var msg[64];
+    var t, v = sng_error_message(&e, &msg, 64);
+    assert(is_ok(t) == 1 && v == 24, "its message keeps all 4 bytes after the 20-byte prefix");
+    assert(load8(&msg + 20) == 0 && load8(&msg + 21) == 97, "the NUL and what follows");
+    var long = alloc(3000);
+    memset(long, 120, 3000);
+    _sng_fail_text_n(&e, SNG_ERR_COMPUTATION_ERROR, long, 3000);
+    tj_clear(sb);
+    assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "a 3,000-byte text");
+    assert_eq(load64(sb + 8), 3000 + 23, "written whole, inside {\"ComputationError\":\"…\"}");
+    var small[1024];
+    var t2, v2 = sng_error_message(&e, &small, SNG_ERROR_MESSAGE_MAX);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_BUFFER_TOO_SMALL, "its message needs more than 1,024 bytes");
+    return 0;
+}
+
+# The writers append after what the builder holds, and the reservation reports a grow it can't have.
+fn test_writers_and_reservation() {
+    test_group("writers_and_reservation");
+    var sb = str_builder_new();
+    assert_eq(_sng_json_w_key(sb, "a", 1), SNG_ERR_NONE, "first key");
+    var x: f64 = 100.0;
+    assert_eq(_sng_json_w_f64(sb, x), SNG_ERR_NONE, "f64");
+    assert_eq(_sng_json_w_key(sb, "b", 0), SNG_ERR_NONE, "second key");
+    assert_eq(_sng_json_w_null(sb), SNG_ERR_NONE, "null");
+    assert_eq(_sng_json_w_key(sb, "c", 0), SNG_ERR_NONE, "third key");
+    assert_eq(_sng_json_w_unit_variant(sb, "Cooperate"), SNG_ERR_NONE, "unit variant");
+    assert_eq(_sng_json_w_key(sb, "d", 0), SNG_ERR_NONE, "fourth key");
+    assert_eq(_sng_json_w_usize(sb, 0), SNG_ERR_NONE, "usize 0");
+    assert_eq(_sng_json_w_lit(sb, "}"), SNG_ERR_NONE, "close");
+    assert(tj_is(sb, "{\"a\":100.0,\"b\":null,\"c\":\"Cooperate\",\"d\":0}") == 1, "a struct's shape");
+    var held = load64(sb + 8);
+    assert_eq(_sng_json_w_reserve(sb, 1 << 62), SNG_ERR_OUT_OF_MEMORY, "an impossible reservation");
+    assert_eq(load64(sb + 8), held, "leaves the text as it was");
+    assert_eq(_sng_json_str_len("a\"\n\x01", 4), 2 + 1 + 2 + 2 + 6, "the escaped length");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_error_records_from_the_validators();
+    test_refusals_write_nothing();
+    test_counted_text();
+    test_writers_and_reservation();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

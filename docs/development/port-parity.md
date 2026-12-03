@@ -570,3 +570,64 @@ or when a model's output count differs from a row's. It never fails on a distanc
 It runs in 1.2 s, in the gates and in CI's reference job.
 
 **Gates:** all steps exit 0 in 155 s; `exact.py . --check` takes 0.9 s. One SKIP remains: the example (M7).
+
+## 11. M1 part 3a: the JSON writers (2026-12-02)
+
+**`src/json.cyr`** (writer half; ADR-007, amended) appends serde_json 1.0.154's text to the caller's `str_builder`:
+- f64s through fmtf's serde_json form;
+- usizes in decimal;
+- strings through the stdlib's escaper, which is serde_json's;
+- struct keys, unit variants, newtype variants and `null`.
+
+Each piece reserves its room first, so a failed grow returns `SNG_ERR_OUT_OF_MEMORY`. A 2⁶² reservation does exactly
+that on x86_64, aarch64 and PE, and leaves the builder's text as it was. The reservation is ledger row L10's stand-in,
+with a cyrius addendum drafted: `str_builder_putc` and `str_builder_add_json_str` abort on a failed grow and have no
+non-aborting form.
+
+`sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes, `{"<Variant>":"<payload>"}`, reserving the
+whole document first. A Cyrius-only code is refused with nothing written (ADR-005 row 1, amended). The error record
+gains form 7, a counted text that may hold NUL, which the readers will fill.
+
+**Golden rows.** A new `json` module, class A:
+
+| Function | Rows | What |
+|---|---:|---|
+| `json::f64` | 5,369 | special values, every decimal exponent from −323 to 308 with its neighbours and negation, powers of two every 7th binade, integers, millesimals, 2,000 seeded bit patterns |
+| `json::usize` | 50 | edges to 2⁶³ − 1, seeded |
+| `json::str` | 150 | every ASCII character, the escapes, UTF-8, `</script>`, U+2028/9, texts up to 2,400 bytes |
+| `SanghaError::to_json` | 80 | each of the 4 variants with 20 payloads (NUL, quotes, controls, UTF-8, 2,000 bytes) |
+
+The two models are written separately:
+- **gen.py's f64** is probe 7's model, built on Python's `repr`. **validate.py's** searches each length's two
+  candidate decimals with exact decimal arithmetic. That search matters at powers of two, where the gap below a double
+  is half the gap above. A plain "fewest digits that read back" loop can miss a shortest decimal there.
+- **gen.py's escaper** is an explicit table; **validate.py's** is Python's `json.dumps`.
+- `SanghaError`'s derive line is pinned in both, and both prove error.rs has no `#[serde]` attribute.
+
+Both agree on all 5,649 rows. A changed f64 text and a changed escape each made validate.py fail.
+
+**Replay.** Every `json` row is byte-identical on x86_64 ELF, `--bounds`, aarch64 and PE: 32,172 ok in all, 0 failed,
+0 pending. Two scratch-copy tampers failed as they should:
+- printing f64s in Rust's Display form failed 4,841 of 5,369 `json::f64` rows. The other 528 are values whose two
+  forms agree;
+- dropping the closing brace failed all 80 error documents.
+
+**Tests:** `tests/json.tcyr`, 50 assertions, warning-free:
+- the validators' records (forms 1–6) serialize with their messages;
+- `SNG_ERR_NONE`, the three Cyrius-only codes, a non-code and null arguments are refused with nothing written;
+- a counted text keeps a NUL and serializes 3,000 bytes whole, while its message needs more than
+  `SNG_ERROR_MESSAGE_MAX`;
+- the writers build a struct's shape, and an impossible reservation reports itself and leaves the text alone.
+
+error.rs's `test_error_serde_roundtrip` reads documents back, so the ledger lists it for part 3b.
+
+**Benchmarks** (Cyrius only): an f64 written as JSON 7.05 µs, an error document 4.67 µs. Both are fmtf's exact
+bignum printer, which pramana measured at 135–650× serde_json's table-driven zmij. It is recorded, not changed: the
+printer is impetus's file, vendored by hash.
+
+**Part 3 split.** The readers need scratch memory for bayan's tree, and ADR-008 puts it in the pool. So part 3b brings
+the pool forward from part 4, with the pre-pass, the arena-backed tree, the serde-rule readers,
+`sng_error_from_json`, the round-trip test and the reader fuzz harness.
+
+**Gates:** all steps exit 0 in 141 s; the five test files pass on x86_64 ELF, `--bounds`, PE and aarch64, coverage
+3 of 3 public functions, the upstream ledger 10 rows and 4 notes. One SKIP remains: the example (M7).

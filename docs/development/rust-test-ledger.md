@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 16 ported; 1 at M1 part 3 (the JSON codecs), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 16 ported; 1 at M1 part 3b (the JSON readers), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -14,7 +14,7 @@
 | `src/collective.rs` | 45 | 0 | 0 | 45 (M4a) |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
-| `src/error.rs` | 11 | 9 | 0 | 1 (M1 part 3 (the JSON codecs)), 1 (M1 part 4 (the pool)) |
+| `src/error.rs` | 11 | 9 | 0 | 1 (M1 part 3b (the JSON readers)), 1 (M1 part 4 (the pool)) |
 | `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
 | `src/group.rs` | 16 | 0 | 0 | 16 (M2a) |
 | `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |

@@ -87,3 +87,11 @@ port does not use them. Each loop also pays a five-way dispatch on which functio
 | `math/ln_stdlib_f64_ln` | 38 ns | the stdlib builtin, same arguments (not used: ADR-006) |
 | `math/ln_1p` | 94 ns | x in [−0.5, 1]; ln's core on the exact split 1 + x = s + t |
 | `math/powi` | 133 ns | δ in [0, 1), n in [1, 1000]: `repeated_game_discount`'s `powi(δ, n)` as the correctly rounded `pow` |
+
+The JSON writers (M1 part 3a, 2026-12-02; `taskset -c 2 cyrius bench`, two runs, the lower). 1.1.0 benchmarks no
+serde; for scale, pramana measured serde_json's table-driven f64 text (zmij) at about 20 ns.
+
+| Benchmark | Cyrius 2.0.0 | Notes |
+|---|---|---|
+| `json/write_f64` | 7.05 µs | an f64 in [0, 1) with its 16–17 shortest digits, in serde_json's form: fmtf's exact bignum printer (Burger and Dybvig, no tables), vendored from impetus and recorded here, not changed; pramana measured it at 2.8 µs below 10⁶ and 13.9 µs over all bit patterns |
+| `json/error_to_json` | 4.67 µs | `{"ComputationError":"bids[3] must be in [0, 1], got -0.5"}` from a validator's record: the message's f64 in Rust's Display (the same printer), then the escaped document |

@@ -31,8 +31,9 @@ enum SngErr {
 # The number of codes, SNG_ERR_NONE included: every code is in 0 .. SNG_ERR_COUNT - 1.
 const SNG_ERR_COUNT = 8;
 
-# A buffer of this many bytes holds any message sng_error_message writes (the longest f64 in Rust's Display is 327
-# characters; every name, requirement and text the library records is far shorter than the rest).
+# A buffer of this many bytes holds any message sng_error_message writes for a record the library fills itself (the
+# longest f64 in Rust's Display is 327 characters; every name, requirement and text the library records is far shorter
+# than the rest). A counted text (form 7: a payload read from JSON, of any length) needs its length plus 20.
 const SNG_ERROR_MESSAGE_MAX = 1024;
 
 # The failure record a fallible function fills when its caller passes one (ADR-005 row 1).
@@ -48,7 +49,8 @@ struct SngError {
 # The message forms (append-only; each module's own `format!` texts join as they port). A record's `form` picks one:
 # 1 `{name} must be {req}, got {value}`; 2 `{name}[{index}] must be {req}, got {value}`;
 # 3 `{name} is not finite (overflow), got {value}`; 4 `cannot allocate {index} elements`;
-# 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`. 0: nothing recorded.
+# 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`; 7 the counted text of `{index}`
+# bytes at `{name}` (a String payload, which may hold any byte, NUL included). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -56,6 +58,7 @@ const _SNG_FORM_NOT_FINITE = 3;
 const _SNG_FORM_ALLOCATION = 4;
 const _SNG_FORM_NODE_BOUNDS = 5;
 const _SNG_FORM_TEXT = 6;
+const _SNG_FORM_TEXT_N = 7;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -118,6 +121,11 @@ fn _sng_fail_plain(err: *SngError, kind): i64 {
 # A fixed message (form 6) under `kind`: for the texts the modules write without a value (`"rounds must be > 0"`).
 fn _sng_fail_text(err: *SngError, kind, text): i64 {
     return _sng_fail(err, kind, _SNG_FORM_TEXT, text, 0, "", 0);
+}
+
+# A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
+fn _sng_fail_text_n(err: *SngError, kind, p, n): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_TEXT_N, p, n, "", 0);
 }
 
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
@@ -290,6 +298,7 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
         return _sng_err_cstr(buf, cap, at, " nodes");
     }
     if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
+    if (form == _SNG_FORM_TEXT_N) { return _sng_err_put(buf, cap, at, err.name, err.index); }
     return at;
 }
 

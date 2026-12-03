@@ -549,8 +549,9 @@ enum SngErr {
 # The number of codes, SNG_ERR_NONE included: every code is in 0 .. SNG_ERR_COUNT - 1.
 const SNG_ERR_COUNT = 8;
 
-# A buffer of this many bytes holds any message sng_error_message writes (the longest f64 in Rust's Display is 327
-# characters; every name, requirement and text the library records is far shorter than the rest).
+# A buffer of this many bytes holds any message sng_error_message writes for a record the library fills itself (the
+# longest f64 in Rust's Display is 327 characters; every name, requirement and text the library records is far shorter
+# than the rest). A counted text (form 7: a payload read from JSON, of any length) needs its length plus 20.
 const SNG_ERROR_MESSAGE_MAX = 1024;
 
 # The failure record a fallible function fills when its caller passes one (ADR-005 row 1).
@@ -566,7 +567,8 @@ struct SngError {
 # The message forms (append-only; each module's own `format!` texts join as they port). A record's `form` picks one:
 # 1 `{name} must be {req}, got {value}`; 2 `{name}[{index}] must be {req}, got {value}`;
 # 3 `{name} is not finite (overflow), got {value}`; 4 `cannot allocate {index} elements`;
-# 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`. 0: nothing recorded.
+# 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`; 7 the counted text of `{index}`
+# bytes at `{name}` (a String payload, which may hold any byte, NUL included). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -574,6 +576,7 @@ const _SNG_FORM_NOT_FINITE = 3;
 const _SNG_FORM_ALLOCATION = 4;
 const _SNG_FORM_NODE_BOUNDS = 5;
 const _SNG_FORM_TEXT = 6;
+const _SNG_FORM_TEXT_N = 7;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -636,6 +639,11 @@ fn _sng_fail_plain(err: *SngError, kind): i64 {
 # A fixed message (form 6) under `kind`: for the texts the modules write without a value (`"rounds must be > 0"`).
 fn _sng_fail_text(err: *SngError, kind, text): i64 {
     return _sng_fail(err, kind, _SNG_FORM_TEXT, text, 0, "", 0);
+}
+
+# A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
+fn _sng_fail_text_n(err: *SngError, kind, p, n): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_TEXT_N, p, n, "", 0);
 }
 
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
@@ -808,6 +816,7 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
         return _sng_err_cstr(buf, cap, at, " nodes");
     }
     if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
+    if (form == _SNG_FORM_TEXT_N) { return _sng_err_put(buf, cap, at, err.name, err.index); }
     return at;
 }
 
@@ -3767,4 +3776,197 @@ fn _sng_lcg_next_index(r: *SngLcg, n): i64 {
     var w = _sng_lcg_next_u64(r);
     if (n <= 0) { return 0; }
     return (w >> 33) % n;
+}
+
+# --- json.cyr ---
+
+# json.cyr — JSON as serde_json 1.0.154 writes and reads it, for serde's derive shapes (ADR-007, port plan P7).
+#
+# **Writing** (M1 part 3a). A type's encoder appends serde_json's compact text to the caller's str_builder, byte for
+# byte (probe 7: 1,040 documents of all 26 serde types):
+# - an f64 in serde_json's form, src/fmtf.cyr's `_sng_fmt_f64_json`: the shortest round-trip digits, positional while
+#   the decimal exponent is in −5..=15 with `.0` on an integer, else `d.ddde±k`; `null` for NaN and ±∞;
+# - a usize in decimal;
+# - a String quoted, with serde_json's escapes: `"` and `\`, \b \f \n \r \t named, the other bytes below 0x20 as
+#   \u00xx in lowercase hex, every other byte as it is (the stdlib's `str_builder_add_json_str`, which is exactly
+#   serde_json's escaper);
+# - a struct as `{"field":value,…}` in field order (`_sng_json_w_key`), a sequence, tuple or fixed array as `[a,b]`, a
+#   unit variant as `"Name"`, an externally tagged newtype variant as `{"Name":value}`, and None as `null`.
+# Each piece makes room for its worst case on the builder before it writes, so nothing aborts: a writer returns
+# SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the builder can't grow, and the caller discards the incomplete text. The
+# builder grows through the default allocator, which never frees an outgrown buffer: reuse one cleared builder for
+# repeated writes.
+#
+# **Reading** (M1 part 3b): bayan's tree after a pre-pass for its integer gaps, read with serde's derive rules.
+#
+# **The error codec**: `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes:
+# `{"ComputationError":"x must be finite, got NaN"}`, the payload being the record's message (sng_error_message's text
+# without its Display prefix).
+#
+# UPSTREAM(L10): cyrius: addendum to 2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer (drafted in
+#   docs/development/issues/). `str_builder_putc` and `str_builder_add_json_str` end the process when a grow fails
+#   and have no non-aborting form, and fmtf's printer writes through `putc`; `_sng_json_w_reserve` makes the room
+#   first. Drop the reservations once both forms exist, and re-run the `json` rows.
+
+# ── writing ─────────────────────────────────────────────────────────────────────────────────
+
+# serde_json's longest f64 text is 24 bytes (`-2.2250738585072014e-308`); fmtf's printer gets this much room.
+const _SNG_JSON_F64_ROOM = 32;
+
+# STAND-IN (ledger L10): makes room for n more bytes in sb, so that the stdlib writers with no non-aborting form
+# (`str_builder_putc` under fmtf's printer, `str_builder_add_json_str`) never have to grow it. SNG_ERR_NONE, or
+# SNG_ERR_OUT_OF_MEMORY when the room can't be had.
+#must_use
+fn _sng_json_w_reserve(sb, n): i64 {
+    if (_sb_grow_a(default_alloc(), sb, n) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    return SNG_ERR_NONE;
+}
+
+# Appends the n bytes at p.
+#must_use
+fn _sng_json_w_bytes(sb, p, n): i64 {
+    if (n <= 0) { return SNG_ERR_NONE; }
+    var t[16];
+    store64(&t, p);
+    store64(&t + 8, n);
+    if (str_builder_add_a(default_alloc(), sb, &t) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    return SNG_ERR_NONE;
+}
+
+# Appends the C string s.
+#must_use
+fn _sng_json_w_lit(sb, s: cstring): i64 {
+    return _sng_json_w_bytes(sb, s, strlen(s));
+}
+
+# Appends `null` (a None).
+#must_use
+fn _sng_json_w_null(sb): i64 {
+    return _sng_json_w_lit(sb, "null");
+}
+
+# Appends x as serde_json writes an f64: its shortest round-trip digits, or `null` for NaN and ±∞.
+#must_use
+fn _sng_json_w_f64(sb, x: f64): i64 {
+    var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM);
+    if (e != SNG_ERR_NONE) { return e; }
+    _sng_fmt_f64_json(sb, x);
+    return SNG_ERR_NONE;
+}
+
+# Appends a usize (n ≥ 0) in decimal.
+#must_use
+fn _sng_json_w_usize(sb, n): i64 {
+    var tmp[24];
+    var k = 24;
+    var r = n;
+    while (k == 24 || r != 0) {
+        k = k - 1;
+        store8(&tmp + k, 48 + r % 10);
+        r = r / 10;
+    }
+    return _sng_json_w_bytes(sb, &tmp + k, 24 - k);
+}
+
+# The length of the n bytes at p as serde_json writes them as a string, quotes included.
+#must_use
+fn _sng_json_str_len(p, n): i64 {
+    var need = 2;
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c == 34 || c == 92 || c == 8 || c == 9 || c == 10 || c == 12 || c == 13) {
+            need = need + 2;
+        } elif (c < 32) {
+            need = need + 6;
+        } else {
+            need = need + 1;
+        }
+        i = i + 1;
+    }
+    return need;
+}
+
+# Appends the n bytes at p (n ≥ 0) as serde_json writes a String, after reserving its exact length.
+#must_use
+fn _sng_json_w_str(sb, p, n): i64 {
+    var e = _sng_json_w_reserve(sb, _sng_json_str_len(p, n));
+    if (e != SNG_ERR_NONE) { return e; }
+    var t[16];
+    store64(&t, p);
+    store64(&t + 8, n);
+    str_builder_add_json_str(sb, &t);
+    return SNG_ERR_NONE;
+}
+
+# Opens a struct's member: `{"name":` for the first (first = 1), `,"name":` after. A field name is a plain ASCII
+# identifier, written as it is. Close the struct with `_sng_json_w_lit(sb, "}")`.
+#must_use
+fn _sng_json_w_key(sb, name: cstring, first): i64 {
+    var e = SNG_ERR_NONE;
+    if (first == 1) {
+        e = _sng_json_w_lit(sb, "{\"");
+    } else {
+        e = _sng_json_w_lit(sb, ",\"");
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, name); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "\":"); }
+    return e;
+}
+
+# Appends a unit variant: `"Name"`.
+#must_use
+fn _sng_json_w_unit_variant(sb, name: cstring): i64 {
+    var e = _sng_json_w_lit(sb, "\"");
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, name); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "\""); }
+    return e;
+}
+
+# Opens an externally tagged newtype variant: `{"Name":`. Append its value, then close it with
+# `_sng_json_w_lit(sb, "}")`.
+#must_use
+fn _sng_json_w_newtype_open(sb, name: cstring): i64 {
+    return _sng_json_w_key(sb, name, 1);
+}
+
+# ── the error codec ─────────────────────────────────────────────────────────────────────
+
+# Appends the error record e to sb as 1.1.0's `SanghaError` serializes it: an externally tagged newtype variant whose
+# payload is the record's message, `{"ComputationError":"x must be finite, got NaN"}` (ADR-005 row 1, ADR-007). The
+# document's exact length is reserved first, so sb gets the whole document or nothing. SNG_ERR_NONE, or:
+# - SNG_ERR_COMPUTATION_ERROR, writing nothing, when e or sb is null, or e's kind is not one of 1.1.0's four variants
+#   (SNG_ERR_NONE and the Cyrius-only codes have no `SanghaError` form, so every document written here is one 1.1.0
+#   reads);
+# - SNG_ERR_OUT_OF_MEMORY when sb can't grow (nothing is written).
+#must_use
+fn sng_error_to_json(e: *SngError, sb, err: *SngError = 0): i64 {
+    if (e == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_error_to_json needs an error record and a builder");
+    }
+    var kind = e.kind;
+    if (kind < SNG_ERR_INVALID_NETWORK || kind > SNG_ERR_COMPUTATION_ERROR) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "only SanghaError's four variants have a JSON form");
+    }
+    var msg[1032];
+    var mp = &msg;
+    var n = 0;
+    if (e.form == _SNG_FORM_TEXT) {                    # a recorded text: written from the record, whatever its length
+        mp = e.name;
+        n = strlen(mp);
+    } elif (e.form == _SNG_FORM_TEXT_N) {              # a counted text (a payload read from JSON)
+        mp = e.name;
+        n = e.index;
+    } else {                                           # a formed message: at most SNG_ERROR_MESSAGE_MAX bytes
+        var t, v = _sng_error_detail(e, mp, SNG_ERROR_MESSAGE_MAX);
+        if (is_err_result(t) == 1) { return _sng_fail_plain(err, v); }
+        n = v;
+    }
+    var name = sng_error_name(kind);
+    var e1 = _sng_json_w_reserve(sb, strlen(name) + 5 + _sng_json_str_len(mp, n));
+    if (e1 != SNG_ERR_NONE) { return _sng_fail_plain(err, e1); }
+    e1 = _sng_json_w_newtype_open(sb, name);
+    if (e1 == SNG_ERR_NONE) { e1 = _sng_json_w_str(sb, mp, n); }
+    if (e1 == SNG_ERR_NONE) { e1 = _sng_json_w_lit(sb, "}"); }
+    return e1;
 }

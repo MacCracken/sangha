@@ -35,7 +35,7 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
-    ("src/error.rs", "test_error_serde_roundtrip"): "M1 part 3 (the JSON codecs)",
+    ("src/error.rs", "test_error_serde_roundtrip"): "M1 part 3b (the JSON readers)",
     ("src/error.rs", "test_try_filled_vec"): "M1 part 4 (the pool)",
 }
 TEST_FILES = ["tests/integration.rs"]

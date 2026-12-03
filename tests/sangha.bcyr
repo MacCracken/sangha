@@ -10,12 +10,16 @@
 # function. Until then, the Cyrius-only rows time the foundation the twins build on: the Lcg draws that seed the
 # network generators (M3), `mean` and `clamp01` (M1 part 2a), and the correctly rounded shims `exp`, `exp_m1`, `ln`,
 # `ln_1p` and `powi` (M1 part 2b), with the stdlib's f64_exp and f64_ln builtins beside them for scale (within 1 ulp,
-# not correctly rounded, and target-dependent: ADR-006). 1.1.0 has no benchmark of these.
+# not correctly rounded, and target-dependent: ADR-006), and the JSON writers (M1 part 3a): an f64 in serde_json's
+# form and an error document. 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
+include "src/json.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -199,6 +203,47 @@ fn bench_shims(): i64 {
     return 0;
 }
 
+# 10^6 f64s written in serde_json's form (the shim benches' last values, [0, 1)), into one builder cleared every 1,000.
+fn bench_json_f64(): i64 {
+    var sb = str_builder_new();
+    var b = bench_new("json/write_f64");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        store64(sb + 8, 0);
+        var k = 0;
+        while (k < 1000) {
+            _bn_sink = _bn_sink + _sng_json_w_f64(sb, _bn_ys[k]);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    _bn_sink = _bn_sink + load64(sb + 8);
+    return 0;
+}
+
+# 10^5 error documents from a validator's record: `{"ComputationError":"bids[3] must be in [0, 1], got -0.5"}`.
+fn bench_json_error(): i64 {
+    var sb = str_builder_new();
+    var e: SngError;
+    var x: f64 = -0.5;
+    _bn_sink = _bn_sink + _sng_validate_unit_at(x, "bids", 3, &e);
+    var b = bench_new("json/error_to_json");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        store64(sb + 8, 0);
+        _bn_sink = _bn_sink + sng_error_to_json(&e, sb);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    _bn_sink = _bn_sink + load64(sb + 8);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -208,6 +253,8 @@ fn main(): i64 {
     bench_mean_1000();
     bench_clamp01();
     bench_shims();
+    bench_json_f64();
+    bench_json_error();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

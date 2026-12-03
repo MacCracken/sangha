@@ -28,4 +28,5 @@ modules = [
     "src/crmath_data.cyr",
     "src/crmath.cyr",
     "src/math.cyr",
+    "src/json.cyr",
 ]

@@ -20,6 +20,8 @@
 #   a defect (-1, so the row fails), never a pending row: every constant is generated;
 # - `error` rows (M1 part 1): src/error.cyr's validators, finite_result, node_out_of_bounds, allocation_failed and
 #   SanghaError's Display, class A: the code, and the message text byte for byte;
+# - `json` rows (M1 part 3a): src/json.cyr's writers, f64, usize and String, and `sng_error_to_json`, class A: the
+#   text byte for byte;
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -33,6 +35,7 @@ include "src/error.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
+include "src/json.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -347,6 +350,69 @@ fn _par_lcg(fp, fl): i64 {
     return 0 - 1;
 }
 
+# ── json rows (M1 part 3a) ──────────────────────────────────────────────────────────
+# src/json.cyr's writers into one reused builder, compared byte for byte with serde_json's text (class A).
+
+var _par_jsb = 0;
+
+# The bytes of `s:` input k, percent escapes decoded (NUL allowed), into a fresh buffer; their count in *lenp.
+fn _par_in_bytes(k, lenp): i64 {
+    var at = k * 8;
+    if (k >= _par_in_n || load64(_par_in_k + at) != 115) { return 0; }
+    var p = load64(_par_in_v + at);
+    var len = load64(_par_in_l + at);
+    var out = alloc(len + 1);
+    if (out == 0) { return 0; }
+    var n = 0;
+    var j = 0;
+    while (j < len) {
+        var c = load8(p + j);
+        if (c == 37 && j + 2 < len) {
+            c = _par_hex_upper(load8(p + j + 1)) * 16 + _par_hex_upper(load8(p + j + 2));
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+        store8(out + n, c);
+        n = n + 1;
+    }
+    store8(out + n, 0);
+    store64(lenp, n);
+    return out;
+}
+
+# One `json` row: the writer's text, or -1 when the writer refuses.
+fn _par_json(fp, fl): i64 {
+    if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+    var sb = _par_jsb;
+    store64(sb + 8, 0);                                # clear the reused builder (its length word)
+    var rc = 0 - 1;
+    if (_par_eq(fp, fl, "json::f64") == 1) {
+        var x: f64 = _par_fb(_par_in(0));
+        rc = _sng_json_w_f64(sb, x);
+    } elif (_par_eq(fp, fl, "json::usize") == 1) {
+        rc = _sng_json_w_usize(sb, _par_in(0));
+    } elif (_par_eq(fp, fl, "json::str") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        rc = _sng_json_w_str(sb, p, n);
+    } elif (_par_eq(fp, fl, "SanghaError::to_json") == 1) {
+        var kind = _par_error_variant(0);
+        var m = 0;
+        var q = _par_in_bytes(1, &m);
+        if (kind < 0 || q == 0) { return 0 - 1; }
+        var e: SngError;
+        _sng_fail_text_n(&e, kind, q, m);
+        rc = sng_error_to_json(&e, sb);
+    } else {
+        return 0;
+    }
+    if (rc != SNG_ERR_NONE) { return 0 - 1; }
+    _par_got_text(load64(sb), load64(sb + 8));
+    return 1;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -356,6 +422,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "math") == 1) { return _par_math(fp, fl); }
     if (_par_eq(mp, ml, "lcg") == 1) { return _par_lcg(fp, fl); }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
+    if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     return 0;
 }
 

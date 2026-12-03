@@ -16,6 +16,8 @@ src/constants.cyr must hold every one of those values under its Cyrius name (a n
 import ast
 import ctypes
 import ctypes.util
+import decimal
+import json
 import math
 from fractions import Fraction
 import pathlib
@@ -549,6 +551,64 @@ def error_model(fn, ins):
     return None
 
 
+# ── json (M1 part 3a), modelled separately from gen.py ──
+
+def v_shortest(x):
+    """The shortest decimal that reads back as x > 0, the closer one when two of that length do (ties to the even
+    last digit): at each length p, the two p-digit decimals around x's exact value, from exact decimal arithmetic."""
+    with decimal.localcontext() as ctx:
+        ctx.prec = 2000
+        exact = decimal.Decimal(x)
+        lead = exact.adjusted()
+        for p in range(1, 18):
+            unit = decimal.Decimal(1).scaleb(lead - p + 1)
+            lo = (exact / unit).to_integral_value(rounding=decimal.ROUND_FLOOR) * unit
+            fits = [c for c in (lo, lo + unit) if c > 0 and float(c) == x]
+            if fits:
+                fits.sort(key=lambda c: (abs(c - exact), int((c / unit).to_integral_value()) % 2))
+                sign, digits, exp = fits[0].normalize().as_tuple()
+                return "".join(map(str, digits)), exp + len(digits) - 1
+    raise ValueError(f"validate: no shortest form for {x!r}")
+
+
+def v_json_f64(x):
+    """serde_json 1.0.154's f64 text (zmij): `null` unless finite; the shortest digits written positionally when the
+    first digit's decimal exponent is from -5 to 15 (an integer gets `.0`), else as `d.ddd` `e` sign exponent."""
+    if is_nan(x) or math.isinf(x):
+        return "null"
+    neg = "-" if to_bits(x) >> 63 else ""
+    if x == 0:
+        return neg + "0.0"
+    digits, k = v_shortest(abs(x))
+    if k < -5 or k > 15:
+        frac = "." + digits[1:] if len(digits) > 1 else ""
+        return f"{neg}{digits[0]}{frac}e{'-' if k < 0 else '+'}{abs(k)}"
+    if k < 0:
+        return neg + "0." + "0" * (-1 - k) + digits
+    whole = digits[:k + 1].ljust(k + 1, "0")
+    rest = digits[k + 1:]
+    return neg + whole + "." + (rest if rest else "0")
+
+
+def json_model(fn, ins):
+    if fn == "json::f64":
+        return [s_tok(v_json_f64(tok_f(ins[0])))]
+    if fn == "json::usize":
+        return [s_tok(str(tok_i(ins[0])))]
+    if fn == "json::str":
+        return [s_tok(json.dumps(tok_s(ins[0]), ensure_ascii=False))]
+    if fn == "SanghaError::to_json":
+        one("error", r"(#\[derive\(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error\)\] "
+                     r"#\[non_exhaustive\] pub enum SanghaError \{)")
+        if "#[serde" in lib_text("error"):
+            raise ValueError("validate: error.rs has a #[serde] attribute")
+        variant = ins[0].split(".", 1)[1]
+        one("error", r"\] (" + variant + r")\(String\),")
+        doc = json.dumps({variant: tok_s(ins[1])}, ensure_ascii=False, separators=(",", ":"))
+        return [s_tok(doc)]
+    return None
+
+
 # ── rows ──
 
 def f_tok(x):
@@ -576,6 +636,9 @@ def model(fn, ins, consts):
     err_rows = error_model(fn, ins)
     if err_rows is not None:
         return err_rows
+    json_rows = json_model(fn, ins)
+    if json_rows is not None:
+        return json_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

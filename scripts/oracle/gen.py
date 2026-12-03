@@ -20,7 +20,10 @@ Modules (in tests/golden/modules.txt order):
 - math: the primitives sangha calls through Rust std at special values, its call sites' argument ranges and seeded
   grids: `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C, correctly rounded; ADR-006), `sqrt`, `max`, `min`, `clamp`,
   `total_cmp`, `abs` (class A), `midpoint` and the −0.0-seeded `sum` (class B); and math.rs's own `clamp01` (A) and
-  `mean` (B), each read from a pinned snippet.
+  `mean` (B), each read from a pinned snippet;
+- json: serde_json 1.0.154's bytes (ADR-007) for the leaves of sangha's serde types, class A: an f64 (`json::f64`),
+  a usize (`json::usize`), a String (`json::str`), and `SanghaError` as serde's derive writes it
+  (`SanghaError::to_json`, its derive line pinned and error.rs free of `#[serde]` attributes).
 """
 import decimal
 import math
@@ -598,7 +601,107 @@ def gen_error():
     return m
 
 
-GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math}
+# ── json (M1 part 3a): serde_json 1.0.154's bytes for serde's derive shapes (ADR-007) ──
+
+def json_shortest(x):
+    """(digits, k) of |x| > 0: zmij's shortest round-trip digits (ties to even, as Python's repr) and the decimal
+    exponent of the first digit."""
+    r = repr(abs(x))
+    m, _, e = r.partition("e")
+    e = int(e) if e else 0
+    ip, _, fp = m.partition(".")
+    if fp == "0":
+        fp = ""
+    digits = (ip + fp).lstrip("0")
+    k = e + len(ip.lstrip("0")) - 1 if ip.lstrip("0") else e - (len(fp) - len(fp.lstrip("0"))) - 1
+    return digits.rstrip("0") or "0", k
+
+
+def json_f64(x):
+    """serde_json's f64: positional while k is in -5..=15 (`.0` on an integer), else `d.ddde±k`; null when not
+    finite."""
+    if math.isnan(x) or math.isinf(x):
+        return "null"
+    sign = "-" if math.copysign(1.0, x) < 0 else ""
+    if x == 0:
+        return sign + "0.0"
+    d, k = json_shortest(x)
+    if -5 <= k <= 15:
+        if k >= len(d) - 1:
+            return sign + d + "0" * (k - len(d) + 1) + ".0"
+        if k >= 0:
+            return sign + d[:k + 1] + "." + d[k + 1:]
+        return sign + "0." + "0" * (-k - 1) + d
+    mant = d[0] + ("." + d[1:] if len(d) > 1 else "")
+    return f"{sign}{mant}e{'+' if k > 0 else '-'}{abs(k)}"
+
+
+JSON_NAMED = {8: "b", 9: "t", 10: "n", 12: "f", 13: "r"}
+
+
+def json_str(t):
+    """serde_json's String: quoted; `"` and `\\` escaped; \\b \\t \\n \\f \\r named; other controls as \\u00xx
+    (lowercase hex); every other character as it is."""
+    out = ['"']
+    for ch in t:
+        o = ord(ch)
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif o in JSON_NAMED:
+            out.append("\\" + JSON_NAMED[o])
+        elif o < 0x20:
+            out.append("\\u%04x" % o)
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+JSON_STRINGS = ["", "node index 9 out of bounds for 3 nodes", "x must be finite, got NaN", 'quote " and backslash \\',
+                "tab\tnewline\ncr\rback\bform\f", "nul \x00 bell \x07 esc \x1b unit \x1f", "del \x7f",
+                "ünïcödé — ✓ 中文 😀", "/ slash", "bids[3] must be finite, got inf", "test", "overflow", "bad edge",
+                "empty", "diverged", "cannot allocate 9223372036854775807 elements",
+                "weight must be in [0, 1], got -0.000001", "</script>", "\u2028 line separator \u2029"]
+
+
+def gen_json():
+    m = g.Module("json")
+    # SanghaError derives serde with no attribute that would change its form: externally tagged newtype variants.
+    rustsrc.require("error", "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)] "
+                             "#[non_exhaustive] pub enum SanghaError {")
+    if "#[serde" in rustsrc.library("error"):
+        raise SystemExit("gen: error.rs carries a #[serde] attribute; SanghaError's form must be re-read")
+    error_templates()                         # pins each variant's line, so ERROR_PREFIX's names are the spec's
+    rng = Rng(0x6A736F6E)                     # "json"
+    xs = list(SPECIAL) + [0.1, 0.2, 0.3, 1e-5, 9.999999999999999e-6, 1e15, 1e16, 9007199254740993.0, 1.5e-7,
+                          2.0 ** -25, 2.2250738585072014e-308, 2.225073858507201e-308, 123456.789, 0.000123, 100.0,
+                          1e21, 1e22, 1e23, 1e-7, 3.0, 5.0, 0.30000000000000004, 1.0000000000000002]
+    for k in range(-324, 309):                # each decimal exponent, and the doubles either side
+        p = float(f"1e{k}")
+        if p == 0.0:
+            continue
+        xs += [p, math.nextafter(p, INF), math.nextafter(p, -INF), -p]
+    xs += [math.ldexp(1.0, e) for e in range(-1074, 1024, 7)]
+    xs += [float(n) for n in range(1, 101)] + [n / 1000.0 for n in range(-50, 51)]
+    xs += [from_bits(rng.next()) for _ in range(2000)]
+    xs += [(rng.int(0, 2000000) - 1000000) / 1000.0 for _ in range(300)]
+    for x in xs:
+        m.row("json::f64", "A", [g.f(x)], [g.s(json_f64(x))])
+    ns = [0, 1, 9, 10, 99, 100, 1000, 1 << 32, (1 << 53) + 1, (1 << 63) - 1] + [rng.next() >> 1 for _ in range(40)]
+    for n in ns:
+        m.row("json::usize", "A", [g.i(n)], [g.s(str(n))])
+    texts = [chr(c) for c in range(128)] + JSON_STRINGS
+    texts += ["\x01" * 40 + "\"" * 40, "é" * 300 + "\n" * 300, ("long " + chr(rng.int(0, 31))) * 400]
+    for t in texts:
+        m.row("json::str", "A", [g.s(t)], [g.s(json_str(t))])
+    for variant in ERROR_PREFIX:
+        for payload in JSON_STRINGS + ["x" * 2000]:
+            m.row("SanghaError::to_json", "A", [g.e("SanghaError", variant), g.s(payload)],
+                  [g.s("{" + json_str(variant) + ":" + json_str(payload) + "}")])
+    return m
+
+
+GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json}
 
 
 def render_all():
