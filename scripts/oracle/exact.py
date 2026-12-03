@@ -578,6 +578,28 @@ def e_outcome_doc(text):
     return [Fraction(x) for x in pay] + [Fraction(total)]
 
 
+def e_commons_round(pc, cap, cost, es):
+    """`π_i = e_i · (K − E) − c · e_i` with E = Σ e, exactly."""
+    total = sum((Fraction(e) for e in es), Fraction(0))
+    return [Fraction(e) * (Fraction(cap) - total) - Fraction(cost) * Fraction(e) for e in es]
+
+
+def e_discount(payoff, rounds, delta):
+    """`V = Σ_{t<rounds} payoff · δ^t`: payoff · rounds for δ = 1, else payoff · (1 − δ^rounds) / (1 − δ). δ^rounds
+    from MPFR at 256 bits (mpfr_pow_si); 0 for δ = ±0, and taken as 0 past 2^62 rounds, where it is below e^−512 for
+    every double δ < 1, within 2^−700 of exact."""
+    rounds %= 2 ** 64
+    if delta == 1.0:
+        return [Fraction(payoff) * rounds]
+    if delta == 0.0 or rounds >= 1 << 62:
+        power = Fraction(0)
+    else:
+        power = mp_pown(delta, rounds)
+    if not isinstance(power, Fraction):
+        return [NAN]
+    return [Fraction(payoff) * (1 - power) / (1 - Fraction(delta))]
+
+
 def e_wisdom(xs, method):
     """1.1.0's doc: Mean the arithmetic mean; Median the middle value, or the midpoint of the two middle values; and
     TrimmedMean the mean once the ⌊n/10⌋ lowest and highest are removed. Nothing when 1.1.0 refuses (no estimates, a
@@ -934,6 +956,17 @@ def models(root):
     table["AuctionResult::new"] = ("the price given", lambda a: [ext(a[1])])
     table["AuctionResult::from_json"] = ("the decimal the document spells",
                                          lambda a: e_doc_fields(a[0], ["winner", "price"])[1:])
+    # coordination (M4b part 2).
+    table["TragedyOfCommons::new"] = ("the fields given", lambda a: [ext(a[1]), ext(a[2])])
+    table["TragedyOfCommons::from_json"] = ("the decimals the document spells", lambda a:
+                                            e_doc_fields(a[0], ["player_count", "resource_capacity",
+                                                                "extraction_cost"])[1:])
+    table["tragedy_of_commons_round"] = ("eᵢ · (K − E) − c · eᵢ, exact", lambda a: e_commons_round(*a))
+    table["commons_nash_equilibrium"] = ("(K − c) / (n + 1) each, exact",
+                                         lambda a: [(Fraction(a[1]) - Fraction(a[2])) / (a[0] + 1)] * a[0])
+    table["commons_social_optimum"] = ("(K − c) / (2n) each, exact",
+                                       lambda a: [(Fraction(a[1]) - Fraction(a[2])) / (2 * a[0])] * a[0])
+    table["repeated_game_discount"] = ("Σ_{t<r} payoff · δ^t (MPFR's δ^r)", lambda a: e_discount(*a))
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",

@@ -246,3 +246,16 @@ refuses for its tail. `PublicGoodsOutcome` and `AuctionResult` are plain derives
 `AuctionType` reads through the unit-variant reader. The `coordination` corpus reads 25 game documents, among them the
 sequence form, each field's wrong types, a missing and a repeated field, unknown members, `-0.0` endowments, player
 counts either side of 2⁶³, and the validation's refusals with tails.
+
+## Amendment, 2026-12-03 (M4b part 2): the third validating struct
+
+`TragedyOfCommons` reads 1.1.0's private `Raw { player_count: usize, resource_capacity: f64, extraction_cost: f64 }`
+and passes it to `new`, by the same rule as `PublicGoodsGame` (M4b part 1). The corpus reads 16 documents:
+- the sequence form;
+- a cost above the capacity, followed by a malformed tail;
+- a valid document with the same tail;
+- a −0 capacity and a −1e-300 cost;
+- a missing field, unknown members, a capacity past f64's range, and a count of 2⁶³.
+
+Six of the ten validating types remain, in M5 and M6: `TrustNetwork`, `TrustRelation`, `CoalitionGame`,
+`EmotionalState`, `SisState` and `HatfieldConfig`.

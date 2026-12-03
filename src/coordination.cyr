@@ -1,15 +1,17 @@
 # coordination.cyr — sangha 1.1.0's src/coordination.rs: multi-agent coordination. M4b part 1 ports the public goods
 # game and the auctions: `PublicGoodsGame` (validated, with its validating serde JSON), `PublicGoodsOutcome` and
 # `AuctionResult` with their JSON, `AuctionType`, `public_goods_round`, `free_rider_equilibrium`, `social_optimum`,
-# `sealed_bid_auction` and `mechanism_efficiency`; part 2 the tragedy of the commons, the discount and the folk
-# theorem.
+# `sealed_bid_auction` and `mechanism_efficiency`. Part 2 ports the tragedy of the commons (`TragedyOfCommons`, its
+# round and its two equilibria), `repeated_game_discount` (class C: correctly rounded `powi`, `exp_m1` and `ln_1p`) and
+# `folk_theorem_threshold`.
 #
-# `PublicGoodsGame` and `AuctionResult` hold no vector, so each is a plain struct in the caller's storage, filled by its
-# constructor. `PublicGoodsOutcome { payoffs: Vec<f64>, total_contribution }` owns one, so it is a record whose vector
-# the counted allocator owns (ADR-005 row 4), as `VoteResult` is: `_new` copies, `_drop` frees, `_clone` and `_eq` are
-# the derives. The equilibria, 1.1.0's `Vec<f64>`, go into a caller buffer (row 3): a null `out` asks for the length,
-# and a count whose words pass isize::MAX is 1.1.0's own `cannot allocate {n} elements` (`try_filled_vec`). A player
-# count is a usize's bits, compared and printed unsigned (row 5).
+# `PublicGoodsGame`, `TragedyOfCommons` and `AuctionResult` hold no vector, so each is a plain struct in the caller's
+# storage, filled by its constructor. `PublicGoodsOutcome { payoffs: Vec<f64>, total_contribution }` owns one, so it
+# is a record whose vector the counted allocator owns (ADR-005 row 4), as `VoteResult` is: `_new` copies, `_drop`
+# frees, `_clone` and `_eq` are the derives. The equilibria and the commons' payoffs, 1.1.0's `Vec<f64>`, go into a
+# caller buffer (row 3): a null `out` asks for the length, and an equilibrium whose words pass isize::MAX is 1.1.0's
+# own `cannot allocate {n} elements` (`try_filled_vec`). A player count is a usize's bits, compared and printed
+# unsigned (row 5).
 
 # 1.1.0's `AuctionType`, in declaration order (append-only, never renumbered: the Cyrius form of #[non_exhaustive]).
 enum SngAuctionType {
@@ -32,6 +34,13 @@ struct SngPublicGoodsOutcome {
     payoffs;
     count;
     total_contribution: f64;
+}
+
+# 1.1.0's `TragedyOfCommons`: the players, the resource's capacity K (> 0) and the cost c of a unit (0 ≤ c < K).
+struct SngTragedyOfCommons {
+    player_count;
+    resource_capacity: f64;
+    extraction_cost: f64;
 }
 
 # 1.1.0's `AuctionResult`: the winning bidder's index and the price it pays.
@@ -600,4 +609,277 @@ fn sng_mechanism_efficiency(actual_welfare: f64, optimal_welfare: f64, err: *Sng
     var ratio: f64 = actual_welfare / optimal_welfare;
     var r: f64 = _sng_clamp(ratio, 0.0, 1.0);
     return Ok(load64(&r));
+}
+
+# ── the tragedy of the commons ─────────────────────────────────────────────────────────
+
+# 1.1.0's checks of a commons, in its order: `player_count must be > 0`, `validate_positive(resource_capacity)`,
+# `validate_non_negative(extraction_cost)`, `extraction_cost must be < resource_capacity`. SNG_ERR_NONE, or
+# SNG_ERR_COMPUTATION_ERROR with the message recorded; the ranges are tested inline first.
+#must_use
+fn _sng_toc_check(player_count, capacity: f64, cost: f64, err: *SngError = 0): i64 {
+    if (player_count != 0 && capacity > 0.0 && capacity < _SNG_F64_INF && cost >= 0.0 && cost < capacity) {
+        return SNG_ERR_NONE;
+    }
+    if (player_count == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "player_count must be > 0"); }
+    var c = _sng_validate_positive(capacity, "resource_capacity", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(cost, "extraction_cost", err); }
+    if (c != SNG_ERR_NONE) { return c; }
+    return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "extraction_cost must be < resource_capacity");
+}
+
+# `TragedyOfCommons::new(player_count, resource_capacity, extraction_cost)`: fills *out. SNG_ERR_NONE, or (out
+# untouched) SNG_ERR_COMPUTATION_ERROR for no players, a capacity that is not positive and finite, a cost that is
+# negative or not finite, a cost not below the capacity, in that order, or a null out. player_count is a usize.
+#must_use
+fn sng_tragedy_of_commons_new(out: *SngTragedyOfCommons, player_count, resource_capacity: f64, extraction_cost: f64,
+  err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_tragedy_of_commons_new needs a game");
+    }
+    var c = _sng_toc_check(player_count, resource_capacity, extraction_cost, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.player_count = player_count;
+    out.resource_capacity = resource_capacity;
+    out.extraction_cost = extraction_cost;
+    return SNG_ERR_NONE;
+}
+
+# `TragedyOfCommons::validate()`: the constructor's checks on a game whose fields may have been edited. SNG_ERR_NONE,
+# or SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null game included).
+#must_use
+fn sng_tragedy_of_commons_validate(game: *SngTragedyOfCommons, err: *SngError = 0): i64 {
+    if (game == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_tragedy_of_commons_validate needs a game");
+    }
+    return _sng_toc_check(game.player_count, game.resource_capacity, game.extraction_cost, err);
+}
+
+# Appends `{"player_count":5,"resource_capacity":1000.0,"extraction_cost":10.0}`, serde's derive of TragedyOfCommons
+# (written as it stands, `null` for a field that is not finite). Room is reserved first, so sb gets all of it or
+# nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null game or builder.
+#must_use
+fn sng_tragedy_of_commons_to_json(game: *SngTragedyOfCommons, sb, err: *SngError = 0): i64 {
+    if (game == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_tragedy_of_commons_to_json needs a game and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, 2 * _SNG_JSON_F64_ROOM + 96);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "player_count", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, game.player_count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "resource_capacity", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, game.resource_capacity); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "extraction_cost", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, game.extraction_cost); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a TragedyOfCommons document, text[0, n), into *out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"player_count": …, "resource_capacity": …, "extraction_cost": …}` (or the
+# sequence form), then `TragedyOfCommons::new` checks it, then only whitespace may follow. SNG_ERR_NONE, or (out
+# untouched) the check's code and record (ADR-005 row 15) even with malformed text after the document;
+# SNG_ERR_DESERIALIZE for what serde_json refuses itself (a player count of 2⁶³ or more among them: row 5), or text
+# after a valid document; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_tragedy_of_commons_from_json(text, n, out: *SngTragedyOfCommons, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_tragedy_of_commons_from_json needs a game and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var names[24];
+    store64(&names, "player_count");
+    store64(&names + 8, "resource_capacity");
+    store64(&names + 16, "extraction_cost");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[24];
+    var pc[8];
+    var kv[8];
+    var cv[8];
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &kv); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &cv); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var capacity: f64 = load64(&kv);
+    var cost: f64 = load64(&cv);
+    var c = _sng_toc_check(load64(&pc), capacity, cost, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_coord_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.player_count = load64(&pc);
+    out.resource_capacity = capacity;
+    out.extraction_cost = cost;
+    return SNG_ERR_NONE;
+}
+
+# `tragedy_of_commons_round(game, extractions)`: each player's payoff `eᵢ · (K − E − c)`, E the n extractions summed in
+# order from +0, into the caller's f64s out[0, cap) (ADR-005 row 3). Ok(n), or Err, in 1.1.0's order after a
+# malformed slice: the game's own check (a null game too); `extractions length {} != player_count {}`; each extraction
+# in turn (`validate_non_negative_at`); `unit margin is not finite (overflow)`; `payoff is not finite (overflow)`.
+# Then Ok(n) with nothing written for a null out, or SNG_ERR_BUFFER_TOO_SMALL for cap < n; out is written only on
+# success. Rounding is monotone, so the greatest extraction's product overflows when any does, with the same ±inf:
+# one test decides 1.1.0's payoff check before anything is written.
+#must_use
+fn sng_tragedy_of_commons_round(game: *SngTragedyOfCommons, extractions, n, out, cap, err: *SngError = 0): Result {
+    if (game == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_tragedy_of_commons_round needs a game"));
+    }
+    var c = _sng_validate_slice(extractions, n, "extractions.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var capacity: f64 = game.resource_capacity;
+    var cost: f64 = game.extraction_cost;
+    c = _sng_toc_check(game.player_count, capacity, cost, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n != game.player_count) {
+        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "extractions length {} != player_count {}", n,
+            game.player_count));
+    }
+    var total: f64 = 0.0;
+    var top: f64 = 0.0;
+    var q = extractions;
+    var end = extractions + n * 8;
+    while (q < end) {
+        var x: f64 = load64(q);
+        if (!(x >= 0.0 && x < _SNG_F64_INF)) {
+            return Err(_sng_validate_non_negative_at(x, "extractions", (q - extractions) >> 3, err));
+        }
+        total = total + x;
+        if (x > top) { top = x; }
+        q = q + 8;
+    }
+    var left: f64 = capacity - total;
+    var margin: f64 = left - cost;
+    if (!(margin - margin == 0.0)) { return Err(_sng_finite_result(margin, "unit margin", err)); }
+    var most: f64 = top * margin;
+    if (!(most - most == 0.0)) { return Err(_sng_finite_result(most, "payoff", err)); }
+    if (out == 0) { return Ok(n); }
+    if (cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    q = extractions;
+    var w = out;
+    while (q < end) {
+        var y: f64 = load64(q);
+        var pay: f64 = y * margin;
+        store64(w, load64(&pay));
+        q = q + 8;
+        w = w + 8;
+    }
+    return Ok(n);
+}
+
+# `commons_nash_equilibrium(game)`: every player extracts the Cournot-Nash `(K − c) / (n + 1)`, into the caller's f64s
+# out[0, cap). Ok(player_count), or Err: the game's own check (a null game too), then `cannot allocate {n} elements`
+# for a count 1.1.0 can't allocate; Ok(player_count) with nothing written for a null out; SNG_ERR_BUFFER_TOO_SMALL for
+# a short cap.
+#must_use
+fn sng_commons_nash_equilibrium(game: *SngTragedyOfCommons, out, cap, err: *SngError = 0): Result {
+    var c = sng_tragedy_of_commons_validate(game, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var nf: f64 = _sng_usize_f64(game.player_count);
+    var den: f64 = nf + 1.0;
+    var span: f64 = game.resource_capacity - game.extraction_cost;
+    var each: f64 = span / den;
+    var t, v = _sng_coord_fill(each, game.player_count, out, cap, err);
+    if (is_err_result(t) == 1) { return Err(v); }
+    return Ok(v);
+}
+
+# `commons_social_optimum(game)`: every player extracts `(K − c) / (2n)`, half the surplus in all, into the caller's
+# f64s out[0, cap). Ok, Err and the null out as `sng_commons_nash_equilibrium`.
+#must_use
+fn sng_commons_social_optimum(game: *SngTragedyOfCommons, out, cap, err: *SngError = 0): Result {
+    var c = sng_tragedy_of_commons_validate(game, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var nf: f64 = _sng_usize_f64(game.player_count);
+    var den: f64 = 2.0 * nf;
+    var span: f64 = game.resource_capacity - game.extraction_cost;
+    var each: f64 = span / den;
+    var t, v = _sng_coord_fill(each, game.player_count, out, cap, err);
+    if (is_err_result(t) == 1) { return Err(v); }
+    return Ok(v);
+}
+
+# ── the repeated game ──────────────────────────────────────────────────────────────────
+
+# `repeated_game_discount(payoff, rounds, discount_factor)`: Σ_{t<rounds} payoff · δᵗ, transcribed with its three
+# branches: `payoff · rounds` for δ = 1; else `payoff · (1 − δ^rounds) / (1 − δ)` with `powi` when rounds fits an i32
+# and δ^rounds ≤ 0.5; else with `1 − δ^rounds` as `−exp_m1(rounds · ln_1p(δ − 1))`. Each primitive is correctly
+# rounded (ADR-006; row 8 for `powi`). rounds is a usize. Ok(the sum's bits), or Err(ComputationError), in 1.1.0's
+# order, for a payoff or δ that is not finite, a δ outside [0, 1] (`discount_factor must be in [0, 1], got {δ}`,
+# error form 12), no rounds, then a sum that is not finite (`discounted sum is not finite (overflow)`).
+#must_use
+fn sng_repeated_game_discount(payoff: f64, rounds, discount_factor: f64, err: *SngError = 0): Result {
+    var delta: f64 = discount_factor;
+    if (!(payoff - payoff == 0.0 && delta >= 0.0 && delta <= 1.0 && rounds != 0)) {
+        var c = _sng_validate_finite(payoff, "payoff", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(delta, "discount_factor", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        if (!(delta >= 0.0 && delta <= 1.0)) {
+            return Err(_sng_fail_tfmt(err, SNG_ERR_COMPUTATION_ERROR, "discount_factor must be in [0, 1], got {f}", 0,
+                delta, 0.0));
+        }
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "rounds must be > 0"));
+    }
+    var rf: f64 = _sng_usize_f64(rounds);
+    var v: f64 = 0.0;
+    if (delta == 1.0) {
+        v = payoff * rf;
+    } else {
+        # `i32::try_from(rounds).map(|r| powi(δ, r))`, kept when it is at most 0.5.
+        var gap: f64 = 0.0;
+        var cheap = 0;
+        if (rounds > 0 && rounds <= 2147483647) {
+            var pw: f64 = _sng_powi(delta, rounds);
+            if (pw <= 0.5) {
+                gap = 1.0 - pw;
+                cheap = 1;
+            }
+        }
+        if (cheap == 0) {
+            var dm1: f64 = delta - 1.0;
+            var lp: f64 = _sng_ln_1p(dm1);
+            var t: f64 = rf * lp;
+            var em: f64 = _sng_exp_m1(t);
+            gap = -em;
+        }
+        var num: f64 = payoff * gap;
+        var den: f64 = 1.0 - delta;
+        v = num / den;
+    }
+    if (!(v - v == 0.0)) { return Err(_sng_finite_result(v, "discounted sum", err)); }
+    return Ok(load64(&v));
+}
+
+# `folk_theorem_threshold(temptation, reward, punishment, discount)`: Ok(1) when grim trigger sustains cooperation,
+# δ ≥ (T − R) / (T − P), else Ok(0). Err(ComputationError), in 1.1.0's order, for a value that is not finite (T, R,
+# P, δ), `temptation must be > reward`, `reward must be > punishment`, then a δ outside [0, 1] (`discount must be in
+# [0, 1], got {δ}`, error form 12).
+#must_use
+fn sng_folk_theorem_threshold(temptation: f64, reward: f64, punishment: f64, discount: f64,
+  err: *SngError = 0): Result {
+    if (!(temptation > reward && reward > punishment && temptation - temptation == 0.0 &&
+        punishment - punishment == 0.0 && discount >= 0.0 && discount <= 1.0)) {
+        var c = _sng_validate_finite(temptation, "temptation", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(reward, "reward", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(punishment, "punishment", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(discount, "discount", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        if (temptation <= reward) {
+            return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "temptation must be > reward"));
+        }
+        if (reward <= punishment) {
+            return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "reward must be > punishment"));
+        }
+        return Err(_sng_fail_tfmt(err, SNG_ERR_COMPUTATION_ERROR, "discount must be in [0, 1], got {f}", 0, discount,
+            0.0));
+    }
+    var gain: f64 = temptation - reward;
+    var loss: f64 = temptation - punishment;
+    var threshold: f64 = gain / loss;
+    if (discount >= threshold) { return Ok(1); }
+    return Ok(0);
 }

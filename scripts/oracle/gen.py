@@ -81,7 +81,12 @@ Modules (in tests/golden/modules.txt order):
   MPCR = 1, player counts to 1,000 and past isize::MAX's words), `sealed_bid_auction` (A, each `AuctionType` an `e:`
   token), `mechanism_efficiency` (B), and `PublicGoodsOutcome`, `AuctionType` and `AuctionResult` with their JSON (A).
   A game is `i:player_count f:multiplier f:endowment`, edited ones among them; an outcome `v:n`, the payoffs, then
-  the total; an auction result `i:winner f:price`.
+  the total; an auction result `i:winner f:price`. And (M4b part 2) `TragedyOfCommons` (A, as the game, its JSON
+  validating), `tragedy_of_commons_round` (B, the payoffs: 1.1.0's best-response grid among them, the margin's and a
+  payoff's overflow of either sign), `commons_nash_equilibrium` and `commons_social_optimum` (B), `repeated_game_discount`
+  (C, MPFR's `powi`, `exp_m1` and `ln_1p` in 1.1.0's three branches, each branch's edges: δ^r at 0.5, rounds at
+  i32::MAX and past it, δ at ±0 and one ulp below 1) and `folk_theorem_threshold` (A, its threshold met exactly, and
+  differences that overflow). A commons is `i:player_count f:resource_capacity f:extraction_cost`.
 """
 import decimal
 import math
@@ -3767,7 +3772,250 @@ def gen_coordination():
         except Refuse:
             outs = [g.err("Deserialize")]
         m.row("AuctionResult::from_json", "A", [g.sb(raw)], outs)
+    gen_commons_discount(m, t, row)
     return m
+
+
+COORD2_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Serialize)] #[non_exhaustive] pub struct TragedyOfCommons { pub player_count: "
+    "usize, pub resource_capacity: f64, pub extraction_cost: f64, }",
+    'pub fn new(player_count: usize, resource_capacity: f64, extraction_cost: f64) -> Result<Self> { if player_count == 0 '
+    '{ return Err(SanghaError::ComputationError( "player_count must be > 0".into(), )); } '
+    'validate_positive(resource_capacity, "resource_capacity")?; validate_non_negative(extraction_cost, '
+    '"extraction_cost")?; if extraction_cost >= resource_capacity { return Err(SanghaError::ComputationError( '
+    '"extraction_cost must be < resource_capacity".into(), )); }',
+    "#[derive(Deserialize)] struct Raw { player_count: usize, resource_capacity: f64, extraction_cost: f64, } let raw = "
+    "Raw::deserialize(deserializer)?; TragedyOfCommons::new(raw.player_count, raw.resource_capacity, "
+    "raw.extraction_cost) .map_err(serde::de::Error::custom)",
+    'game.validate()?; if extractions.len() != game.player_count { return Err(SanghaError::ComputationError(format!( '
+    '"extractions length {} != player_count {}", extractions.len(), game.player_count ))); } let mut total = 0.0; for '
+    '(i, &e) in extractions.iter().enumerate() { validate_non_negative_at(e, "extractions", i)?; total += e; } let '
+    'margin = finite_result( game.resource_capacity - total - game.extraction_cost, "unit margin", )?; extractions '
+    '.iter() .map(|&e| finite_result(e * margin, "payoff")) .collect()',
+    "game.validate()?; let e_star = (game.resource_capacity - game.extraction_cost) / (game.player_count as f64 + "
+    "1.0); try_filled_vec(e_star, game.player_count)",
+    "game.validate()?; let e_opt = (game.resource_capacity - game.extraction_cost) / (2.0 * game.player_count as "
+    "f64); try_filled_vec(e_opt, game.player_count)",
+    'validate_finite(payoff, "payoff")?; validate_finite(discount_factor, "discount_factor")?; if '
+    '!(0.0..=1.0).contains(&discount_factor) { return Err(SanghaError::ComputationError(format!( "discount_factor '
+    'must be in [0, 1], got {discount_factor}" ))); } if rounds == 0 { return '
+    'Err(SanghaError::ComputationError("rounds must be > 0".into())); } let delta = discount_factor; if delta == 1.0 '
+    '{ return finite_result(payoff * rounds as f64, "discounted sum"); }',
+    "let one_minus_delta_pow = match i32::try_from(rounds).map(|r| powi(delta, r)) { Ok(p) if p <= 0.5 => 1.0 - p, _ "
+    "=> -exp_m1(rounds as f64 * ln_1p(delta - 1.0)), }; finite_result( payoff * one_minus_delta_pow / (1.0 - delta), "
+    '"discounted sum", )',
+    'validate_finite(temptation, "temptation")?; validate_finite(reward, "reward")?; validate_finite(punishment, '
+    '"punishment")?; validate_finite(discount, "discount")?; if temptation <= reward { return '
+    'Err(SanghaError::ComputationError( "temptation must be > reward".into(), )); } if reward <= punishment { return '
+    'Err(SanghaError::ComputationError( "reward must be > punishment".into(), )); } if !(0.0..=1.0).contains(&discount) '
+    '{ return Err(SanghaError::ComputationError(format!( "discount must be in [0, 1], got {discount}" ))); } let '
+    'threshold = (temptation - reward) / (temptation - punishment); Ok(discount >= threshold)',
+)
+
+
+def toc_check(t, pc, cap, cost):
+    """TragedyOfCommons::new's (and validate's) checks, in order."""
+    if pc == 0:
+        fail("player_count must be > 0")
+    v_positive(cap, "resource_capacity", t)
+    v_non_negative(cost, "extraction_cost", t)
+    if cost >= cap:
+        fail("extraction_cost must be < resource_capacity")
+
+
+def toc_round(t, pc, cap, cost, es):
+    """tragedy_of_commons_round: the game, the length, each extraction, Σe from +0 in order, the margin
+    (K − E) − c, then each payoff e · margin, each checked finite."""
+    toc_check(t, pc, cap, cost)
+    if len(es) != pc:
+        fail(f"extractions length {len(es)} != player_count {pc}")
+    total = 0.0
+    for i, e in enumerate(es):
+        v_range_at(e, "extractions", i, lambda v: 0.0 <= v < INF, "non-negative", t)
+        total = total + e
+    margin = finite_result(cap - total - cost, "unit margin", t)
+    return [finite_result(e * margin, "payoff", t) for e in es]
+
+
+def toc_fill(t, pc, cap, cost, nash):
+    toc_check(t, pc, cap, cost)
+    each = (cap - cost) / (float(pc) + 1.0) if nash else (cap - cost) / (2.0 * float(pc))
+    coord_try_filled(t, pc)
+    return [each] * pc
+
+
+def rep_discount(t, payoff, rounds, delta):
+    """repeated_game_discount, transcribed: the checks, then δ = 1, then `powi` when rounds fits an i32 and the power is
+    at most 0.5, else `−exp_m1(rounds · ln_1p(δ − 1))`; MPFR for each primitive."""
+    v_finite(payoff, "payoff", t)
+    v_finite(delta, "discount_factor", t)
+    if not 0.0 <= delta <= 1.0:
+        fail(f"discount_factor must be in [0, 1], got {rust_display(delta)}")
+    if rounds == 0:
+        fail("rounds must be > 0")
+    if delta == 1.0:
+        return finite_result(payoff * float(rounds), "discounted sum", t)
+    gap = None
+    if rounds <= (1 << 31) - 1:
+        pw = mpfr.powi(delta, rounds)
+        if pw <= 0.5:
+            gap = 1.0 - pw
+    if gap is None:
+        gap = -mpfr.expm1(float(rounds) * mpfr.ln_1p(delta - 1.0))
+    return finite_result(payoff * gap / (1.0 - delta), "discounted sum", t)
+
+
+def folk(t, temptation, reward, punishment, discount):
+    for x, name in ((temptation, "temptation"), (reward, "reward"), (punishment, "punishment"),
+                    (discount, "discount")):
+        v_finite(x, name, t)
+    if temptation <= reward:
+        fail("temptation must be > reward")
+    if reward <= punishment:
+        fail("reward must be > punishment")
+    if not 0.0 <= discount <= 1.0:
+        fail(f"discount must be in [0, 1], got {rust_display(discount)}")
+    return discount >= (temptation - reward) / (temptation - punishment)
+
+
+def commons_toks(pc, cap, cost):
+    return [g.i(i64(pc)), g.f(cap), g.f(cost)]
+
+
+def commons_doc(pc, cap, cost):
+    return ('{"player_count":' + str(pc) + ',"resource_capacity":' + json_f64(cap) + ',"extraction_cost":' +
+            json_f64(cost) + "}")
+
+
+def read_commons(t, raw):
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["player_count", "resource_capacity", "extraction_cost"])
+    pc = read_usize_node(got["player_count"])
+    cap = read_f64_node(got["resource_capacity"])
+    cost = read_f64_node(got["extraction_cost"])
+    toc_check(t, pc, cap, cost)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return pc, cap, cost
+
+
+def gen_commons_discount(m, t, row):
+    """M4b part 2's rows: TragedyOfCommons and its functions, the discount and the folk theorem."""
+    for snippet in COORD2_SNIPPETS:
+        rustsrc.require("coordination", snippet)
+    rng = Rng(0x636F6D6D)                     # "comm"
+    # TragedyOfCommons: each check's edges, alone and with later ones failing too, usize counts.
+    games = [(5, 1000.0, 10.0), (0, 1000.0, 10.0), (5, -1.0, 10.0), (5, 1000.0, 1000.0), (2, 100.0, 5.0),
+             (2, 100.0, 0.0), (3, 100.0, 500.0), (M64, 100.0, 1.0), (1 << 63, 100.0, 1.0), (0, NAN, NAN),
+             (2, -0.0, NAN), (2, 1.0, INF), (2, 1.0, 1.0), (2, 1.0, 0.9999999999999999), (1, SUB, 0.0), (1, SUB, SUB),
+             (4, MAX, -0.0), (4, MAX, MAX)]
+    for x in SPECIAL:
+        games += [(3, x, 1.0), (3, 100.0, x)]
+    for pc, cap, cost in games:
+        row("TragedyOfCommons::new", "A", commons_toks(pc, cap, cost),
+            lambda pc=pc, cap=cap, cost=cost: toc_check(t, pc, cap, cost) or commons_toks(pc, cap, cost),
+            f"TragedyOfCommons::new({pc}, {cap!r}, {cost!r})")
+        row("TragedyOfCommons::validate", "A", commons_toks(pc, cap, cost),
+            lambda pc=pc, cap=cap, cost=cost: toc_check(t, pc, cap, cost) or [],
+            f"TragedyOfCommons::validate({pc}, {cap!r}, {cost!r})")
+    for pc, cap, cost in [(5, 1000.0, 10.0), (M64, 0.5, -0.0), (1, NAN, INF), (2, 1e300, 1e-300)]:
+        m.row("TragedyOfCommons::to_json", "A", commons_toks(pc, cap, cost), [g.s(commons_doc(pc, cap, cost))])
+    docs = ['{"player_count":5,"resource_capacity":1000.0,"extraction_cost":10.0}', ' [2, 1e2, 0] ',
+            '{"player_count":3,"resource_capacity":100.0,"extraction_cost":200.0}',
+            '{"player_count":2,"resource_capacity":1,"extraction_cost":1} [',
+            '{"player_count":2,"resource_capacity":2,"extraction_cost":1} [',
+            '{"player_count":0,"resource_capacity":2,"extraction_cost":1}',
+            '{"player_count":2,"resource_capacity":-0.0,"extraction_cost":0}',
+            '{"player_count":2,"resource_capacity":2,"extraction_cost":-1e-300}',
+            '{"player_count":9223372036854775808,"resource_capacity":2,"extraction_cost":1}',
+            '{"player_count":1,"resource_capacity":2}', '{"extraction_cost":0,"player_count":1,"resource_capacity":3}',
+            '{"player_count":1,"resource_capacity":1e400,"extraction_cost":0}', '[1,2]', '{}', 'null',
+            '{"player_count":1,"resource_capacity":2,"extraction_cost":0,"x":{"y":[]}}']
+    for d in docs:
+        raw = d.encode()
+        try:
+            outs = commons_toks(*read_commons(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("TragedyOfCommons::from_json", "A", [g.sb(raw)], outs)
+    # tragedy_of_commons_round: 1.1.0's tests' calls, its best-response grid, the benchmark's, each refusal at each
+    # place, the margin's and a payoff's overflow (either sign), signed zeros, edited games, seeded rounds.
+    nash5 = [(1000.0 - 10.0) / 6.0] * 5
+    rounds = [((2, 100.0, 5.0), [10.0, 20.0]), ((3, 100.0, 5.0), [0.0] * 3), ((2, 100.0, 0.0), [80.0, 80.0]),
+              ((3, 100.0, 5.0), [10.0, 20.0]), ((100, 1000.0, 10.0), [i * 0.1 for i in range(100)]),
+              ((3, 100.0, 5.0), [1.0, -2.0, NAN]), ((3, 100.0, 5.0), [MAX, MAX, 0.0]), ((3, 100.0, 5.0), [MAX, 0.0, 1.0]),
+              ((3, 100.0, 5.0), [MAX, 0.0, 0.0]), ((2, MAX, 0.0), [MAX, 0.0]), ((2, 10.0, 1.0), [-0.0, -0.0]),
+              ((2, 10.0, 9.0), [0.5, 0.5]), ((3, 100.0, 500.0), [1.0] * 3), ((M64, 100.0, 1.0), [1.0] * 3),
+              ((1, SUB, 0.0), [SUB]), ((1, 1.0, 0.0), [1e300])]
+    for step in range(0, 401, 25):
+        rounds.append(((5, 1000.0, 10.0), [float(step)] + nash5[1:]))
+    rounds.append(((5, 1000.0, 10.0), nash5))
+    for x in SPECIAL:
+        rounds += [((3, 100.0, 5.0), [x, 1.0, 1.0]), ((3, 100.0, 5.0), [1.0, 1.0, x])]
+    for _ in range(60):
+        pc = rng.int(1, 30)
+        cap = rng.unit() * 1000.0 + 1.0
+        cost = rng.unit() * cap * 0.9
+        rounds.append(((pc, cap, cost), [rng.unit() * cap / pc * 2.0 for _ in range(pc)]))
+    for (pc, cap, cost), es in rounds:
+        row("tragedy_of_commons_round", "B", commons_toks(pc, cap, cost) + slice_ins(es),
+            lambda pc=pc, cap=cap, cost=cost, es=es: [g.v(len(es))] + [g.f(x) for x in toc_round(t, pc, cap, cost, es)],
+            f"tragedy_of_commons_round(({pc}, {cap!r}, {cost!r}), {len(es)} extractions)")
+    # The equilibria: 1.1.0's games, counts past isize::MAX's words, edited games, seeded games.
+    eqs = [(5, 1000.0, 10.0), (4, 200.0, 20.0), (10, 1000.0, 5.0), (1, 1.0, 0.0), (1000, 3.0, 1.0),
+           (M64, 100.0, 1.0), (1 << 63, 100.0, 1.0), ((1 << 60) + 1, 2.0, 1.0), (3, 100.0, 500.0), (0, 1.0, 0.0),
+           (7, MAX, 0.0), (2, SUB, 0.0), (3, 0.1, 0.30000000000000004)]
+    for _ in range(25):
+        cap = rng.unit() * 1e4 + 1e-3
+        eqs.append((rng.int(1, 60), cap, rng.unit() * cap))
+    for pc, cap, cost in eqs:
+        for fn, nash in (("commons_nash_equilibrium", True), ("commons_social_optimum", False)):
+            row(fn, "B", commons_toks(pc, cap, cost), lambda pc=pc, cap=cap, cost=cost, nash=nash:
+                [g.v(pc)] + [g.f(x) for x in toc_fill(t, pc, cap, cost, nash)], f"{fn}({pc}, {cap!r}, {cost!r})")
+    # repeated_game_discount (C): 1.1.0's tests' and benchmarks' calls, each check's edges, each branch's edges (the
+    # power at 0.5 exactly and one ulp past, rounds at i32::MAX and past it), δ at ±0, 0.5 and one ulp below 1, sums that
+    # overflow, then a grid of δ by rounds and seeded calls.
+    i32max = (1 << 31) - 1
+    below1 = 0.9999999999999999
+    calls = [(10.0, 1, 0.9), (10.0, 5, 0.9), (10.0, 100, 1.0), (10.0, 100, 0.0), (1.0, 1000, 1.0 - 1e-12),
+             (1.0, i32max + 10, 0.9), (1.0, i32max + 10, 0.25), (1e308, 100, 1.0), (10.0, 0, 0.9), (10.0, 5, 1.5),
+             (10.0, 5, -0.1), (10.0, 100, 0.95), (10.0, 1000, 0.999999), (1.0, 1, 0.5), (1.0, 1, 0.5000000000000001),
+             (1.0, 2, 0.7071067811865476), (1.0, 2, 0.7071067811865475), (3.0, i32max, 0.999), (3.0, i32max + 1, 0.999),
+             (2.0, M64, 0.5), (2.0, 1 << 63, below1), (2.0, M64, 0.0), (2.0, 7, -0.0), (-3.0, 7, -0.0), (1.0, 1, below1),
+             (1.0, 1 << 52, below1), (1.0, 1 << 53, below1), (MAX, 3, 0.5), (MAX, 1, 0.5), (-MAX, 2, 0.5), (SUB, 9, 0.5),
+             (0.0, 9, 0.5), (-0.0, 9, 0.9), (1.0, 1, 1.0000000000000002), (1.0, 1, -SUB), (NAN, 0, NAN), (1.0, 0, INF),
+             (1.0, 1, NAN), (INF, 3, 0.5), (1.0, 3, SUB), (1e300, 1 << 40, 1.0)]
+    for x in SPECIAL:
+        calls += [(x, 3, 0.5), (1.0, 3, x)]
+    for d in (0.1, 0.25, 0.5, 0.6, 0.75, 0.9, 0.95, 0.99, 0.999, 0.999999, 1.0 - 1e-12, below1):
+        for r in (1, 2, 3, 10, 100, 1000, 10 ** 6, i32max, i32max + 1, 10 ** 12):
+            calls.append((7.5, r, d))
+    for _ in range(80):
+        calls.append(((rng.unit() - 0.3) * 100.0, rng.int(1, 5000), rng.unit()))
+    for pay, r, d in calls:
+        row("repeated_game_discount", "C", [g.f(pay), g.i(i64(r)), g.f(d)],
+            lambda pay=pay, r=r, d=d: [g.f(rep_discount(t, pay, r, d))], f"repeated_game_discount({pay!r}, {r}, {d!r})")
+    # folk_theorem_threshold (A): 1.1.0's tests' calls, the threshold met exactly and missed by an ulp, each check's
+    # edges and order, differences that overflow, seeded calls.
+    folks = [(5.0, 3.0, 1.0, 0.9), (5.0, 3.0, 1.0, 0.3), (5.0, 3.0, 1.0, 0.5), (3.0, 5.0, 1.0, 0.9),
+             (5.0, 1.0, 3.0, 0.9), (5.0, 3.0, 1.0, 0.49), (5.0, 3.0, 1.0, 0.49999999999999994), (5.0, 3.0, 1.0, 1.0),
+             (5.0, 3.0, 1.0, 0.0), (5.0, 3.0, 1.0, -0.0), (5.0, 3.0, 1.0, 1.0000000000000002), (5.0, 3.0, 1.0, -SUB),
+             (MAX, 0.0, -MAX, 0.0), (MAX, -MAX + 1e292, -MAX, 0.5), (1.0, 1.0, 0.0, 0.5), (2.0, 1.0, 1.0, 0.5),
+             (NAN, 1.0, NAN, 2.0), (1.0, 1.0, NAN, 2.0), (1.0, NAN, 0.0, 0.5), (1.0, 0.5, 0.0, NAN), (1.0, 0.5, 0.0, INF),
+             (SUB * 3, SUB * 2, SUB, 0.5), (0.3, 0.2, 0.1, 0.5), (10.0, 6.0, 2.0, 0.5), (4.0, 3.0, -1.0, 0.2)]
+    for x in SPECIAL:
+        folks += [(x, 3.0, 1.0, 0.5), (5.0, x, 1.0, 0.5), (5.0, 3.0, x, 0.5), (5.0, 3.0, 1.0, x)]
+    for _ in range(60):
+        pp = (rng.unit() - 0.5) * 10.0
+        rr = pp + rng.unit() * 5.0
+        tt = rr + rng.unit() * 5.0
+        folks.append((tt, rr, pp, rng.unit()))
+    for tt, rr, pp, dd in folks:
+        row("folk_theorem_threshold", "A", [g.f(tt), g.f(rr), g.f(pp), g.f(dd)],
+            lambda tt=tt, rr=rr, pp=pp, dd=dd: [g.b(folk(t, tt, rr, pp, dd))],
+            f"folk_theorem_threshold({tt!r}, {rr!r}, {pp!r}, {dd!r})")
 
 
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,

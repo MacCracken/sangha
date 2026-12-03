@@ -1,7 +1,7 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
 # part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a) and
-# coordination's four (M4b part 1), on documents mutated from valid ones by a seeded xorshift (a byte flipped,
+# coordination's five (M4b), on documents mutated from valid ones by a seeded xorshift (a byte flipped,
 # dropped, or inserted from JSON's alphabet; a span doubled or cut; the text truncated; two documents spliced; deep
 # nesting).
 #
@@ -36,7 +36,7 @@ var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[28];
+var fz_seeds: i64[29];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -371,9 +371,9 @@ fn fz_collective(p, n) {
     return 0;
 }
 
-# coordination's readers on one document (M4b part 1): a refusal is serde_json's, out of memory, or (the game's)
-# the validation's ComputationError, whose message renders; an accepted value round-trips, the two texts the same
-# bytes, and an accepted game validates.
+# coordination's readers on one document (M4b): a refusal is serde_json's, out of memory, or (the game's and the
+# commons') the validation's ComputationError, whose message renders; an accepted value round-trips, the two texts the
+# same bytes, and an accepted game or commons validates.
 fn fz_coordination(p, n) {
     var g: SngPublicGoodsGame;
     var o: SngPublicGoodsOutcome;
@@ -443,6 +443,31 @@ fn fz_coordination(p, n) {
         if (w3 != 0 || r3 != 0 || v3 != 0 || fz_same_text() != 1 || rb.winner != r.winner) {
             fz_bad("auction result round trip", p, n);
         }
+    }
+    var tc: SngTragedyOfCommons;
+    tc.player_count = 0;
+    var c5 = sng_tragedy_of_commons_from_json(p, n, &tc, &e);
+    fz_fold(c5);
+    if (c5 == SNG_ERR_COMPUTATION_ERROR) {
+        var msg2[256];
+        var mt2, mn2 = sng_error_message(&e, &msg2, 256);
+        if (is_ok(mt2) != 1 || mn2 < 20) { fz_bad("commons refusal's message", p, n); }
+    } elif (c5 != SNG_ERR_NONE && c5 != SNG_ERR_DESERIALIZE && c5 != SNG_ERR_OUT_OF_MEMORY) {
+        fz_bad("commons code", p, n);
+    }
+    if (c5 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var tc2: SngTragedyOfCommons;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w5 = sng_tragedy_of_commons_to_json(&tc, fz_sb);
+        var r6 = sng_tragedy_of_commons_from_json(load64(fz_sb), load64(fz_sb + 8), &tc2);
+        var v5 = sng_tragedy_of_commons_to_json(&tc2, fz_sb2);
+        if (w5 != 0 || r6 != 0 || v5 != 0 || fz_same_text() != 1 || sng_tragedy_of_commons_validate(&tc) != 0) {
+            fz_bad("commons round trip", p, n);
+        }
+    } elif (tc.player_count != 0) {
+        fz_bad("a refused commons left filled", p, n);
     }
     if (c4 == SNG_ERR_NONE) {
         fz_accepted = fz_accepted + 1;
@@ -570,7 +595,8 @@ fn main() {
     fz_seeds[25] = "{\"player_count\":3,\"multiplier\":2.0,\"endowment\":10.0}";
     fz_seeds[26] = " {\"payoffs\":[15.0,-0.0,1e3],\"total_contribution\":20.5} [4,1.5,0.25] ";
     fz_seeds[27] = "{\"winner\":2,\"price\":50.0} \"SecondPrice\"";
-    fz_nseeds = 28;
+    fz_seeds[28] = "{\"player_count\":5,\"resource_capacity\":1000.0,\"extraction_cost\":10.0}";
+    fz_nseeds = 29;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

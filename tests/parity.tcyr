@@ -1601,10 +1601,11 @@ fn _par_collective(fp, fl): i64 {
     return 1;
 }
 
-# ── coordination rows (M4b part 1) ──────────────────────────────────────────────────
-# A game is `i:player_count f:multiplier f:endowment`, built field by field so an edited (invalid) game reaches the
-# functions as 1.1.0's do; an outcome is `v:n`, the payoffs, then the total; an auction result `i:winner f:price`;
-# an auction type an `e:AuctionType.<V>` token.
+# ── coordination rows (M4b) ─────────────────────────────────────────────────────────
+# A game is `i:player_count f:multiplier f:endowment` and a commons `i:player_count f:resource_capacity
+# f:extraction_cost`, each built field by field so an edited (invalid) one reaches the functions as 1.1.0's do; an
+# outcome is `v:n`, the payoffs, then the total; an auction result `i:winner f:price`; an auction type an
+# `e:AuctionType.<V>` token. `repeated_game_discount` is class C.
 
 # The golden `e:` text of an AuctionType ("AuctionType.SecondPrice").
 fn _par_auction_token(t): i64 {
@@ -1665,6 +1666,113 @@ fn _par_coord_buffers() {
     return 0;
 }
 
+# The commons at inputs 0–2, field by field.
+fn _par_commons_in(c: *SngTragedyOfCommons) {
+    c.player_count = _par_in(0);
+    c.resource_capacity = _par_f(1);
+    c.extraction_cost = _par_f(2);
+    return 0;
+}
+
+# Appends a commons' tokens.
+fn _par_got_commons(c: *SngTragedyOfCommons) {
+    _par_got_i(c.player_count);
+    var k: f64 = c.resource_capacity;
+    var x: f64 = c.extraction_cost;
+    _par_got_f(load64(&k));
+    _par_got_f(load64(&x));
+    return 0;
+}
+
+# Appends Ok(n)'s n f64s at _par_points as `v:n` and the values, or the failure.
+fn _par_got_points(t, v, e: *SngError) {
+    if (is_err_result(t) == 1) {
+        _par_got_failure(v, e);
+        return 0;
+    }
+    _par_got_seq(v);
+    var k = 0;
+    while (k < v) {
+        _par_got_f(load64(_par_points + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# One M4b part 2 `coordination` row: 1 handled, 0 not one of them, -1 unusable.
+fn _par_commons(fp, fl): i64 {
+    var e: SngError;
+    var c: SngTragedyOfCommons;
+    var code = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "TragedyOfCommons::new") == 1) {
+        code = sng_tragedy_of_commons_new(&c, _par_in(0), _par_f(1), _par_f(2), &e);
+        if (code == SNG_ERR_NONE) { _par_got_commons(&c); } else { _par_got_failure(code, &e); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TragedyOfCommons::validate") == 1) {
+        _par_commons_in(&c);
+        code = sng_tragedy_of_commons_validate(&c, &e);
+        if (code != SNG_ERR_NONE) { _par_got_failure(code, &e); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TragedyOfCommons::to_json") == 1) {
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        _par_commons_in(&c);
+        if (sng_tragedy_of_commons_to_json(&c, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TragedyOfCommons::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        code = sng_tragedy_of_commons_from_json(p, n, &c, &e);
+        if (code == SNG_ERR_NONE) {
+            _par_got_commons(&c);
+        } elif (code == SNG_ERR_DESERIALIZE) {
+            _par_got_err(code);
+        } else {
+            _par_got_failure(code, &e);
+        }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "tragedy_of_commons_round") == 1) {
+        if (_par_in_n < 4 || load64(_par_in_k + 24) != 118) { return 0 - 1; }
+        var ne = _par_in(3);
+        if (ne < 0 || ne > 4000 || _par_in_n != ne + 4) { return 0 - 1; }
+        _par_commons_in(&c);
+        _par_in_f64s(3, _par_slice);
+        var tr, vr = sng_tragedy_of_commons_round(&c, _par_slice, ne, _par_points, 8400, &e);
+        _par_got_points(tr, vr, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "commons_nash_equilibrium") == 1 || _par_eq(fp, fl, "commons_social_optimum") == 1) {
+        _par_commons_in(&c);
+        var tq = 0;
+        var vq = 0;
+        if (_par_eq(fp, fl, "commons_nash_equilibrium") == 1) {
+            tq, vq = sng_commons_nash_equilibrium(&c, _par_points, 8400, &e);
+        } else {
+            tq, vq = sng_commons_social_optimum(&c, _par_points, 8400, &e);
+        }
+        _par_got_points(tq, vq, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "repeated_game_discount") == 1) {
+        var td, vd = sng_repeated_game_discount(_par_f(0), _par_in(1), _par_f(2), &e);
+        _par_got_result(td, vd, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "folk_theorem_threshold") == 1) {
+        var tf, vf = sng_folk_theorem_threshold(_par_f(0), _par_f(1), _par_f(2), _par_f(3), &e);
+        if (is_err_result(tf) == 1) { _par_got_failure(vf, &e); } else { _par_got_i(vf); }
+        return 1;
+    }
+    return 0;
+}
+
 # One `coordination` row: 1 handled, 0 pending, -1 unusable.
 fn _par_coordination(fp, fl): i64 {
     var e: SngError;
@@ -1673,6 +1781,8 @@ fn _par_coordination(fp, fl): i64 {
     var r: SngAuctionResult;
     var c = SNG_ERR_NONE;
     _par_coord_buffers();
+    var part2 = _par_commons(fp, fl);
+    if (part2 != 0) { return part2; }
     if (_par_eq(fp, fl, "PublicGoodsGame::new") == 1) {
         c = sng_public_goods_game_new(&g, _par_in(0), _par_f(1), _par_f(2), &e);
         if (c == SNG_ERR_NONE) { _par_got_game(&g); } else { _par_got_failure(c, &e); }
@@ -1853,6 +1963,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::ln") == 1 || _par_eq(fp, fl, "f64::ln_1p") == 1) { return 0; }
     if (_par_eq(fp, fl, "f64::powi") == 1) { return 0; }
     if (_par_eq(fp, fl, "social_loafing") == 1 || _par_eq(fp, fl, "jury_theorem") == 1) { return 0; }
+    if (_par_eq(fp, fl, "repeated_game_discount") == 1) { return 0; }
     return 0 - 1;
 }
 

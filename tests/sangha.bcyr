@@ -878,7 +878,9 @@ fn bench_collective(): i64 {
 
 # coordination/public_goods_100: public_goods_round of 100 players (2.0, 10.0) contributing i mod 11, 10^5 times, each
 # outcome dropped (as criterion drops 1.1.0's); coordination/auction_100: a second-price sealed-bid auction of the 100
-# bids 1.5 · i, 10^5 times.
+# bids 1.5 · i, 10^5 times; coordination/tragedy_100: tragedy_of_commons_round of 100 players (1000, 10) extracting
+# 0.1 · i, 10^5 times; coordination/folk_theorem (5, 3, 1, 0.9), coordination/repeated_discount (10, 100, 0.95) and
+# coordination/repeated_discount_near_one (10, 1000, 0.999999), 10^6 times each.
 fn bench_coordination(): i64 {
     var g: SngPublicGoodsGame;
     _bn_sink = _bn_sink + sng_public_goods_game_new(&g, 100, 2.0, 10.0);
@@ -914,6 +916,57 @@ fn bench_coordination(): i64 {
     }
     bench_batch_stop(au, 100000);
     bench_report(au);
+    var tc: SngTragedyOfCommons;
+    _bn_sink = _bn_sink + sng_tragedy_of_commons_new(&tc, 100, 1000.0, 10.0);
+    var ex[800];
+    var pay[800];
+    i = 0;
+    while (i < 100) {
+        var fe: f64 = f64_from(i);
+        var y: f64 = fe * 0.1;
+        store64(&ex + i * 8, load64(&y));
+        i = i + 1;
+    }
+    var tr = bench_new("coordination/tragedy_100");
+    bench_batch_start(tr);
+    i = 0;
+    while (i < 100000) {
+        var t1, v1 = sng_tragedy_of_commons_round(&tc, &ex, 100, &pay, 100);
+        _bn_sink = _bn_sink + t1 + v1;
+        i = i + 1;
+    }
+    bench_batch_stop(tr, 100000);
+    bench_report(tr);
+    var fk = bench_new("coordination/folk_theorem");
+    bench_batch_start(fk);
+    i = 0;
+    while (i < 1000000) {
+        var t2, v2 = sng_folk_theorem_threshold(5.0, 3.0, 1.0, 0.9);
+        _bn_sink = _bn_sink + t2 + v2;
+        i = i + 1;
+    }
+    bench_batch_stop(fk, 1000000);
+    bench_report(fk);
+    var rd = bench_new("coordination/repeated_discount");
+    bench_batch_start(rd);
+    i = 0;
+    while (i < 1000000) {
+        var t3, v3 = sng_repeated_game_discount(10.0, 100, 0.95);
+        _bn_sink = _bn_sink + t3 + v3;
+        i = i + 1;
+    }
+    bench_batch_stop(rd, 1000000);
+    bench_report(rd);
+    var rn = bench_new("coordination/repeated_discount_near_one");
+    bench_batch_start(rn);
+    i = 0;
+    while (i < 1000000) {
+        var t4, v4 = sng_repeated_game_discount(10.0, 1000, 0.999999);
+        _bn_sink = _bn_sink + t4 + v4;
+        i = i + 1;
+    }
+    bench_batch_stop(rn, 1000000);
+    bench_report(rn);
     return 0;
 }
 

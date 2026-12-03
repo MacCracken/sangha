@@ -74,6 +74,14 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
     round allocates and drops each outcome's payoffs, as criterion drops 1.1.0's. Both loops step a pointer, and a
     contribution's two checks are one test. Interleaved, the round went from 1.00 to 0.77 µs and the auction from 590
     to 563 ns.
+  - ♣ The commons, discount and folk-theorem twins (M4b part 2, 2026-12-03): the lowest of four pinned runs at load
+    4.9, all four within 1 %. The discounts are their correctly rounded primitives (ADR-006, row 8):
+    - `repeated_discount` (δ^100 ≤ 0.5) is one `powi`, 133 ns;
+    - `repeated_discount_near_one` (δ^1000 > 0.5) is `powi`, `ln_1p` and `exp_m1`, 133 + 94 + 52 ns;
+    - 1.1.0's `powi` is compiler-rt's repeated squaring, a few multiplications.
+
+    The commons' round steps a pointer and decides 1.1.0's per-payoff overflow check with one product, before it
+    writes.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -105,10 +113,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `coalition/is_core_stable_10p` | 988 ns | B | — | — |
 | `coordination/public_goods_100` | 172 ns | B | 792 ns ♦ | 4.6× |
 | `coordination/auction_100` | 179 ns | B | 557 ns ♦ | 3.1× |
-| `coordination/tragedy_100` | 385 ns | B | — | — |
-| `coordination/folk_theorem` | 8.26 ns | B | — | — |
-| `coordination/repeated_discount` | 11.4 ns | B | — | — |
-| `coordination/repeated_discount_near_one` | 27.2 ns | A | — | — |
+| `coordination/tragedy_100` | 385 ns | B | 774 ns ♣ | 2.0× |
+| `coordination/folk_theorem` | 8.26 ns | B | 18 ns ♣ | 2.2× |
+| `coordination/repeated_discount` | 11.4 ns | B | 174 ns ♣ | 15× |
+| `coordination/repeated_discount_near_one` | 27.2 ns | A | 272 ns ♣ | 10× |
 | `contagion/hatfield_100` | 788 ns | A | — | — |
 | `contagion/sis_step` | 9.23 ns | A | — | — |
 | `contagion/mood_propagation_100` | 439 ns | A | — | — |

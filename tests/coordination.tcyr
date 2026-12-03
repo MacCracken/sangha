@@ -1,7 +1,7 @@
-# coordination.tcyr — rust-old/src/coordination.rs's unit tests for what M4b part 1 ports (the public goods game, the
-# equilibria, the auctions, mechanism efficiency, their types' JSON) and tests/integration.rs's
-# `test_public_goods_social_dilemma`, each naming the Rust test it carries; the commons', the discount's and the folk
-# theorem's tests port in part 2. Then the port's own: the messages and their order, a usize's bits, the caller
+# coordination.tcyr — rust-old/src/coordination.rs's unit tests (the public goods game, its equilibria, the auctions,
+# mechanism efficiency; the tragedy of the commons, the discount and the folk theorem; their types' JSON) and
+# tests/integration.rs's `test_public_goods_social_dilemma` and `test_tragedy_of_commons_demonstrates_tragedy`, each
+# naming the Rust test it carries. Then the port's own: the messages and their order, a usize's bits, the caller
 # buffers, the JSON forms, null pointers, refused allocations and a soak.
 
 include "src/constants.cyr"
@@ -460,6 +460,526 @@ fn test_public_goods_social_dilemma() {
     return 0;
 }
 
+# A valid commons, asserted.
+fn tc_commons(g: *SngTragedyOfCommons, n, k: f64, c: f64): i64 {
+    assert_eq(sng_tragedy_of_commons_new(g, n, k, c), SNG_ERR_NONE, "a valid commons");
+    return 0;
+}
+
+# The commons' round into out (cap n), asserting it is Ok.
+fn tc_round(g: *SngTragedyOfCommons, xs, n, out): i64 {
+    var t, v = sng_tragedy_of_commons_round(g, xs, n, out, n);
+    assert(is_ok(t) == 1 && v == n, "tragedy_of_commons_round is Ok");
+    return 0;
+}
+
+# The discounted sum, asserting it is Ok (NaN otherwise).
+fn tc_disc(payoff: f64, rounds, delta: f64): f64 {
+    var t, v = sng_repeated_game_discount(payoff, rounds, delta);
+    assert_eq(is_ok(t), 1, "repeated_game_discount is Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# folk_theorem_threshold's answer, asserting it is Ok (-1 otherwise).
+fn tc_folk(t: f64, r: f64, p: f64, d: f64): i64 {
+    var ft, fv = sng_folk_theorem_threshold(t, r, p, d);
+    assert_eq(is_ok(ft), 1, "folk_theorem_threshold is Ok");
+    if (is_ok(ft) == 1) { return fv; }
+    return 0 - 1;
+}
+
+# rust src/coordination.rs: test_huge_player_count_is_error_not_panic
+fn test_huge_player_count_is_error_not_panic() {
+    test_group("huge_player_count_is_error_not_panic");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 0 - 1, 2.0, 1.0);
+    var q[32];
+    var t, v = sng_free_rider_equilibrium(&g, &q, 4);
+    assert_eq(is_err_result(t), 1, "free riders");
+    t, v = sng_social_optimum(&g, &q, 4);
+    assert_eq(is_err_result(t), 1, "the optimum");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 0 - 1, 100.0, 1.0);
+    t, v = sng_commons_nash_equilibrium(&c, &q, 4);
+    assert_eq(is_err_result(t), 1, "the commons' Nash");
+    t, v = sng_commons_social_optimum(&c, &q, 4);
+    assert_eq(is_err_result(t), 1, "the commons' optimum");
+    return 0;
+}
+
+# rust src/coordination.rs: test_edited_game_is_rejected
+fn test_edited_game_is_rejected() {
+    test_group("edited_game_is_rejected");
+    var g: SngPublicGoodsGame;
+    tc_game(&g, 3, 2.0, 10.0);
+    g.multiplier = 0.5;
+    var x[24];
+    tc_f4(&x, 3, 1.0, 1.0, 1.0, 0.0);
+    var o: SngPublicGoodsOutcome;
+    var q[24];
+    assert(sng_public_goods_round(&g, &x, 3, &o) != SNG_ERR_NONE, "the round");
+    var t, v = sng_free_rider_equilibrium(&g, &q, 3);
+    assert_eq(is_err_result(t), 1, "free riders");
+    t, v = sng_social_optimum(&g, &q, 3);
+    assert_eq(is_err_result(t), 1, "the optimum");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 3, 100.0, 5.0);
+    c.extraction_cost = 500.0;
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, &q, 3);
+    assert_eq(is_err_result(t), 1, "the commons' round");
+    t, v = sng_commons_nash_equilibrium(&c, &q, 3);
+    assert_eq(is_err_result(t), 1, "its Nash");
+    t, v = sng_commons_social_optimum(&c, &q, 3);
+    assert_eq(is_err_result(t), 1, "its optimum");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_new_valid
+fn test_tragedy_new_valid() {
+    test_group("tragedy_new_valid");
+    var c: SngTragedyOfCommons;
+    assert_eq(sng_tragedy_of_commons_new(&c, 5, 1000.0, 10.0), SNG_ERR_NONE, "made");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_new_invalid
+fn test_tragedy_new_invalid() {
+    test_group("tragedy_new_invalid");
+    var c: SngTragedyOfCommons;
+    assert(sng_tragedy_of_commons_new(&c, 0, 1000.0, 10.0) != SNG_ERR_NONE, "no players");
+    assert(sng_tragedy_of_commons_new(&c, 5, -1.0, 10.0) != SNG_ERR_NONE, "a negative capacity");
+    assert(sng_tragedy_of_commons_new(&c, 5, 1000.0, 1000.0) != SNG_ERR_NONE, "cost >= capacity");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_round_basic
+fn test_tragedy_round_basic() {
+    test_group("tragedy_round_basic");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 2, 100.0, 5.0);
+    var x[16];
+    tc_f4(&x, 2, 10.0, 20.0, 0.0, 0.0);
+    var pay[16];
+    tc_round(&c, &x, 2, &pay);
+    assert(tc_near(tc_at(&pay, 0), 650.0, 0.0000000001) == 1, "650");
+    assert(tc_near(tc_at(&pay, 1), 1300.0, 0.0000000001) == 1, "1300");
+    return 0;
+}
+
+# rust src/coordination.rs: test_commons_nash_is_a_best_response
+fn test_commons_nash_is_a_best_response() {
+    test_group("commons_nash_is_a_best_response");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var nash[40];
+    var t, v = sng_commons_nash_equilibrium(&c, &nash, 5);
+    var pay[40];
+    tc_round(&c, &nash, 5, &pay);
+    var base: f64 = tc_at(&pay, 0);
+    assert(base > 0.0, "a profit at e*");
+    var prof[40];
+    var ok = 1;
+    var step = 0;
+    while (step <= 400) {
+        _sng_copy_words(&prof, &nash, 5);
+        var e: f64 = f64_from(step);
+        store64(&prof, load64(&e));
+        tc_round(&c, &prof, 5, &pay);
+        var dev: f64 = tc_at(&pay, 0);
+        var bound: f64 = base + 0.000000001;
+        if (dev > bound) { ok = 0; }
+        step = step + 1;
+    }
+    assert(ok == 1, "no deviation on 0..400 beats e*");
+    return 0;
+}
+
+# Σ of the commons' payoffs for the profile xs (n ≤ 100), from −0.0 (Rust's `iter().sum()`).
+fn tc_welfare_commons(c: *SngTragedyOfCommons, xs, n): f64 {
+    var pay[800];
+    tc_round(c, xs, n, &pay);
+    var s: f64 = _sng_sum(&pay, n);
+    return s;
+}
+
+# rust src/coordination.rs: test_commons_social_optimum_maximizes_welfare
+fn test_commons_social_optimum_maximizes_welfare() {
+    test_group("commons_social_optimum_maximizes_welfare");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 4, 200.0, 20.0);
+    var opt[32];
+    var t, v = sng_commons_social_optimum(&c, &opt, 4);
+    var best: f64 = tc_welfare_commons(&c, &opt, 4);
+    assert(tc_near(best, 8100.0, 0.000000001) == 1, "(K - c)^2 / 4");
+    var scales[32];
+    tc_f4(&scales, 4, 0.5, 0.9, 1.1, 1.5);
+    var other[32];
+    var ok = 1;
+    var s = 0;
+    while (s < 4) {
+        var k = 0;
+        while (k < 4) {
+            var e: f64 = tc_at(&opt, k);
+            var sc: f64 = tc_at(&scales, s);
+            var y: f64 = e * sc;
+            store64(&other + k * 8, load64(&y));
+            k = k + 1;
+        }
+        var w: f64 = tc_welfare_commons(&c, &other, 4);
+        if (!(w < best)) { ok = 0; }
+        s = s + 1;
+    }
+    assert(ok == 1, "every scaled profile does worse");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_round_zero_extraction
+fn test_tragedy_round_zero_extraction() {
+    test_group("tragedy_round_zero_extraction");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 3, 100.0, 5.0);
+    var x[24];
+    tc_f4(&x, 3, 0.0, 0.0, 0.0, 0.0);
+    var pay[24];
+    tc_round(&c, &x, 3, &pay);
+    assert(tc_all(&pay, 3, 0.0) == 1, "nothing extracted, nothing earned");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_round_overextraction
+fn test_tragedy_round_overextraction() {
+    test_group("tragedy_round_overextraction");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 2, 100.0, 0.0);
+    var x[16];
+    tc_f4(&x, 2, 80.0, 80.0, 0.0, 0.0);
+    var pay[16];
+    tc_round(&c, &x, 2, &pay);
+    assert(tc_at(&pay, 0) < 0.0 && tc_at(&pay, 1) < 0.0, "each unit worth -60");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_round_wrong_length
+fn test_tragedy_round_wrong_length() {
+    test_group("tragedy_round_wrong_length");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 3, 100.0, 5.0);
+    var x[16];
+    tc_f4(&x, 2, 10.0, 20.0, 0.0, 0.0);
+    var pay[24];
+    var t, v = sng_tragedy_of_commons_round(&c, &x, 2, &pay, 3);
+    assert_eq(is_err_result(t), 1, "two for three");
+    return 0;
+}
+
+# rust src/coordination.rs: test_commons_nash_formula
+fn test_commons_nash_formula() {
+    test_group("commons_nash_formula");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var nash[40];
+    var t, v = sng_commons_nash_equilibrium(&c, &nash, 5);
+    assert(is_ok(t) == 1 && v == 5, "five");
+    assert(tc_all(&nash, 5, 165.0) == 1, "(1000 - 10) / 6");
+    return 0;
+}
+
+# rust src/coordination.rs: test_commons_social_optimum_formula
+fn test_commons_social_optimum_formula() {
+    test_group("commons_social_optimum_formula");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var opt[40];
+    var t, v = sng_commons_social_optimum(&c, &opt, 5);
+    assert(is_ok(t) == 1 && tc_all(&opt, 5, 99.0) == 1, "(1000 - 10) / 10");
+    return 0;
+}
+
+# rust src/coordination.rs: test_commons_nash_exceeds_optimum
+fn test_commons_nash_exceeds_optimum() {
+    test_group("commons_nash_exceeds_optimum");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var nash[40];
+    var opt[40];
+    var t1, v1 = sng_commons_nash_equilibrium(&c, &nash, 5);
+    var t2, v2 = sng_commons_social_optimum(&c, &opt, 5);
+    var a: f64 = _sng_sum(&nash, 5);
+    var b: f64 = _sng_sum(&opt, 5);
+    assert(a > b, "the tragedy");
+    return 0;
+}
+
+# rust src/coordination.rs: test_commons_nash_vs_optimum_payoffs
+fn test_commons_nash_vs_optimum_payoffs() {
+    test_group("commons_nash_vs_optimum_payoffs");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var nash[40];
+    var opt[40];
+    var t1, v1 = sng_commons_nash_equilibrium(&c, &nash, 5);
+    var t2, v2 = sng_commons_social_optimum(&c, &opt, 5);
+    var a: f64 = tc_welfare_commons(&c, &nash, 5);
+    var b: f64 = tc_welfare_commons(&c, &opt, 5);
+    assert(a < b, "Nash is worse for society");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_single_round
+fn test_repeated_discount_single_round() {
+    test_group("repeated_discount_single_round");
+    assert(tc_near(tc_disc(10.0, 1, 0.9), 10.0, 0.0000000001) == 1, "one round: the payoff");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_geometric
+fn test_repeated_discount_geometric() {
+    test_group("repeated_discount_geometric");
+    var p5: f64 = _sng_powi(0.9, 5);
+    var gap: f64 = 1.0 - p5;
+    var num: f64 = 10.0 * gap;
+    var expected: f64 = num / 0.1;
+    assert(tc_near(tc_disc(10.0, 5, 0.9), expected, 0.00000001) == 1, "40.951");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_delta_one
+fn test_repeated_discount_delta_one() {
+    test_group("repeated_discount_delta_one");
+    assert(tc_near(tc_disc(10.0, 100, 1.0), 1000.0, 0.0000000001) == 1, "payoff · rounds");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_delta_zero
+fn test_repeated_discount_delta_zero() {
+    test_group("repeated_discount_delta_zero");
+    assert(tc_near(tc_disc(10.0, 100, 0.0), 10.0, 0.0000000001) == 1, "only the first round counts");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_near_one_is_accurate
+fn test_repeated_discount_near_one_is_accurate() {
+    test_group("repeated_discount_near_one_is_accurate");
+    var tiny: f64 = 0.000000000001;
+    var delta: f64 = 1.0 - tiny;
+    var v: f64 = tc_disc(1.0, 1000, delta);
+    var half: f64 = 999.0 * 1000.0;
+    var tri: f64 = half / 2.0;
+    var drop: f64 = tri * tiny;
+    var expected: f64 = 1000.0 - drop;
+    assert(tc_near(v, expected, 0.000000001) == 1, "the expm1 branch keeps it");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_huge_rounds
+fn test_repeated_discount_huge_rounds() {
+    test_group("repeated_discount_huge_rounds");
+    var rounds = 2147483647 + 10;
+    assert(tc_near(tc_disc(1.0, rounds, 0.9), 10.0, 0.000000000001) == 1, "1 / (1 - 0.9)");
+    var third: f64 = 4.0 / 3.0;
+    assert(tc_near(tc_disc(1.0, rounds, 0.25), third, 0.000000000000001) == 1, "1 / (1 - 0.25)");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_overflow_error
+fn test_repeated_discount_overflow_error() {
+    test_group("repeated_discount_overflow_error");
+    var payoff: f64 = 0.0;
+    store64(&payoff, 0x7FE1CCF385EBC8A0);                   # 1e308
+    var t, v = sng_repeated_game_discount(payoff, 100, 1.0);
+    assert_eq(is_err_result(t), 1, "1e308 · 100 overflows");
+    return 0;
+}
+
+# rust src/coordination.rs: test_repeated_discount_invalid
+fn test_repeated_discount_invalid() {
+    test_group("repeated_discount_invalid");
+    var t, v = sng_repeated_game_discount(10.0, 0, 0.9);
+    assert_eq(is_err_result(t), 1, "no rounds");
+    t, v = sng_repeated_game_discount(10.0, 5, 1.5);
+    assert_eq(is_err_result(t), 1, "δ > 1");
+    t, v = sng_repeated_game_discount(10.0, 5, -0.1);
+    assert_eq(is_err_result(t), 1, "δ < 0");
+    return 0;
+}
+
+# rust src/coordination.rs: test_folk_theorem_cooperate
+fn test_folk_theorem_cooperate() {
+    test_group("folk_theorem_cooperate");
+    assert_eq(tc_folk(5.0, 3.0, 1.0, 0.9), 1, "0.9 ≥ 0.5");
+    return 0;
+}
+
+# rust src/coordination.rs: test_folk_theorem_defect
+fn test_folk_theorem_defect() {
+    test_group("folk_theorem_defect");
+    assert_eq(tc_folk(5.0, 3.0, 1.0, 0.3), 0, "0.3 < 0.5");
+    return 0;
+}
+
+# rust src/coordination.rs: test_folk_theorem_boundary
+fn test_folk_theorem_boundary() {
+    test_group("folk_theorem_boundary");
+    assert_eq(tc_folk(5.0, 3.0, 1.0, 0.5), 1, "exactly the threshold");
+    return 0;
+}
+
+# rust src/coordination.rs: test_folk_theorem_invalid_ordering
+fn test_folk_theorem_invalid_ordering() {
+    test_group("folk_theorem_invalid_ordering");
+    var t, v = sng_folk_theorem_threshold(3.0, 5.0, 1.0, 0.9);
+    assert_eq(is_err_result(t), 1, "T <= R");
+    t, v = sng_folk_theorem_threshold(5.0, 1.0, 3.0, 0.9);
+    assert_eq(is_err_result(t), 1, "R <= P");
+    return 0;
+}
+
+# rust src/coordination.rs: test_folk_theorem_pd_payoffs
+fn test_folk_theorem_pd_payoffs() {
+    test_group("folk_theorem_pd_payoffs");
+    assert_eq(tc_folk(5.0, 3.0, 1.0, 0.5), 1, "met");
+    assert_eq(tc_folk(5.0, 3.0, 1.0, 0.49), 0, "below");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_serde_roundtrip
+fn test_tragedy_serde_roundtrip() {
+    test_group("tragedy_serde_roundtrip");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 5, 1000.0, 10.0);
+    var sb = str_builder_new();
+    assert_eq(sng_tragedy_of_commons_to_json(&c, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"player_count\":5,\"resource_capacity\":1000.0,\"extraction_cost\":10.0}") == 1,
+      "serde's text");
+    var back: SngTragedyOfCommons;
+    assert_eq(sng_tragedy_of_commons_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(back.player_count == 5 && back.resource_capacity == 1000.0 && back.extraction_cost == 10.0, "equal");
+    return 0;
+}
+
+# rust src/coordination.rs: test_tragedy_deserialize_rejects_invalid
+fn test_tragedy_deserialize_rejects_invalid() {
+    test_group("tragedy_deserialize_rejects_invalid");
+    var doc = "{\"player_count\":3,\"resource_capacity\":100.0,\"extraction_cost\":200.0}";
+    var c: SngTragedyOfCommons;
+    assert(sng_tragedy_of_commons_from_json(doc, strlen(doc), &c) != SNG_ERR_NONE, "cost above capacity");
+    return 0;
+}
+
+# rust tests/integration.rs: test_tragedy_of_commons_demonstrates_tragedy
+fn test_tragedy_of_commons_demonstrates_tragedy() {
+    test_group("tragedy_of_commons_demonstrates_tragedy");
+    var c: SngTragedyOfCommons;
+    tc_commons(&c, 10, 1000.0, 5.0);
+    var nash[80];
+    var opt[80];
+    var t1, v1 = sng_commons_nash_equilibrium(&c, &nash, 10);
+    var t2, v2 = sng_commons_social_optimum(&c, &opt, 10);
+    var a: f64 = tc_welfare_commons(&c, &nash, 10);
+    var b: f64 = tc_welfare_commons(&c, &opt, 10);
+    assert(a < b, "Nash's welfare below the optimum's");
+    return 0;
+}
+
+# The port's own (part 2): the commons', the discount's and the folk theorem's messages in order, the overflows, the
+# payoffs' buffer written only on success, and the commons' JSON forms.
+fn test_part2_messages_and_forms() {
+    test_group("part2_messages_and_forms");
+    var e: SngError;
+    var c: SngTragedyOfCommons;
+    var nan: f64 = 0x7FF8000000000000;
+    var inf: f64 = 0x7FF0000000000000;
+    var max: f64 = 0x7FEFFFFFFFFFFFFF;
+    assert(sng_tragedy_of_commons_new(&c, 0, nan, nan, &e) != 0 &&
+      tc_msg(&e, "computation error: player_count must be > 0") == 1, "the players first");
+    assert(sng_tragedy_of_commons_new(&c, 2, -0.0, nan, &e) != 0 &&
+      tc_msg(&e, "computation error: resource_capacity must be positive, got -0") == 1, "then the capacity");
+    assert(sng_tragedy_of_commons_new(&c, 2, 1.0, inf, &e) != 0 &&
+      tc_msg(&e, "computation error: extraction_cost must be finite, got inf") == 1, "then the cost");
+    assert(sng_tragedy_of_commons_new(&c, 2, 1.0, 1.0, &e) != 0 &&
+      tc_msg(&e, "computation error: extraction_cost must be < resource_capacity") == 1, "then the order");
+    tc_commons(&c, 3, 100.0, 5.0);
+    var x[24];
+    tc_f4(&x, 3, 1.0, -2.0, nan, 0.0);
+    var pay[24];
+    tc_f4(&pay, 3, 7.0, 7.0, 7.0, 0.0);
+    var t, v = sng_tragedy_of_commons_round(&c, &x, 2, &pay, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: extractions length 2 != player_count 3") == 1,
+      "the length");
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, &pay, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: extractions[1] must be non-negative, got -2") == 1, "the first refused");
+    tc_f4(&x, 3, max, max, 0.0, 0.0);
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, &pay, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: unit margin is not finite (overflow), got -inf") == 1, "the margin");
+    tc_f4(&x, 3, max, 0.0, 1.0, 0.0);
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, &pay, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: payoff is not finite (overflow), got -inf") == 1,
+      "a payoff");
+    assert(tc_at(&pay, 0) == 7.0 && tc_at(&pay, 2) == 7.0, "out untouched on a refusal");
+    tc_f4(&x, 3, 1.0, 2.0, 3.0, 0.0);
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, 0, 0);
+    assert(is_ok(t) == 1 && v == 3, "a null out asks the length");
+    t, v = sng_tragedy_of_commons_round(&c, &x, 3, &pay, 2, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL && tc_at(&pay, 0) == 7.0, "a short cap");
+    t, v = sng_tragedy_of_commons_round(0, &x, 3, &pay, 3, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "a null game");
+    var big: SngTragedyOfCommons;
+    tc_commons(&big, 0 - 1, 100.0, 1.0);
+    var q[24];
+    t, v = sng_commons_nash_equilibrium(&big, &q, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: cannot allocate 18446744073709551615 elements") == 1,
+      "usize::MAX players");
+    var t2, v2 = sng_repeated_game_discount(nan, 0, nan, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: payoff must be finite, got NaN") == 1, "payoff");
+    t2, v2 = sng_repeated_game_discount(1.0, 0, inf, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: discount_factor must be finite, got inf") == 1,
+      "δ finite");
+    t2, v2 = sng_repeated_game_discount(1.0, 0, 1.5, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: discount_factor must be in [0, 1], got 1.5") == 1, "δ's range, form 12");
+    t2, v2 = sng_repeated_game_discount(1.0, 0, 0.5, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: rounds must be > 0") == 1, "then the rounds");
+    t2, v2 = sng_repeated_game_discount(max, 3, 0.5, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: discounted sum is not finite (overflow), got inf") == 1, "the sum");
+    t2, v2 = sng_repeated_game_discount(2.0, 0 - 1, 0.5);
+    var four: f64 = 4.0;
+    assert(is_ok(t2) == 1 && v2 == load64(&four), "usize::MAX rounds: the limit, by expm1");
+    t2, v2 = sng_repeated_game_discount(-3.0, 7, -0.0);
+    var m3: f64 = -3.0;
+    assert(is_ok(t2) == 1 && v2 == load64(&m3), "δ = -0: the first round alone");
+    var t3, v3 = sng_folk_theorem_threshold(nan, 1.0, nan, 2.0, &e);
+    assert(is_err_result(t3) == 1 && tc_msg(&e, "computation error: temptation must be finite, got NaN") == 1, "T");
+    t3, v3 = sng_folk_theorem_threshold(1.0, 1.0, nan, 2.0, &e);
+    assert(is_err_result(t3) == 1 && tc_msg(&e, "computation error: punishment must be finite, got NaN") == 1,
+      "every finite check before the ordering");
+    t3, v3 = sng_folk_theorem_threshold(1.0, 1.0, 0.0, 2.0, &e);
+    assert(is_err_result(t3) == 1 && tc_msg(&e, "computation error: temptation must be > reward") == 1, "T > R");
+    t3, v3 = sng_folk_theorem_threshold(2.0, 1.0, 1.0, 2.0, &e);
+    assert(is_err_result(t3) == 1 && tc_msg(&e, "computation error: reward must be > punishment") == 1, "R > P");
+    t3, v3 = sng_folk_theorem_threshold(2.0, 1.0, 0.0, -0.25, &e);
+    assert(is_err_result(t3) == 1 && tc_msg(&e, "computation error: discount must be in [0, 1], got -0.25") == 1,
+      "then δ");
+    var nmax: f64 = -max;
+    assert_eq(tc_folk(max, 0.0, nmax, 0.0), 1, "T − P overflows to +inf: the threshold is 0, which δ = 0 meets");
+    var seq = " [2, 1e2, 0] ";
+    assert_eq(sng_tragedy_of_commons_from_json(seq, strlen(seq), &c), SNG_ERR_NONE, "the sequence form");
+    assert(c.player_count == 2 && c.resource_capacity == 100.0 && c.extraction_cost == 0.0, "read");
+    var bad = "{\"player_count\":2,\"resource_capacity\":1,\"extraction_cost\":1} [";
+    assert_eq(sng_tragedy_of_commons_from_json(bad, strlen(bad), &c, &e), SNG_ERR_COMPUTATION_ERROR,
+      "validated before the tail");
+    assert(tc_msg(&e, "computation error: extraction_cost must be < resource_capacity") == 1, "its message");
+    var tail = "{\"player_count\":2,\"resource_capacity\":2,\"extraction_cost\":1} [";
+    assert_eq(sng_tragedy_of_commons_from_json(tail, strlen(tail), &c, &e), SNG_ERR_DESERIALIZE, "then the tail");
+    assert(c.player_count == 2 && c.resource_capacity == 100.0, "out untouched");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
 # The port's own: 1.1.0's messages, their order, error form 12 and a usize's bits (ADR-005 row 5).
 fn test_messages() {
     test_group("messages");
@@ -689,8 +1209,8 @@ fn test_refused_allocations() {
     return 0;
 }
 
-# The port's own (ADR-008): after a warm-up, 10^3 rounds of the game, the equilibria, an auction and the JSON move
-# neither the heap nor the pool.
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of the game, the equilibria, an auction, the commons, the
+# discount, the folk theorem and the JSON move neither the heap nor the pool.
 fn test_soak() {
     test_group("soak");
     var g: SngPublicGoodsGame;
@@ -708,6 +1228,10 @@ fn test_soak() {
     var back: SngPublicGoodsOutcome;
     var gb: SngPublicGoodsGame;
     var r: SngAuctionResult;
+    var tc: SngTragedyOfCommons;
+    tc_commons(&tc, 100, 1000.0, 10.0);
+    var tb: SngTragedyOfCommons;
+    var disc = 0;
     var round = 0 - 1;
     var bump = 0;
     var arena = 0;
@@ -734,6 +1258,19 @@ fn test_soak() {
         code = code + sng_sealed_bid_auction(&c, 100, SNG_AUCTION_TYPE_SECOND_PRICE, &r);
         var t, v = sng_free_rider_equilibrium(&g, &q, 100);
         if (code != 0 || is_ok(t) != 1 || r.winner != 10 || r.price != 10.0) { same = 0; }
+        var t2, v2 = sng_tragedy_of_commons_round(&tc, &c, 100, &q, 100);
+        var t3, v3 = sng_commons_nash_equilibrium(&tc, &q, 100);
+        var t4, v4 = sng_repeated_game_discount(10.0, 1000, 0.999999);
+        var t5, v5 = sng_folk_theorem_threshold(5.0, 3.0, 1.0, 0.9);
+        store64(sb + 8, 0);
+        code = sng_tragedy_of_commons_to_json(&tc, sb);
+        code = code + sng_tragedy_of_commons_from_json(load64(sb), load64(sb + 8), &tb);
+        if (code != 0 || is_ok(t2) + is_ok(t3) + is_ok(t4) + is_ok(t5) != 4 || v5 != 1) { same = 0; }
+        if (round <= 0) {
+            disc = v4;
+        } elif (v4 != disc) {
+            same = 0;
+        }
         round = round + 1;
     }
     assert(same == 1, "the same answers each round");
@@ -777,7 +1314,38 @@ fn main() {
     test_social_optimum_direct();
     test_public_goods_deserialize_rejects_invalid();
     test_public_goods_social_dilemma();
+    test_huge_player_count_is_error_not_panic();
+    test_edited_game_is_rejected();
+    test_tragedy_new_valid();
+    test_tragedy_new_invalid();
+    test_tragedy_round_basic();
+    test_commons_nash_is_a_best_response();
+    test_commons_social_optimum_maximizes_welfare();
+    test_tragedy_round_zero_extraction();
+    test_tragedy_round_overextraction();
+    test_tragedy_round_wrong_length();
+    test_commons_nash_formula();
+    test_commons_social_optimum_formula();
+    test_commons_nash_exceeds_optimum();
+    test_commons_nash_vs_optimum_payoffs();
+    test_repeated_discount_single_round();
+    test_repeated_discount_geometric();
+    test_repeated_discount_delta_one();
+    test_repeated_discount_delta_zero();
+    test_repeated_discount_near_one_is_accurate();
+    test_repeated_discount_huge_rounds();
+    test_repeated_discount_overflow_error();
+    test_repeated_discount_invalid();
+    test_folk_theorem_cooperate();
+    test_folk_theorem_defect();
+    test_folk_theorem_boundary();
+    test_folk_theorem_invalid_ordering();
+    test_folk_theorem_pd_payoffs();
+    test_tragedy_serde_roundtrip();
+    test_tragedy_deserialize_rejects_invalid();
+    test_tragedy_of_commons_demonstrates_tragedy();
     test_messages();
+    test_part2_messages_and_forms();
     test_buffers_and_edges();
     test_json_forms();
     test_refused_allocations();

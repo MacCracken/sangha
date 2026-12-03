@@ -35,40 +35,7 @@ MILESTONE = {
     "contagion": "M6",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
-WAITING = {
-    # coordination (M4b part 1 ported the public goods game and the auctions): the commons', the discount's and the
-    # folk theorem's tests in part 2, and the two that also need TragedyOfCommons.
-    ("src/coordination.rs", "test_huge_player_count_is_error_not_panic"): "M4b part 2",
-    ("src/coordination.rs", "test_edited_game_is_rejected"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_new_valid"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_new_invalid"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_round_basic"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_nash_is_a_best_response"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_social_optimum_maximizes_welfare"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_round_zero_extraction"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_round_overextraction"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_round_wrong_length"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_nash_formula"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_social_optimum_formula"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_nash_exceeds_optimum"): "M4b part 2",
-    ("src/coordination.rs", "test_commons_nash_vs_optimum_payoffs"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_single_round"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_geometric"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_delta_one"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_delta_zero"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_near_one_is_accurate"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_huge_rounds"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_overflow_error"): "M4b part 2",
-    ("src/coordination.rs", "test_repeated_discount_invalid"): "M4b part 2",
-    ("src/coordination.rs", "test_folk_theorem_cooperate"): "M4b part 2",
-    ("src/coordination.rs", "test_folk_theorem_defect"): "M4b part 2",
-    ("src/coordination.rs", "test_folk_theorem_boundary"): "M4b part 2",
-    ("src/coordination.rs", "test_folk_theorem_invalid_ordering"): "M4b part 2",
-    ("src/coordination.rs", "test_folk_theorem_pd_payoffs"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_serde_roundtrip"): "M4b part 2",
-    ("src/coordination.rs", "test_tragedy_deserialize_rejects_invalid"): "M4b part 2",
-    ("tests/integration.rs", "test_tragedy_of_commons_demonstrates_tragedy"): "M4b part 2",
-}
+WAITING = {}
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
 

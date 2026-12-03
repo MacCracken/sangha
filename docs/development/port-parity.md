@@ -1838,3 +1838,95 @@ been regenerated for the new module. Regenerated, `distlib --check` passes.
 - Coverage is 116 of 116 public functions.
 - Surface parity, the ledgers (275 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 27. M4b part 2: the commons, the discount and the folk theorem, completing M4 (2026-12-03)
+
+This part ports the rest of coordination.rs: `TragedyOfCommons` with its round and its two equilibria,
+`repeated_game_discount` and `folk_theorem_threshold`. With it, M4 is whole: collective.rs and coordination.rs, their
+105 tests and 4 integration tests.
+
+**`TragedyOfCommons`** is a plain struct like `PublicGoodsGame`: `_new` with 1.1.0's checks in order (no players, a
+capacity not positive, a cost negative, a cost not below the capacity), `_validate`, and a validating reader that
+refuses for the check before it looks at the trailing text (ADR-007 amended).
+
+**The round** returns its payoffs into a caller buffer. 1.1.0 computes `eᵢ · margin` for each player and refuses the
+first that overflows (`payoff is not finite (overflow)`); the port writes out only on success. Rounding is monotone,
+so the greatest extraction's product overflows exactly when any does, and with the same ±inf, so one product decides
+1.1.0's check, with its message, before anything is written (ADR-005 amended). The unit margin is `(K − E) − c` in
+1.1.0's order, E summed from +0. The two equilibria fill a buffer after 1.1.0's `try_filled_vec` check, as the public
+goods game's do.
+
+**The discount** is transcribed with its three branches:
+- δ = 1 gives payoff · rounds;
+- otherwise `powi(δ, rounds)` is computed when rounds fits an i32, and if it is at most 0.5, `1 − δ^rounds` is
+  `1 − powi`;
+- otherwise it is `−exp_m1(rounds · ln_1p(δ − 1))`.
+
+Every primitive is correctly rounded (ADR-006, row 8). Rounds are a usize, so 2⁶³ and above take the third branch,
+as Rust's larger values do.
+
+**The folk theorem** checks all four values finite, then T > R, then R > P, then δ in [0, 1], and returns
+δ ≥ (T − R)/(T − P) as Ok(1) or Ok(0). The two range messages with an f64 use error form 12.
+
+**Golden `coordination`: +756 rows (1,536 in all)**, both models in agreement:
+- `TragedyOfCommons::new` and `validate`: 52 commons each, every check's edges and their order;
+- `tragedy_of_commons_round` (B): 128 rounds, among them:
+  - 1.1.0's tests' calls and seventeen points of its best-response grid;
+  - the benchmark's;
+  - each refusal at each place;
+  - the margin's overflow, and a payoff's overflow of either sign;
+  - −0 extractions, edited commons, and 60 seeded rounds.
+- `commons_nash_equilibrium` and `commons_social_optimum` (B): 38 commons each, counts past isize::MAX's words among
+  them;
+- `repeated_game_discount` (C, gated at 0 ulp like `social_loafing` and `jury_theorem`): 275 calls, among them:
+  - δ^r exactly 0.5 and one ulp past;
+  - √½ at two rounds, either side;
+  - rounds at i32::MAX, i32::MAX + 1, 2⁶³ and usize::MAX;
+  - δ at ±0 and one ulp below 1;
+  - sums that overflow;
+  - a grid of twelve δ by ten round counts up to 10¹².
+- `folk_theorem_threshold` (A): 153 calls. They include the threshold met exactly and missed by an ulp, each check's
+  order, and differences that overflow: T − P = +inf gives a threshold of 0, which δ = 0 meets.
+- `TragedyOfCommons`' JSON: 4 written, 16 read.
+
+The two models differ:
+- gen.py transcribes 1.1.0;
+- validate.py sums with `itertools.accumulate`, checks every payoff after computing all of them, and states the
+  discount's branch through its own MPFR `pow`.
+
+All 1,536 rows replay on four targets; 4 are accepted by ADR-005 row 5 (documents with a usize of 2⁶³ or more).
+
+**The accuracy report:**
+- the discount is within 1.1 ulp of Σ payoff · δᵗ (215 of 246 correctly rounded): its `exp_m1` branch keeps δ near 1
+  accurate, as 1.1.0's comment says;
+- the commons' equilibria are within 0.9 ulp;
+- the commons' payoffs are up to 110 ulp off (393 of 1,285 correctly rounded), where the margin (K − E) − c cancels
+  with the extractions near the surplus (roadmap).
+
+**Tests:** coordination.rs's last 29 tests and `test_tragedy_of_commons_demonstrates_tragedy`
+(`tests/coordination.tcyr`, 695 assertions, 401 of them the best-response grid's rounds; 305 of 425 Rust tests in
+all). The port's own tests cover:
+- each message, in order (forms 3, 11 and 12);
+- the buffer written only on success, and a null out as a length query;
+- usize rounds and −0 δ;
+- an overflowing T − P;
+- the commons' JSON forms;
+- the soak, now with the commons, the discount and the folk theorem.
+
+The fuzz harness runs the commons' reader.
+
+**The twins** at load 4.9, the lowest of four pinned runs within 1 %:
+- `tragedy_100`: 774 ns (Rust 385 ns, 2.0×);
+- `folk_theorem`: 18 ns (8.26 ns, 2.2×);
+- `repeated_discount`: 174 ns (11.4 ns, 15×), one correctly rounded `powi` (133 ns);
+- `repeated_discount_near_one`: 272 ns (27.2 ns, 10×), `powi`, `ln_1p` and `exp_m1`.
+
+1.1.0's `powi` is compiler-rt's repeated squaring.
+
+**Surface.** coordination.rs's 33 public items are all mapped.
+
+**Gates:** all steps exit 0 in 289 s, at load 4–5, on the first run:
+- the seventeen test files pass on four targets, with one parity summary line on all four (57,414 ok, 18 accepted);
+- coverage is 125 of 125 public functions;
+- surface parity, the ledgers (305 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

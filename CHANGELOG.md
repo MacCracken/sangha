@@ -347,6 +347,32 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     port's own: messages and their order, the buffers, the JSON forms, every allocation refused and a soak. The fuzz
     harness runs the four new readers.
   - The Rust twins at load 3.6: `public_goods_100` 792 ns (Rust 172 ns) and `auction_100` 557 ns (179 ns).
+- M4b part 2, completing `coordination` and M4: the tragedy of the commons, the discount and the folk theorem.
+  - `src/coordination.cyr` adds `SngTragedyOfCommons` (`_new`, `_validate`, its validating serde JSON) and these
+    functions:
+    - `sng_tragedy_of_commons_round`, into a caller buffer, written only on success. 1.1.0 checks each payoff for
+      overflow; rounding is monotone, so one product, the greatest extraction's, decides that check first;
+    - `sng_commons_nash_equilibrium` and `sng_commons_social_optimum`, into a caller buffer;
+    - `sng_repeated_game_discount`, 1.1.0's three branches with the correctly rounded `powi`, `exp_m1` and `ln_1p`
+      (class C), its rounds a usize;
+    - `sng_folk_theorem_threshold`.
+
+    ADR-005 and ADR-007 are amended. The range messages with an f64 use error form 12.
+  - Golden `coordination` gains 756 rows (1,536 in all), agreed by both models, and replays on four targets:
+    - the commons' type, round and equilibria, with 1.1.0's best-response grid and each overflow;
+    - 275 discount rows, gated at 0 ulp: each branch's edges (δ^r at 0.5, rounds at i32::MAX and past it, δ at ±0
+      and one ulp below 1);
+    - 153 folk-theorem rows.
+
+    The accuracy report puts the discount within 1.1 ulp of the exact sum. It finds the commons' payoffs up to 110
+    ulp off, where the unit margin K − E − c cancels (roadmap).
+  - The last 29 of coordination.rs's tests and `test_tragedy_of_commons_demonstrates_tragedy` are ported (305 of 425
+    in all), with the port's own: the messages and their order, the buffer, the JSON forms, the soak. The fuzz
+    harness runs the commons' reader.
+  - The Rust twins at load 4.9: `tragedy_100` 774 ns (Rust 385 ns), `folk_theorem` 18 ns (8.26 ns),
+    `repeated_discount` 174 ns (11.4 ns) and `repeated_discount_near_one` 272 ns (27.2 ns). The two discounts are their
+    correctly rounded primitives: `powi` is 133 ns, `ln_1p` 94 and `exp_m1` 52, where 1.1.0's `powi` is compiler-rt's
+    repeated squaring.
 
 ### Changed
 

@@ -290,3 +290,22 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   messages with f64s use it too.
 - **Row 15.** `PublicGoodsGame`'s reader runs `new`'s checks on what serde's derive reads, and refuses with their code
   and message before it looks at the trailing text, as the network's does.
+
+**Amended 2026-12-03 (M4b part 2): the commons, the discount and the folk theorem.**
+- **Plain structs.** `TragedyOfCommons { player_count, resource_capacity, extraction_cost }` is a struct in the
+  caller's storage, as `PublicGoodsGame` is: `_new` with 1.1.0's checks in order, `_validate` for an edited one, and
+  its validating serde JSON (row 15).
+- **Row 3.** `tragedy_of_commons_round` returns its `Vec<f64>` of payoffs into a caller buffer `(out, cap)` as Ok(n),
+  a null out asking for the length. It writes out only on success. 1.1.0 refuses the first payoff `eᵢ · margin`
+  that overflows, so the port tests the greatest extraction's product before writing anything. Rounding is monotone,
+  so that product overflows exactly when any does, and every overflowing product is the same ±inf, so the message
+  is the same. The two equilibria fill a caller buffer as the public goods game's do, after the same
+  `try_filled_vec` check.
+- **Row 5.** `repeated_game_discount`'s rounds are a usize's bits. Only rounds of 1 to i32::MAX take the `powi`
+  branch, as `i32::try_from` decides. Rounds of 2⁶³ or more take the `exp_m1` branch, as Rust's larger values do.
+- **Row 8.** `powi(δ, n)` is the correctly rounded `pow`, as the row says. The port computes it first, as 1.1.0 does,
+  so the branch test sees the same power.
+- **`Result<bool>`.** `folk_theorem_threshold` returns Ok(1) or Ok(0) in the value-form Result, as `majority_rule`
+  does.
+- **Messages.** `discount_factor must be in [0, 1], got {…}` and `discount must be in [0, 1], got {…}` are error
+  form 12, the f64 in Rust's Display.

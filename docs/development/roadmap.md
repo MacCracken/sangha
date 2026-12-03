@@ -70,6 +70,11 @@ decision rather than a bug fix:
   (e − cᵢ) + m·Σc/n, with 825 of 1,352 outputs correctly rounded. There are three roundings: the pool's running sum,
   the share's product and quotient, and the payoff's subtraction and addition. Candidate: exact accumulation, as for
   `mean`.
+- The accuracy report (M4b part 2) finds `coordination::tragedy_of_commons_round`'s payoffs up to 110 ulp from the
+  exact eᵢ · (K − E) − c · eᵢ, with 393 of 1,285 outputs correctly rounded. The unit margin (K − E) − c cancels when
+  the extractions nearly exhaust the surplus: a margin of −10.9 against E ≈ 361 carries E's rounding error into every
+  payoff. Candidate: an exact (or compensated) sum and margin. `repeated_game_discount`, in contrast, is within 1.1
+  ulp: its `exp_m1` branch does what 1.1.0's comment says.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

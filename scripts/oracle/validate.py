@@ -2124,8 +2124,109 @@ def vk_game_doc(raw):
     return [f"i:{as_i64(pc)}", f_tok(m), f_tok(e)]
 
 
+def vk_commons(pc, cap, cost):
+    """TragedyOfCommons::new's checks, in 1.1.0's order."""
+    if pc == 0:
+        vc_fail(vk_text("player_count must be > 0"))
+    vp_check(cap, "resource_capacity", "validate_positive")
+    vp_check(cost, "extraction_cost", "validate_non_negative")
+    if not cost < cap:
+        vc_fail(vk_text("extraction_cost must be < resource_capacity"))
+
+
+def vk_commons_doc(raw):
+    d = VDoc(raw)
+    fields = v_struct(d.value(0), ("player_count", "resource_capacity", "extraction_cost"))
+    node = fields["player_count"]
+    if node[0] != "num" or v_num(node[1])[0] != "u64":
+        raise VRefuse()
+    pc = v_num(node[1])[1]
+    cap, cost = v_f64_field(fields["resource_capacity"]), v_f64_field(fields["extraction_cost"])
+    vk_commons(pc, cap, cost)
+    d.skip_ws()
+    if d.i != len(d.b):
+        raise VRefuse()
+    return [f"i:{as_i64(pc)}", f_tok(cap), f_tok(cost)]
+
+
+def vk_discount(payoff, rounds, delta):
+    """repeated_game_discount: δ = 1 sums the rounds; otherwise 1 − δ^rounds is `1 − pow` when the i32 power is at
+    most 1/2, else `−expm1(rounds · log1p(δ − 1))`."""
+    vp_check(payoff, "payoff", "validate_finite")
+    vp_check(delta, "discount_factor", "validate_finite")
+    if delta < 0.0 or delta > 1.0:
+        vk_text('"discount_factor must be in [0, 1], got {discount_factor}"')
+        vc_fail(f"discount_factor must be in [0, 1], got {display_f64(delta)}")
+    if rounds == 0:
+        vc_fail(vk_text("rounds must be > 0"))
+    if delta == 1.0:
+        return vp_finite_result(payoff * float(rounds), "discounted sum")
+    power = MP.pow(delta, float(rounds)) if rounds < 2 ** 31 else None
+    if power is not None and power <= 0.5:
+        tail = 1.0 - power
+    else:
+        tail = -MP.expm1(float(rounds) * MP.log1p(delta - 1.0))
+    return vp_finite_result(payoff * tail / (1.0 - delta), "discounted sum")
+
+
+def vk_folk(t, r, p, d):
+    for x, name in zip((t, r, p, d), ("temptation", "reward", "punishment", "discount")):
+        vp_check(x, name, "validate_finite")
+    if not t > r:
+        vc_fail(vk_text("temptation must be > reward"))
+    if not r > p:
+        vc_fail(vk_text("reward must be > punishment"))
+    if d < 0.0 or d > 1.0:
+        vk_text('"discount must be in [0, 1], got {discount}"')
+        vc_fail(f"discount must be in [0, 1], got {display_f64(d)}")
+    return d >= (t - r) / (t - p)
+
+
+def vk_part2(fn, ins):
+    """M4b part 2's functions, or None."""
+    if fn in ("TragedyOfCommons::new", "TragedyOfCommons::validate"):
+        vk_commons(tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2]))
+        return list(ins) if fn.endswith("new") else []
+    if fn == "TragedyOfCommons::to_json":
+        return [s_tok('{"player_count":' + str(tok_i(ins[0]) % TWO64) + ',"resource_capacity":' +
+                      vg_num(tok_f(ins[1])) + ',"extraction_cost":' + vg_num(tok_f(ins[2])) + "}")]
+    if fn == "TragedyOfCommons::from_json":
+        try:
+            return vk_commons_doc(tok_raw(ins[0]))
+        except VRefuse:
+            return ["E:Deserialize"]
+    if fn == "tragedy_of_commons_round":
+        pc, cap, cost = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
+        es, _ = vo_slice(ins[3:])
+        vk_commons(pc, cap, cost)
+        if len(es) != pc:
+            vk_text('"extractions length {} != player_count {}"')
+            vc_fail(f"extractions length {len(es)} != player_count {pc}")
+        for k, e in enumerate(es):
+            vo_at(e, "extractions", k, "validate_non_negative")
+        total = list(itertools.accumulate(es, initial=0.0))[-1]
+        margin = vp_finite_result((cap - total) - cost, "unit margin")
+        payoffs = [e * margin for e in es]
+        for x in payoffs:
+            vp_finite_result(x, "payoff")
+        return [f"v:{len(es)}"] + [f_tok(x) for x in payoffs]
+    if fn in ("commons_nash_equilibrium", "commons_social_optimum"):
+        pc, cap, cost = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
+        vk_commons(pc, cap, cost)
+        share = 1.0 + float(pc) if fn == "commons_nash_equilibrium" else 2.0 * float(pc)
+        return vk_filled(pc, (cap - cost) / share)
+    if fn == "repeated_game_discount":
+        return [f_tok(vk_discount(tok_f(ins[0]), tok_i(ins[1]) % TWO64, tok_f(ins[2])))]
+    if fn == "folk_theorem_threshold":
+        return [f"i:{int(vk_folk(*(tok_f(x) for x in ins)))}"]
+    return None
+
+
 def coordination_model(fn, ins):
     try:
+        part2 = vk_part2(fn, ins)
+        if part2 is not None:
+            return part2
         if fn in ("PublicGoodsGame::new", "PublicGoodsGame::validate"):
             pc, m, e = tok_i(ins[0]) % TWO64, tok_f(ins[1]), tok_f(ins[2])
             vk_game(pc, m, e)
