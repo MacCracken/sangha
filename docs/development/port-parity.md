@@ -2208,3 +2208,80 @@ The fuzz harness runs the three readers, with three new seeds.
 - coverage is 173 of 173 public functions;
 - surface parity, the ledgers (365 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 32. M5b part 2: trust propagation, completing trust and M5 (2026-12-03)
+
+This part ports `trust_propagation`. M5b is now whole (trust.rs, its 39 tests and its integration test), and with
+M5a so is M5.
+
+**The search** is 1.1.0's, transcribed:
+- the checks in its order: the agents (the larger named, as a usize), the shape, `max_hops` of 0, then the decay
+  (finite, then in (0, 1], so −0 is refused);
+- 1.0 when source and target are the same, after the checks;
+- a scan of every relation for a negative level (`signed`; −0 < 0 is false, so a −0 level leaves the network
+  unsigned);
+- then up to `max_hops` layers. Each scans the frontier's relations in insertion order: a target out of range is
+  refused when reached, and each candidate is `value · t · decay`, folded into its target's slot by max (and, when
+  signed, min), NaN ignored, with max(−0, +0) = +0. Each layer then commits in first-visit order: a node whose max
+  rises joins the next frontier, and so does one whose min falls, unless it is the same value as the max just pushed.
+  The search stops when a frontier is empty.
+- The result is the target's committed max, or 0.0 when it was never reached.
+
+**Scratch.** One pool block of 10n words holds the committed and layer pairs, a mark per node, `touched` and the
+frontier, refused as `SNG_ERR_OUT_OF_MEMORY` (ADR-005, ADR-008 amended). `touched` lists a node once per layer.
+1.1.0's lists it again after NaN-only visits, but every repeat finds an emptied slot and changes nothing, so the float
+operations and the frontier's order are 1.1.0's. gen.py keeps the repeats, validate.py doesn't, and both agree on the
+rows built to reach a node by NaN first.
+
+**Golden `trust`: +336 rows (1,467 in all)**, class B, both models in agreement:
+- 1.1.0's tests' networks: direct, two hops, no path, the hop limit, self, the four refusals, the best path, both
+  orders of the signed test, only distrust, the 161-agent layered network, and the integration test's chain;
+- the first 40 of `test_propagation_matches_brute_force_on_signed_graphs`'s xorshift networks, hops 1 to 4 (160 rows);
+- the benchmarks' 100-agent chain and dense signed 50;
+- each check's edges and order, the decay at the special values and either side of 1, and `max_hops` of 1 to 3, 2⁶³
+  and 2⁶⁴ − 1;
+- edited networks: a target out of range that the search reaches and one it doesn't, NaN levels (one reaching a node
+  before a value does in the same layer), ±∞ and `f64::MAX` levels, ±2 levels that grow to ±∞ over 3,000 hops;
+- signed zeros: +0 and −0 meeting at a node, a −0 level, subnormal decays;
+- 30 seeded signed networks of 2 to 12 agents, three queries each.
+
+The two models differ:
+- gen.py transcribes 1.1.0, `touched`'s repeats included;
+- validate.py holds each layer in a dict, so it lists a node once. It also compares every row it can enumerate
+  (finite levels in [−1, 1], at most 10⁵ walks) with the brute-force maximum over every walk of up to `max_hops`
+  relations: 256 rows, all exactly equal. The rounded product is monotone in its prefix, so pruning by max and min
+  loses nothing.
+
+All rows replay on four targets, bit for bit.
+
+**The accuracy report** measures each output against the exact best walk: the maximum of Π t · d^k over the walks of
+up to `max_hops` relations, in rationals, per walk length. Past 5,000 hops the walk lengths stop at 2n + 1, which is
+exact when every |t · d| ≤ 1 and the optimum is positive: a longer walk always has two cycles to cut. Networks with
+NaN or infinite levels are enumerated walk by walk. Every output is within 1.6 ulp, 254 of 305 correctly rounded:
+each relation rounds twice (roadmap).
+
+**Tests:** trust.rs's last 12 tests and `test_trust_chain_decay` (`tests/trust.tcyr`, 4,510 assertions; 378 of 425
+Rust tests in all). The brute-force test runs all 200 of its networks and also checks that the layers equal the walks
+exactly, not just within 10⁻¹². Its xorshift draws are reduced mod 3 and mod 21 as u64s; Cyrius's `%` is signed. The
+port's own tests cover:
+- each message in order, with a usize agent;
+- `max_hops` of 2⁶⁴ − 1;
+- an edited target reached and not reached;
+- +0 and −0 meeting at a node, a −0 level;
+- a node first reached by NaN;
+- a 20,000-agent network's 1.6 MB scratch refused, with nothing kept, then granted;
+- propagation in the soak, with the heap and the pool unmoved.
+
+**Twins** (‡, load 4, three pinned runs within 1 %):
+- `propagation_100_chain` takes 3.15 µs (Rust 890 ns, 3.5×);
+- `propagation_signed_50` takes 5.79 µs (1.17 µs, 4.9×).
+
+A lazy setup was measured and declined: −6 % on the chain, +2 % on the signed network.
+
+**Surface.** trust.rs's 19 public items are all mapped.
+
+**Gates:** all steps exit 0 in 377 s, at load 4, on the first run:
+- the nineteen test files pass on four targets, with one parity summary line on all four (60,506 ok, 25 accepted);
+- coverage is 174 of 174 public functions;
+- surface parity, the ledgers (378 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

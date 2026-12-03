@@ -69,10 +69,7 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {
-    # trust (M5b part 1 ported the types and the scalar models): trust propagation in part 2.
-    "trust::trust_propagation": "M5b part 2",
-}
+WAITING = {}
 
 
 def snake(camel):

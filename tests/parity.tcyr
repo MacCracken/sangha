@@ -2372,6 +2372,9 @@ fn _par_trust(fp, fl): i64 {
         if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
         store64(_par_jsb + 8, 0);
         rc = _par_got_jsb(sng_trust_network_to_json(&net, _par_jsb));
+    } elif (_par_eq(fp, fl, "trust_propagation") == 1) {
+        var tp, vp = sng_trust_propagation(&net, _par_in(at2), _par_in(at2 + 1), _par_in(at2 + 2), _par_f(at2 + 3), &e);
+        _par_got_result(tp, vp, &e);
     } elif (_par_eq(fp, fl, "reputation_aggregate") == 1) {
         var rs: SngReputationScore;
         c = sng_reputation_aggregate(&net, _par_in(at2), &rs, &e);

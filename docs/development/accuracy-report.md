@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**105 functions, 43,201 rows, 170,037 float outputs; 143,798 correctly rounded, 26,239 not.**
+**106 functions, 43,506 rows, 170,342 float outputs; 144,052 correctly rounded, 26,290 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -122,13 +122,14 @@ validate.py checks each of them against the Rust text.
 | `trust` | `ReputationScore::from_json` | A | the decimal the document spells | 4 | 4 | 4 | 0 | 0.000 | trust.tsv:636 |
 | `trust` | `trust_decay` | C | trust · e^(−rate·steps) (MPFR) | 178 | 178 | 114 | 0 | 49.768 | trust.tsv:801 |
 | `trust` | `betrayal_impact` | B | max(−1, t − s·\|t\|), exact | 260 | 260 | 214 | 0 | 6.080 | trust.tsv:1024 |
+| `trust` | `trust_propagation` | B | max over walks of ≤ h relations of Π t·d^k, exact; 1 for s = t, 0 for none | 305 | 305 | 254 | 4 | 1.592 | trust.tsv:1193 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-26,207 outputs, the 40 farthest first.
+26,258 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|

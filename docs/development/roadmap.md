@@ -92,6 +92,10 @@ decision rather than a bug fix:
     is NaN, `total > 0.0` is false, and the score falls back to "no trusters", discarding every other relation. A
     network read from JSON or built by `add_trust` can't hold one. Candidate: run `validate()` first, or return
     NaN.
+- The accuracy report (M5b part 2) finds `trust::trust_propagation` within 1.6 ulp of the exact best walk, with 254 of
+  305 outputs correctly rounded. Each relation rounds twice (value · t, then · decay), so a walk of k relations
+  carries 2k roundings. Candidate: none needed. Multiplying by the decay once per walk length, or carrying the
+  product exactly, would round once.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

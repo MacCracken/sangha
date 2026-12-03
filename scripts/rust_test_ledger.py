@@ -35,22 +35,7 @@ MILESTONE = {
     "contagion": "M6",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
-WAITING = {
-    # trust (M5b part 1 ported the types and the scalar models): the propagation's tests in part 2.
-    ("src/trust.rs", "test_propagation_direct"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_two_hops"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_no_path"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_hop_limit"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_self"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_invalid"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_keeps_best_path"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_signed_is_order_independent"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_layer_width_is_bounded"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_only_distrust_reachable_is_negative"): "M5b part 2",
-    ("src/trust.rs", "test_propagation_matches_brute_force_on_signed_graphs"): "M5b part 2",
-    ("src/trust.rs", "test_edited_trust_network_errors_instead_of_panicking"): "M5b part 2",
-    ("tests/integration.rs", "test_trust_chain_decay"): "M5b part 2",
-}
+WAITING = {}
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
 

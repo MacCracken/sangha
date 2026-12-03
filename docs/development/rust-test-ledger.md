@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 365 ported; 13 at M5b part 2, 47 at M6.
+**425 Rust tests:** 378 ported; 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -23,9 +23,9 @@
 | `src/network.rs` | 62 | 62 | 0 | — |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
-| `src/trust.rs` | 39 | 27 | 0 | 12 (M5b part 2) |
-| `tests/integration.rs` | 14 | 12 | 0 | 1 (M5b part 2), 1 (M6) |
-| **Total** | **425** | **365** | **0** | |
+| `src/trust.rs` | 39 | 39 | 0 | — |
+| `tests/integration.rs` | 14 | 13 | 0 | 1 (M6) |
+| **Total** | **425** | **378** | **0** | |
 
 ## Where each is ported
 
@@ -363,6 +363,18 @@
 | `src/trust.rs` `test_betrayal_half` | `tests/trust.tcyr` `test_betrayal_half` |
 | `src/trust.rs` `test_betrayal_invalid_severity` | `tests/trust.tcyr` `test_betrayal_invalid_severity` |
 | `src/trust.rs` `test_betrayal_zero_severity` | `tests/trust.tcyr` `test_betrayal_zero_severity` |
+| `src/trust.rs` `test_edited_trust_network_errors_instead_of_panicking` | `tests/trust.tcyr` `test_edited_trust_network_errors_instead_of_panicking` |
+| `src/trust.rs` `test_propagation_direct` | `tests/trust.tcyr` `test_propagation_direct` |
+| `src/trust.rs` `test_propagation_hop_limit` | `tests/trust.tcyr` `test_propagation_hop_limit` |
+| `src/trust.rs` `test_propagation_invalid` | `tests/trust.tcyr` `test_propagation_invalid` |
+| `src/trust.rs` `test_propagation_keeps_best_path` | `tests/trust.tcyr` `test_propagation_keeps_best_path` |
+| `src/trust.rs` `test_propagation_layer_width_is_bounded` | `tests/trust.tcyr` `test_propagation_layer_width_is_bounded` |
+| `src/trust.rs` `test_propagation_matches_brute_force_on_signed_graphs` | `tests/trust.tcyr` `test_propagation_matches_brute_force_on_signed_graphs` |
+| `src/trust.rs` `test_propagation_no_path` | `tests/trust.tcyr` `test_propagation_no_path` |
+| `src/trust.rs` `test_propagation_only_distrust_reachable_is_negative` | `tests/trust.tcyr` `test_propagation_only_distrust_reachable_is_negative` |
+| `src/trust.rs` `test_propagation_self` | `tests/trust.tcyr` `test_propagation_self` |
+| `src/trust.rs` `test_propagation_signed_is_order_independent` | `tests/trust.tcyr` `test_propagation_signed_is_order_independent` |
+| `src/trust.rs` `test_propagation_two_hops` | `tests/trust.tcyr` `test_propagation_two_hops` |
 | `src/trust.rs` `test_reputation_mixed` | `tests/trust.tcyr` `test_reputation_mixed` |
 | `src/trust.rs` `test_reputation_no_trusters` | `tests/trust.tcyr` `test_reputation_no_trusters` |
 | `src/trust.rs` `test_reputation_out_of_bounds` | `tests/trust.tcyr` `test_reputation_out_of_bounds` |
@@ -395,4 +407,5 @@
 | `tests/integration.rs` `test_shapley_symmetric_players_equal` | `tests/coalition.tcyr` `test_shapley_symmetric_players_equal` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |
 | `tests/integration.rs` `test_tragedy_of_commons_demonstrates_tragedy` | `tests/coordination.tcyr` `test_tragedy_of_commons_demonstrates_tragedy` |
+| `tests/integration.rs` `test_trust_chain_decay` | `tests/trust.tcyr` `test_trust_chain_decay` |
 | `tests/integration.rs` `test_watts_strogatz_regular_lattice_clustering` | `tests/network.tcyr` `test_watts_strogatz_regular_lattice_clustering` |

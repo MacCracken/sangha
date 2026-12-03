@@ -64,7 +64,10 @@ all"); ADR-004 records them.
 | M5a part 2 — coalition: the coalition structure | ✅ `SngCoalitionStructure` (1.1.0's `Vec<Vec<usize>>` as one block: a (start, length) table, then the members; `_new` from flat members and lengths, `_len`, `_coalition`, `_drop`, `_clone`, `_eq`, serde JSON), `sng_merge_coalitions`, `sng_split_coalition` (ADR-005 amended); `_sng_json_w_usizes` to `src/json.cyr`. Golden `coalition` +1,234 rows (A; both models), ok on four targets, 2 more accepted (row 5). coalition.rs's last 6 tests (`tests/coalition.tcyr`, 198 assertions) |
 | **M5a — Coalition** | ✅ **done 2026-12-03**: coalition.rs whole, its 32 tests and its integration test; 1,632 golden rows; two twins, 3.0× and 8.9× Rust |
 | M5b part 1 — trust: the types and the scalar models | ✅ `src/trust.cyr`: `SngTrustRelation` (validated, its validating JSON), `SngTrustNetwork` (the network's layout, directed: `_new`, `_add_trust` setting an existing relation in place, `_get_trust` with a found flag, `_validate`, `_relations`, `_drop`, `_clone`, `_eq`, its validating JSON), `SngReputationScore` (JSON), `sng_trust_decay` (class C, its correctly rounded `exp`), `sng_betrayal_impact`, `sng_reputation_aggregate` (a stepped walk, 750 → 540 ns) (ADR-005, ADR-007 amended); the adjacency's JSON writer and reader to `src/adjacency.cyr`, shared with the network. Golden `trust` 1,131 rows (A, B, C gated at 0 ulp; both models), ok on four targets, 4 accepted (row 5). 27 of trust.rs's tests (`tests/trust.tcyr`, 139 assertions). Findings: `trust_decay` 49.8 ulp from its rounded exponent, `betrayal_impact` 6.1 ulp from its cancellation, `reputation_aggregate` 0 for an edited network holding a NaN level (roadmap). M5b split in two: `trust_propagation` is part 2 |
-| M5b part 2–M7 | ⏳ next: M5b part 2 (`trust_propagation`), then M5's milestone-end review |
+| M5b part 2 — trust: propagation | ✅ `sng_trust_propagation`: 1.1.0's layered signed search, transcribed: the (max, min) per node per layer, its checks in order, an out-of-range target refused when reached; one pool block of 10n words, `touched` listing a node once per layer (1.1.0's repeats after NaN-only visits change nothing; ADR-005, ADR-008 amended). Golden `trust` +336 rows (B; both models, 256 also against a brute-force walk maximum), ok on four targets; within 1.6 ulp of the exact best walk. trust.rs's last 12 tests and the integration test (`tests/trust.tcyr`, 4,510 assertions). A lazy setup measured and declined (−6 % on the chain, +2 % on the signed network) |
+| **M5b — Trust** | ✅ **done 2026-12-03**: trust.rs whole, its 39 tests and its integration test; 1,467 golden rows; four twins, 3.5–8.6× Rust |
+| **M5 — Coalitions & trust** | ✅ **done 2026-12-03** (its milestone-end review next): coalition.rs and trust.rs whole, their 71 tests and 2 integration tests; 3,099 golden rows; six twins, 3.0–8.9× Rust |
+| M5's review–M7 | ⏳ next: M5's milestone-end review, then M6 (contagion) |
 
 ## Source
 
@@ -73,8 +76,8 @@ parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.
 and the total-order sort; `src/constants.cyr` (M0 part 2b) and `src/collective_data.cyr` (M4's review) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
 `src/coordination.cyr` ports coordination.rs whole: the public goods game and auctions (M4b part 1), the commons,
 the discount and the folk theorem (part 2). `src/coalition.cyr` ports coalition.rs whole: its game, Shapley value and
-core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports trust.rs's types and scalar models
-(M5b part 1). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports trust.rs whole: its types and scalar models
+(M5b part 1) and trust propagation (part 2). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
@@ -91,7 +94,7 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
 | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | ✅ M4a: the voting (part 1), the wisdom of crowds and the jury (part 2); all 45 tests and both integration tests |
 | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | ✅ M4b: the public goods game and the auctions (part 1), the commons, the discount and the folk theorem (part 2); all 60 tests and both integration tests |
 | `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | ✅ M5a: the game, the Shapley value and the core (part 1), the coalition structure (part 2); all 32 tests and the integration test |
-| `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` | 🟡 M5b part 1, the types and the scalar models (27 tests); part 2 `trust_propagation` (12, and 1 integration) |
+| `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` | ✅ M5b: the types and the scalar models (part 1), trust propagation (part 2); all 39 tests and the integration test |
 | `contagion.rs` | 348 | 11 | 46 | `src/contagion.cyr` | M6 |
 | **Total** | **2,595** (with `lib.rs`) | **98** | **411** (+ 14 integration, 1 doc) | | |
 
@@ -103,11 +106,11 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
   `tests/network.tcyr` (475), `tests/collective.tcyr` (269), `tests/coordination.tcyr` (695), `tests/coalition.tcyr`
-  (198), `tests/trust.tcyr` (139), carrying 365 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  (198), `tests/trust.tcyr` (4,510), carrying 378 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a, collective's three from M4a, coordination's five from
   M4b, coalition's four from M5a, trust's three from M5b part 1);
-  33 Rust twins of the 39 (1.3–15× Rust; M2's review at load 1.4–2.7: `find_nash_equilibria` 1.3×,
+  35 Rust twins of the 39 (1.3–15× Rust; M2's review at load 1.4–2.7: `find_nash_equilibria` 1.3×,
   `deffuant_interaction` 2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.3× at load 3.0–3.6,
   M3's review: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.8×, `betweenness_centrality_50` 3.5×,
   `clustering_coefficient` 4.3×; M4's eleven at its review, load 3.6–4.1: `borda_count_50v_5c` 3.9×, `condorcet_50v_10c`
@@ -115,20 +118,21 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   table; `public_goods_100` 4.5×, `auction_100` 2.9×, `tragedy_100` 2.0×,
   `folk_theorem` 2.2×, `repeated_discount` 15× and `repeated_discount_near_one` 9.7× with their correctly rounded
   `powi`, `ln_1p` and `exp_m1`; M5a part 1 at load 4: `shapley_value_10p` 3.0×, `is_core_stable_10p` 8.9×; M5b part 1 at load 5: `reputation_aggregate_100` 5.2×,
-  `trust_decay` 8.6× with its correctly rounded `exp`) and
+  `trust_decay` 8.6× with its correctly rounded `exp`; M5b part 2 at load 4: `propagation_100_chain` 3.5×,
+  `propagation_signed_50` 4.9×) and
   28 Cyrius-only benchmarks (the 20-player Shapley value from M5a part 1, (the IPD from M2b part 2; a network built, written and read as JSON, and
   its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 60,195 rows in 17 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
+- Golden corpus: 60,531 rows in 17 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
   `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477, `network` 3,892, `collective` 1,698, `coordination` 1,536, `coalition` 1,632, `trust` 1,131). The parity
-  harness (`tests/parity.tcyr`) replays them: 60,170 ok, 0 failed, 0 pending, 25 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
+  2,477, `network` 3,892, `collective` 1,698, `coordination` 1,536, `coalition` 1,632, `trust` 1,467). The parity
+  harness (`tests/parity.tcyr`) replays them: 60,506 ok, 0 failed, 0 pending, 25 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
   ignored member's depth, repeated key or lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`,
   aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 170,037 float outputs of
-  105 functions against their exact answers; 143,798 correctly rounded (every `game_theory` and `network` output among
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 170,342 float outputs of
+  106 functions against their exact answers; 144,052 correctly rounded (every `game_theory` and `network` output among
   them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
   population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
   trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and
@@ -137,8 +141,8 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   opinions an ulp apart); Gini's and Lorenz's sums (up to 18 ulp); `mean`'s overflow fallback (+∞ for three
   `f64::MAX`); the jury theorem's log-space sum (924 ulp at 101 jurors, 5.9·10⁵ at 5,000); the public goods payoffs
   (2.9 ulp); the commons' cancelling margin (110 ulp); the Shapley value's cancellation (247 ulp); `trust_decay`'s
-  rounded exponent (49.8 ulp); `betrayal_impact`'s cancellation (6.1 ulp); `reputation_aggregate`'s 0 for a NaN level
-  (not a gate).
+  rounded exponent (49.8 ulp); `betrayal_impact`'s cancellation (6.1 ulp); `reputation_aggregate`'s 0 for a NaN level;
+  `trust_propagation`'s two roundings a relation (1.6 ulp) (not a gate).
 - The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
   against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
   `scripts/oracle/crmath_tables.py` their 32 tables.

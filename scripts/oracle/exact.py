@@ -975,6 +975,74 @@ def t_betrayal(toks):
     return [max(t - sev * abs(t), Fraction(-1))]
 
 
+def t_mul(a, b):
+    """a · b over exact values and IEEE's infinities: undefined (NaN) for a NaN or ∞ · 0."""
+    if a == NAN or b == NAN:
+        return NAN
+    if isinstance(a, Fraction) and isinstance(b, Fraction):
+        return a * b
+    sa = 0 if a == 0 else (1 if a in (PINF,) or (isinstance(a, Fraction) and a > 0) else -1)
+    sb = 0 if b == 0 else (1 if b in (PINF,) or (isinstance(b, Fraction) and b > 0) else -1)
+    if sa == 0 or sb == 0:
+        return NAN
+    return PINF if sa * sb > 0 else NINF
+
+
+def t_propagation(toks):
+    """max over the walks of 1 to h relations from s to t of Π t_i · d^k, exact; 1 for s = t, 0 when no walk ends at
+    t. Per walk length, each node's greatest and least value (multiplying by a constant is monotone). Past 5,000 hops
+    the lengths stop at 2n + 1, which is exact when every |t·d| ≤ 1 and the optimum is positive (two cycles can always
+    be cut from a longer walk) or no walk is that long. A network with a NaN or infinite level is enumerated walk by
+    walk (an undefined walk, NaN or ∞ · 0, counts for nothing)."""
+    nc, lists, at = d_net(toks)
+    s, tg, hops = (int(toks[at + k][2:]) % 2 ** 64 for k in range(3))
+    d = t_f(toks[at + 3])
+    if s == tg:
+        return [Fraction(1)]
+    levels = [w for lst in lists for _, w in lst]
+    if any(is_nan(w) or abs(w) == float("inf") for w in levels):
+        if hops > 8:
+            raise SystemExit("exact: trust_propagation enumerates walks only to 8 hops")
+        found = []
+
+        def walk(v, left, val):
+            if left == 0:
+                return
+            for nb, w in lists[v]:
+                nv = t_mul(t_mul(val, ext(w)), Fraction(d))
+                if nb == tg and nv != NAN:
+                    found.append(nv)
+                if nb < nc:
+                    walk(nb, left - 1, nv)
+        walk(s, hops, Fraction(1))
+        if not found:
+            return [Fraction(0)]
+        if PINF in found:
+            return [PINF]
+        finite = [v for v in found if isinstance(v, Fraction)]
+        return [max(finite)] if finite else [NINF]
+    limit = hops if hops <= 5000 else 2 * nc + 1
+    hi, lo = {s: Fraction(1)}, {s: Fraction(1)}
+    best = None
+    k = 0
+    while hi and k < limit:
+        k += 1
+        nhi, nlo = {}, {}
+        for v in hi:
+            for nb, w in lists[v]:
+                q = Fraction(w) * Fraction(d)
+                for c in (hi[v] * q, lo[v] * q):
+                    nhi[nb] = max(nhi.get(nb, c), c)
+                    nlo[nb] = min(nlo.get(nb, c), c)
+        hi, lo = nhi, nlo
+        if tg in hi:
+            best = hi[tg] if best is None else max(best, hi[tg])
+    if hi and k < hops:
+        tight = all(abs(Fraction(w) * Fraction(d)) <= 1 for w in levels)
+        if not (tight and best is not None and best > 0):
+            raise SystemExit("exact: trust_propagation's walks past 2n + 1 hops are unbounded here")
+    return [best if best is not None else Fraction(0)]
+
 def t_network_doc(toks):
     v = d_json_tree(unquote(toks[0][2:]))
     rel = v["relations"] if isinstance(v, dict) else v[1]
@@ -1104,6 +1172,8 @@ def models(root):
                                            lambda a: t_doc_last(a, ["agent", "score"]))
     table["trust_decay"] = ("trust · e^(−rate·steps) (MPFR)", t_decay)
     table["betrayal_impact"] = ("max(−1, t − s·|t|), exact", t_betrayal)
+    table["trust_propagation"] = ("max over walks of ≤ h relations of Π t·d^k, exact; 1 for s = t, 0 for none",
+                                  t_propagation)
     table["reputation_aggregate"] = ("Σ t·|t| / Σ |t| over the relations to it, 0 for none, exact", t_reputation)
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",

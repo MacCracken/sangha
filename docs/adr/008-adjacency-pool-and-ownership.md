@@ -237,3 +237,21 @@ adjacency's interface would change.
 The review also soaked every path query: 10² rounds of clustering, the mean clustering, a shortest path, the mean
 path length and betweenness on a 120-node network with hubs past 64 neighbours. They moved neither the bump heap, the
 freelist's arena, the live blocks nor the pool (`tests/network.tcyr`).
+
+## Amendment, 2026-12-03 (M5b part 2): trust propagation's scratch, bounded by n
+
+1.1.0's `trust_propagation` allocates `best` and `layer` (n (max, min) pairs each) and grows two `Vec`s as it goes:
+`touched` and the frontier. The port claims one pool block of 10n words instead, refused as
+`SNG_ERR_OUT_OF_MEMORY` (a size past 2⁶³ through the checked multiply):
+- `best` and `layer`, 2n words each;
+- a mark per node, n words;
+- `touched`, n words;
+- the frontier, 4n words, (node, value) pairs.
+
+The frontier is bounded because each node pushes at most two entries per layer (its new max, and in a signed
+network its new min). `touched` is bounded because the port lists a node once per layer, at its first visit.
+1.1.0 pushes a node again whenever the scan finds its slot unseen, which happens only after every candidate so far
+was NaN (max and min ignore NaN). The commit empties the slot at the node's first entry, and every later entry finds
+it unseen and changes nothing. So the frontier is the same in the same order, and every floating-point operation is
+1.1.0's. gen.py keeps 1.1.0's repeated entries, validate.py lists each node once, and the two agree on every row,
+the networks that reach a node by NaN first among them.

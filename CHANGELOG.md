@@ -442,6 +442,31 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     port with it in part 2. The fuzz harness runs the three new readers.
   - The Rust twins at load 5: `reputation_aggregate_100` 559 ns (Rust 108 ns) and `trust_decay` 67 ns (7.77 ns),
     most of it the correctly rounded `exp`.
+- M5b part 2, completing `trust`: `sng_trust_propagation`, 1.1.0's layered signed search, transcribed.
+  - Each layer keeps every node's (max, min) decayed path value. A node joins the next frontier only when its
+    committed max rises (or, in a signed network, its min falls), so the result is the best walk's and doesn't
+    depend on the order of the relations.
+  - The checks run in 1.1.0's order: the agents, the shape, `max_hops`, then the decay. A relation's target out of
+    range is refused when the search reaches it.
+  - The scratch is one pool block of 10n words, refused as out of memory (ADR-005, ADR-008 amended). `touched`
+    lists a node once per layer, where 1.1.0 lists it again after NaN-only visits; those repeats change nothing,
+    so the port does the same floating-point operations in the same order.
+  - Golden `trust` gains 336 rows (1,467 in all), agreed by both models, and replays on four targets. They cover:
+    - 1.1.0's tests' and benchmarks' networks, the integration test's chain, and the first 40 of its xorshift
+      networks at hops 1 to 4;
+    - each check's edges and order, and `max_hops` of 2⁶³ and 2⁶⁴ − 1;
+    - edited networks: a target out of range reached or not, NaN and infinite levels, levels of ±2 that grow to ±∞
+      over 3,000 hops, and a node reached first by NaN;
+    - signed zeros;
+    - 30 seeded signed networks.
+
+    validate.py also compares 256 of the rows with a brute-force maximum over every walk, and every one agrees
+    exactly. The accuracy report puts every output within 1.6 ulp of the exact best walk.
+  - trust.rs's last 12 tests and the integration test `test_trust_chain_decay` are ported (378 of 425 in all), with
+    the port's own: the messages and their order, `max_hops` as a usize, signed zeros, a node first reached by NaN,
+    a refused scratch, and propagation in the soak.
+  - The Rust twins at load 4: `propagation_100_chain` 3.15 µs (Rust 890 ns) and `propagation_signed_50` 5.79 µs
+    (1.17 µs).
 
 ### Changed
 

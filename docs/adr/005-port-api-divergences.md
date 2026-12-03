@@ -354,3 +354,10 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   list can't grow.
 - **Shape.** `add_trust` sets an existing relation in place (1.1.0's fix of 1.0's duplicate). `reputation_aggregate`
   runs no shape check, as in 1.1.0: every list the network holds is read.
+
+**Amended 2026-12-03 (M5b part 2): trust propagation.**
+- **Row 5.** `max_hops` is a usize's bits. Only 0 is refused, and any other word runs until the frontier empties,
+  2⁶⁴ − 1 hops included. A relation's target out of range that the search reaches is refused as `agent index {} out of
+  bounds for {} agents`, the target printed unsigned.
+- **Row 6.** The search's scratch (10n words, ADR-008 amended) is one pool claim. Where 1.1.0's `vec!` would panic,
+  the port returns `SNG_ERR_OUT_OF_MEMORY`.

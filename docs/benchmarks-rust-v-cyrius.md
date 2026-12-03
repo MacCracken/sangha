@@ -98,6 +98,12 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
     - `trust_decay` is mostly its correctly rounded `exp` (46 ns, ADR-006), against glibc's few nanoseconds.
     - The first scratch run timed the aggregate at 1.41 µs and the decay at 99 ns, both cold: each was the first
       thing its binary timed. Warmed by 3·10⁶ decays first, they settle as recorded.
+  - ‡ The propagation twins (M5b part 2, 2026-12-03): the lowest of three pinned runs at load 4, all three within 1 %.
+    - `propagation_100_chain` runs 50 layers of one node and one relation. Each call first fills 5n words (the
+      committed and layer pairs, the marks), which is much of its time at n = 100.
+    - `propagation_signed_50` visits about 280 relations over its 4 layers, about 20 ns each against Rust's 4.
+    - A lazy setup (a state word per node, so the slots are written at first visit and only n words are filled up
+      front) measured −6 % on the chain and +2 % on the signed network, interleaved at load 4.5. It was declined.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -137,8 +143,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `contagion/sis_step` | 9.23 ns | A | — | — |
 | `contagion/mood_propagation_100` | 439 ns | A | — | — |
 | `contagion/contagion_threshold_ws_200` | 96.4 µs | A | — | — |
-| `trust/propagation_100_chain` | 890 ns | A | — | — |
-| `trust/propagation_signed_50` | 1.17 µs | A | — | — |
+| `trust/propagation_100_chain` | 890 ns | A | 3.15 µs ‡ | 3.5× |
+| `trust/propagation_signed_50` | 1.17 µs | A | 5.79 µs ‡ | 4.9× |
 | `trust/reputation_aggregate_100` | 108 ns | A | 559 ns † | 5.2× |
 | `trust/trust_decay` | 7.77 ns | A | 67 ns † | 8.6× |
 

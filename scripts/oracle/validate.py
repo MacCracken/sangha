@@ -2558,6 +2558,77 @@ def vt_doc(nc, lists):
     return '{"agent_count":' + str(nc) + ',"relations":[' + inner + "]}"
 
 
+def vt_walk_max(lists, source, target, hops, decay):
+    """The greatest rounded walk product over every walk of 1 to hops relations (val · t · decay per step, in walk
+    order), 0.0 when none ends at target: test_propagation_matches_brute_force_on_signed_graphs's reference, which the
+    layered search must equal (the rounded product is monotone in its prefix, so pruning by max and min loses
+    nothing)."""
+    found = []
+
+    def walk(v, left, val):
+        if left == 0:
+            return
+        for nb, w in lists[v]:
+            nv = val * w * decay
+            if nb == target:
+                found.append(nv)
+            walk(nb, left - 1, nv)
+    walk(source, hops, 1.0)
+    return max(found) if found else 0.0
+
+
+def vt_propagation(nc, lists, source, target, hops, decay):
+    """trust_propagation, written apart from gen.py: each layer a dict from node to its [max, min] in first-visit
+    order (so a node visited twice is listed once, as the port lists it), the committed pairs a dict too."""
+    vt_pair(nc, lists, source, target)
+    if hops == 0:
+        vc_fail("max_hops must be > 0")
+    vp_check(decay, "decay", "validate_finite")
+    if not (decay > 0.0 and decay <= 1.0):
+        vc_fail(fill(ERR_FORMS["must"], name="decay", requirement="in (0, 1]", value=display_f64(decay)))
+    if source == target:
+        return 1.0
+    signed = False
+    for lst in lists:
+        signed = signed or any(w < 0.0 for _, w in lst)
+    committed = {source: [1.0, 1.0]}
+    frontier = [(source, 1.0)]
+    done = 0
+    while frontier and done != hops:
+        done += 1
+        reached = {}
+        for node, value in frontier:
+            for nb, w in lists[node]:
+                if not nb < nc:
+                    vc_fail(f"agent index {nb} out of bounds for {nc} agents")
+                cand = value * w * decay
+                pair = reached.setdefault(nb, [-math.inf, math.inf])
+                pair[0] = r_max(pair[0], cand)
+                if signed:
+                    pair[1] = r_min(pair[1], cand)
+        frontier = []
+        for v, (hi, lo) in reached.items():
+            old = committed.get(v, [-math.inf, math.inf])
+            up = hi > old[0]
+            down = signed and lo < old[1]
+            if up:
+                old[0] = hi
+                frontier.append((v, hi))
+            if down:
+                old[1] = lo
+                if not (up and lo == hi):
+                    frontier.append((v, lo))
+            committed[v] = old
+    best = committed.get(target, [-math.inf])[0]
+    out = 0.0 if best == -math.inf else best
+    small = all(math.isfinite(w) and -1.0 <= w <= 1.0 for lst in lists for _, w in lst)
+    width = max((len(lst) for lst in lists), default=0)
+    if small and 0 < hops <= 12 and width ** hops <= 100000:
+        slow = vt_walk_max(lists, source, target, hops, decay)
+        if slow != out:
+            raise SystemExit(f"validate: trust_propagation's layers give {out!r}, its walks {slow!r}")
+    return out
+
 def trust_model(fn, ins):
     try:
         if fn == "TrustRelation::new":
@@ -2639,7 +2710,7 @@ def trust_model(fn, ins):
                 vt_text('"severity must be in [0, 1], got {severity}"')
                 vc_fail(fill(ERR_FORMS["must"], name="severity", requirement="in [0, 1]", value=display_f64(sev)))
             return [f_tok(r_max(cur - sev * abs(cur), -1.0))]
-        if not fn.startswith("TrustNetwork::") and fn != "reputation_aggregate":
+        if not fn.startswith("TrustNetwork::") and fn not in ("reputation_aggregate", "trust_propagation"):
             return None
         nc, lists, at = vn_read(ins, 0)
         if fn == "TrustNetwork::validate":
@@ -2652,6 +2723,9 @@ def trust_model(fn, ins):
             vt_pair(nc, lists, a, b)
             found = [w for x, w in lists[a] if x == b]
             return ["n:"] if not found else [f_tok(found[0])]
+        if fn == "trust_propagation":
+            src, tg, hops = (tok_i(ins[at + k]) % TWO64 for k in range(3))
+            return [f_tok(vt_propagation(nc, lists, src, tg, hops, tok_f(ins[at + 3])))]
         if fn == "reputation_aggregate":
             target = tok_i(ins[at]) % TWO64
             if not target < nc:

@@ -1,7 +1,7 @@
-# trust.tcyr — rust-old/src/trust.rs's unit tests for what M5b part 1 ports (the trust relation, the trust network,
-# decay, betrayal, reputation, their types' JSON), each naming the Rust test it carries; the propagation's tests port in
-# part 2. Then the port's own: the messages and their order, a usize's bits, the found flag, edited networks, the JSON
-# forms, null pointers, refused allocations and a soak.
+# trust.tcyr — rust-old/src/trust.rs's unit tests (the trust relation, the trust network, decay, betrayal, reputation,
+# their types' JSON: M5b part 1; trust propagation: part 2) and tests/integration.rs's trust chain, each naming the Rust
+# test it carries. Then the port's own: the messages and their order, a usize's bits, the found flag, edited networks,
+# the JSON forms, null pointers, refused allocations and a soak.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -55,6 +55,47 @@ fn tc_f(t, v): f64 {
     var x: f64 = 0x7FF8000000000000;
     if (is_ok(t) == 1) { x = v; }
     return x;
+}
+
+# propagation's value, asserting it is Ok.
+fn tc_prop(net: *SngTrustNetwork, s, t, hops, d: f64): f64 {
+    var tp, vp = sng_trust_propagation(net, s, t, hops, d);
+    return tc_f(tp, vp);
+}
+
+# x mod m for x read as a u64 (Rust's `%` on the test's draws), m > 0: Cyrius's `%` is signed.
+fn tc_umod(x, m): i64 {
+    var h = (x >> 1) % m;
+    return (2 * h + (x & 1)) % m;
+}
+
+# 1.1.0's test helper `brute_force`'s walk: every walk of up to left relations from v, *best raised by each that
+# ends at t.
+fn tc_walk(net: *SngTrustNetwork, v, t, left, val: f64, d: f64, best): i64 {
+    if (left == 0) { return 0; }
+    var adj = sng_trust_network_relations(net);
+    var tl, len = sng_adjacency_len(adj, v);
+    var j = 0;
+    while (j < len) {
+        var c, nb, w = sng_adjacency_entry(adj, v, j);
+        var wf: f64 = w;
+        var vw: f64 = val * wf;
+        var nv: f64 = vw * d;
+        var b: f64 = load64(best);
+        if (nb == t && nv > b) { store64(best, load64(&nv)); }
+        tc_walk(net, nb, t, left - 1, nv, d, best);
+        j = j + 1;
+    }
+    return 0;
+}
+
+# 1.1.0's test helper `brute_force`: the exhaustive max over all walks of 1 to hops relations, 0 when none ends at t.
+fn tc_brute_force(net: *SngTrustNetwork, s, t, hops, d: f64): f64 {
+    var best: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_0;
+    tc_walk(net, s, t, hops, 1.0, d, &best);
+    var ninf: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_0;
+    if (best == ninf) { return 0.0; }
+    return best;
 }
 
 # rust src/trust.rs: test_trust_relation_valid
@@ -380,6 +421,270 @@ fn test_trust_relation_deserialize_rejects_invalid() {
     return 0;
 }
 
+# rust src/trust.rs: test_propagation_direct
+fn test_propagation_direct() {
+    test_group("propagation_direct");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.8);
+    var t: f64 = tc_prop(&net, 0, 1, 3, 0.9);
+    assert(tc_near(t, 0.72, 0.0000000001) == 1, "0.8 · 0.9");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_two_hops
+fn test_propagation_two_hops() {
+    test_group("propagation_two_hops");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.8);
+    tc_add(&net, 1, 2, 0.8);
+    var t: f64 = tc_prop(&net, 0, 2, 3, 1.0);
+    assert(tc_near(t, 0.64, 0.0000000001) == 1, "0.8 · 0.8");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_no_path
+fn test_propagation_no_path() {
+    test_group("propagation_no_path");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var t: f64 = tc_prop(&net, 0, 2, 5, 0.9);
+    assert(tc_near(t, 0.0, 0.0000000001) == 1, "no path");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_hop_limit
+fn test_propagation_hop_limit() {
+    test_group("propagation_hop_limit");
+    var net: SngTrustNetwork;
+    tc_net(&net, 4);
+    tc_add(&net, 0, 1, 0.8);
+    tc_add(&net, 1, 2, 0.8);
+    tc_add(&net, 2, 3, 0.8);
+    var t: f64 = tc_prop(&net, 0, 3, 2, 0.9);
+    assert(tc_near(t, 0.0, 0.0000000001) == 1, "3 hops away, 2 allowed");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_self
+fn test_propagation_self() {
+    test_group("propagation_self");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var t: f64 = tc_prop(&net, 1, 1, 3, 0.9);
+    assert(tc_near(t, 1.0, 0.0000000001) == 1, "self-trust");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_invalid
+fn test_propagation_invalid() {
+    test_group("propagation_invalid");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var t1, v1 = sng_trust_propagation(&net, 0, 5, 3, 0.9);
+    assert(is_err_result(t1) == 1, "out of bounds");
+    var t2, v2 = sng_trust_propagation(&net, 0, 1, 0, 0.9);
+    assert(is_err_result(t2) == 1, "max_hops = 0");
+    var t3, v3 = sng_trust_propagation(&net, 0, 1, 3, 0.0);
+    assert(is_err_result(t3) == 1, "decay = 0");
+    var t4, v4 = sng_trust_propagation(&net, 0, 1, 3, 1.5);
+    assert(is_err_result(t4) == 1, "decay > 1");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_keeps_best_path
+fn test_propagation_keeps_best_path() {
+    test_group("propagation_keeps_best_path");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 2, 0.1);
+    tc_add(&net, 0, 1, 0.9);
+    tc_add(&net, 1, 2, 0.9);
+    var t: f64 = tc_prop(&net, 0, 2, 3, 0.9);
+    var want: f64 = 0.9 * 0.9;
+    var want2: f64 = want * 0.81;
+    assert(tc_near(t, want2, 0.000000000000001) == 1, "the strong two-hop path over the weak edge");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_signed_is_order_independent
+fn test_propagation_signed_is_order_independent() {
+    test_group("propagation_signed_is_order_independent");
+    var d: f64 = 0.9;
+    var d2: f64 = d * d;
+    var d3: f64 = d2 * d;
+    var want: f64 = d3 * 0.9;
+    var order = 0;
+    while (order < 2) {
+        var first = 1;
+        var second = 2;
+        if (order == 1) {
+            first = 2;
+            second = 1;
+        }
+        var net: SngTrustNetwork;
+        tc_net(&net, 5);
+        tc_add(&net, 0, first, 1.0);
+        tc_add(&net, 0, second, 1.0);
+        tc_add(&net, 1, 3, 0.1);
+        tc_add(&net, 2, 3, -0.9);
+        tc_add(&net, 3, 4, -1.0);
+        var t: f64 = tc_prop(&net, 0, 4, 5, d);
+        assert(tc_near(t, want, 0.000000000000001) == 1, "1 · (-0.9) · (-1) · d³, either order");
+        sng_trust_network_drop(&net);
+        order = order + 1;
+    }
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_layer_width_is_bounded
+fn test_propagation_layer_width_is_bounded() {
+    test_group("propagation_layer_width_is_bounded");
+    var levels = 20;
+    var width = 8;
+    var n = levels * width + 1;
+    var net: SngTrustNetwork;
+    tc_net(&net, n);
+    var l = 0;
+    while (l < levels - 1) {
+        var a = 0;
+        while (a < width) {
+            var b = 0;
+            while (b < width) {
+                var w: f64 = -0.9;
+                if ((a + b + l) % 3 != 0) {
+                    var fb: f64 = f64_from(b);
+                    var step: f64 = 0.05 * fb;
+                    w = 0.5 + step;
+                }
+                tc_add(&net, l * width + a, (l + 1) * width + b, w);
+                b = b + 1;
+            }
+            a = a + 1;
+        }
+        l = l + 1;
+    }
+    var k = 0;
+    while (k < width) {
+        tc_add(&net, n - 1, k, 1.0);
+        k = k + 1;
+    }
+    var t: f64 = tc_prop(&net, n - 1, n - 2, levels + 1, 0.95);
+    var tz: f64 = t - t;
+    assert(tz == 0.0, "finite");
+    var small: f64 = tc_prop(&net, n - 1, 3 * width + 2, 4, 0.95);
+    var slow: f64 = tc_brute_force(&net, n - 1, 3 * width + 2, 4, 0.95);
+    assert(tc_near(small, slow, 0.000000000001) == 1, "the brute force on the smaller query");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_only_distrust_reachable_is_negative
+fn test_propagation_only_distrust_reachable_is_negative() {
+    test_group("propagation_only_distrust_reachable_is_negative");
+    var net: SngTrustNetwork;
+    tc_net(&net, 2);
+    tc_add(&net, 0, 1, -0.6);
+    var t: f64 = tc_prop(&net, 0, 1, 3, 0.5);
+    assert(tc_near(t, -0.3, 0.000000000000001) == 1, "-0.6 · 0.5");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_propagation_matches_brute_force_on_signed_graphs
+fn test_propagation_matches_brute_force_on_signed_graphs() {
+    test_group("propagation_matches_brute_force_on_signed_graphs");
+    var x = 0x2545F4914F6CDD1D;
+    var ok = 1;
+    var exact = 1;
+    var g = 0;
+    while (g < 200) {
+        var net: SngTrustNetwork;
+        tc_net(&net, 6);
+        var a = 0;
+        while (a < 6) {
+            var b = 0;
+            while (b < 6) {
+                if (a != b) {
+                    x = x ^ (x << 13);
+                    x = x ^ (x >> 7);
+                    x = x ^ (x << 17);
+                    if (tc_umod(x, 3) == 0) {
+                        x = x ^ (x << 13);
+                        x = x ^ (x >> 7);
+                        x = x ^ (x << 17);
+                        var r: f64 = f64_from(tc_umod(x, 21));
+                        var q: f64 = r / 10.0;
+                        var level: f64 = q - 1.0;
+                        tc_add(&net, a, b, level);
+                    }
+                }
+                b = b + 1;
+            }
+            a = a + 1;
+        }
+        var hops = 1;
+        while (hops <= 4) {
+            var fast: f64 = tc_prop(&net, 0, 5, hops, 0.8);
+            var slow: f64 = tc_brute_force(&net, 0, 5, hops, 0.8);
+            if (tc_near(fast, slow, 0.000000000001) == 0) { ok = 0; }
+            if (fast != slow) { exact = 0; }
+            hops = hops + 1;
+        }
+        sng_trust_network_drop(&net);
+        g = g + 1;
+    }
+    assert(ok == 1, "the layers match the walks on 200 signed networks, hops 1 to 4");
+    assert(exact == 1, "exactly: the rounded product is monotone in its prefix");
+    return 0;
+}
+
+# rust src/trust.rs: test_edited_trust_network_errors_instead_of_panicking
+fn test_edited_trust_network_errors_instead_of_panicking() {
+    test_group("edited_trust_network_errors_instead_of_panicking");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.5);
+    assert_eq(sng_adjacency_push(sng_trust_network_relations(&net), 1, 9, 0.5), SNG_ERR_NONE, "relations[1] gains 9");
+    var t1, v1 = sng_trust_propagation(&net, 0, 2, 3, 0.9);
+    assert(is_err_result(t1) == 1, "the search reaches 9");
+    sng_trust_network_drop(&net);
+    var short: SngTrustNetwork;
+    tc_net(&short, 3);
+    short.relations.n = 2;
+    var t2, v2 = sng_trust_network_get_trust(&short, 2, 0, 0);
+    assert(is_err_result(t2) == 1, "get_trust");
+    assert(sng_trust_network_add_trust(&short, 2, 0, 0.5) != SNG_ERR_NONE, "add_trust");
+    var t3, v3 = sng_trust_propagation(&short, 0, 2, 3, 0.9);
+    assert(is_err_result(t3) == 1, "propagation");
+    short.relations.n = 3;
+    sng_trust_network_drop(&short);
+    return 0;
+}
+
+# rust tests/integration.rs: test_trust_chain_decay
+fn test_trust_chain_decay() {
+    test_group("trust_chain_decay");
+    var net: SngTrustNetwork;
+    tc_net(&net, 4);
+    tc_add(&net, 0, 1, 0.9);
+    tc_add(&net, 1, 2, 0.9);
+    tc_add(&net, 2, 3, 0.9);
+    var direct: f64 = tc_prop(&net, 0, 1, 5, 0.9);
+    var indirect: f64 = tc_prop(&net, 0, 3, 5, 0.9);
+    assert(direct > indirect, "trust decays over hops");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
 # The port's own: 1.1.0's messages, their order, a usize's bits (ADR-005 row 5) and edited networks.
 fn test_messages() {
     test_group("messages");
@@ -441,6 +746,93 @@ fn test_messages() {
       "its range");
     t2, v2 = sng_betrayal_impact(-0.0, 0.5);
     assert(is_ok(t2) == 1 && v2 == 0x8000000000000000, "-0 - 0.5 · |-0| = -0, which max(·, -1) keeps");
+    return 0;
+}
+
+# The port's own: trust_propagation's messages in 1.1.0's order, an edited target reached or not, a usize max_hops,
+# signed zeros, a node first reached by a NaN, and a refused scratch.
+fn test_propagation_own() {
+    test_group("propagation_own");
+    var e: SngError;
+    var nan: f64 = 0x7FF8000000000000;
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.5);
+    tc_add(&net, 1, 2, -0.5);
+    var t, v = sng_trust_propagation(&net, 0, 0 - 1, 0, nan, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: agent index 18446744073709551615 out of bounds for 3 agents") == 1,
+      "the larger agent, unsigned, first");
+    net.relations.n = 2;
+    t, v = sng_trust_propagation(&net, 0, 1, 0, nan, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: relations length 2 != agent_count 3") == 1,
+      "then the shape");
+    net.relations.n = 3;
+    t, v = sng_trust_propagation(&net, 0, 1, 0, nan, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: max_hops must be > 0") == 1, "then max_hops");
+    t, v = sng_trust_propagation(&net, 2, 2, 3, nan, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: decay must be finite, got NaN") == 1,
+      "then the decay, before the self case");
+    t, v = sng_trust_propagation(&net, 0, 2, 3, -0.0, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: decay must be in (0, 1], got -0") == 1,
+      "its range, -0 refused");
+    t, v = sng_trust_propagation(0, 0, 2, 3, 0.5, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: sng_trust_propagation needs a network") == 1,
+      "a null network");
+    var all: f64 = tc_prop(&net, 0, 2, 0 - 1, 1.0);
+    assert(all == -0.25, "max_hops as a usize: 2⁶⁴ - 1 hops, ended when the frontier empties");
+    store64(load64(net.relations.table + 24), 9);
+    t, v = sng_trust_propagation(&net, 0, 2, 3, 0.9, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: agent index 9 out of bounds for 3 agents") == 1,
+      "an edited target the search reaches");
+    var near: f64 = tc_prop(&net, 0, 1, 1, 0.9);
+    assert(near == 0.45, "one it doesn't");
+    sng_trust_network_drop(&net);
+    var z: SngTrustNetwork;
+    tc_net(&z, 4);
+    tc_add(&z, 0, 1, 0.5);
+    tc_add(&z, 0, 2, -0.5);
+    tc_add(&z, 1, 3, 0.0);
+    tc_add(&z, 2, 3, 0.0);
+    var pz: f64 = tc_prop(&z, 0, 3, 3, 0.9);
+    assert(pz == 0.0 && load64(&pz) == 0, "+0 and -0 reach 3 together: max(-0, +0) = +0");
+    sng_trust_network_drop(&z);
+    tc_net(&z, 3);
+    tc_add(&z, 0, 1, -0.0);
+    tc_add(&z, 1, 2, 0.5);
+    pz = tc_prop(&z, 0, 2, 3, 0.9);
+    assert(load64(&pz) == 0x8000000000000000, "a -0 level (unsigned: -0 < 0 is false) gives -0");
+    sng_trust_network_drop(&z);
+    tc_net(&z, 4);
+    tc_add(&z, 0, 1, 1.0);
+    tc_add(&z, 0, 2, 1.0);
+    tc_add(&z, 1, 3, 0.25);
+    tc_add(&z, 2, 3, 0.5);
+    var nan_edge: f64 = 0x7FF8000000000000;
+    store64(load64(z.relations.table + 24) + 8, load64(&nan_edge));
+    pz = tc_prop(&z, 0, 3, 3, 1.0);
+    assert(pz == 0.5, "3 reached first by a NaN, then by 0.5 in the same layer: the NaN changes nothing");
+    sng_trust_network_drop(&z);
+    var big: SngTrustNetwork;
+    tc_net(&big, 20000);
+    tc_add(&big, 0, 1, 0.5);
+    var refused = 0;
+    var granted = 0;
+    var j = 0;
+    while (j < 3 && granted == 0) {
+        var live = _sng_alloc_live_blocks();
+        _sng_alloc_fail_after(j);
+        var tb, vb = sng_trust_propagation(&big, 0, 1, 2, 0.5, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (is_err_result(tb) == 1 && vb == SNG_ERR_OUT_OF_MEMORY && _sng_alloc_live_blocks() == live) {
+            refused = refused + 1;
+        }
+        if (is_ok(tb) == 1 && vb == 0x3FD0000000000000) { granted = 1; }
+        if (_sng_scratch_claimed() != 0) { refused = 0 - 9; }
+        j = j + 1;
+    }
+    assert(refused == 1 && granted == 1, "its 1.6 MB scratch refused, nothing kept, then granted");
+    sng_trust_network_drop(&big);
     return 0;
 }
 
@@ -555,6 +947,7 @@ fn test_allocations_and_soak() {
     var live2 = 0;
     var held = 0;
     var same = 1;
+    var prop = 0;
     while (round < 1000) {
         if (round == 0) {
             bump = alloc_used();
@@ -568,10 +961,13 @@ fn test_allocations_and_soak() {
         code2 = code2 + sng_reputation_aggregate(&base, 1, &rs);
         var t2, v2 = sng_trust_decay(0.8, 10.0, 0.1);
         var t3, v3 = sng_betrayal_impact(-0.5, 0.5);
+        var t4, v4 = sng_trust_propagation(&base, 2, 1, 4, 0.9);
+        if (round <= 0) { prop = v4; }
         store64(sb + 8, 0);
         code2 = code2 + sng_trust_network_to_json(&base, sb);
         code2 = code2 + sng_trust_network_from_json(load64(sb), load64(sb + 8), &back);
-        if (code2 != 0 || v != 1 || lv != 0.25 || rs.score != 0.25 || is_ok(t2) + is_ok(t3) != 2 ||
+        if (code2 != 0 || v != 1 || lv != 0.25 || rs.score != 0.25 || is_ok(t2) + is_ok(t3) + is_ok(t4) != 3 ||
+          v4 != prop ||
           sng_trust_network_eq(&base, &back) != 1) {
             same = 0;
         }
@@ -615,7 +1011,21 @@ fn main() {
     test_add_trust_updates_existing_relation();
     test_betrayal_deepens_distrust();
     test_trust_relation_deserialize_rejects_invalid();
+    test_propagation_direct();
+    test_propagation_two_hops();
+    test_propagation_no_path();
+    test_propagation_hop_limit();
+    test_propagation_self();
+    test_propagation_invalid();
+    test_propagation_keeps_best_path();
+    test_propagation_signed_is_order_independent();
+    test_propagation_layer_width_is_bounded();
+    test_propagation_only_distrust_reachable_is_negative();
+    test_propagation_matches_brute_force_on_signed_graphs();
+    test_edited_trust_network_errors_instead_of_panicking();
+    test_trust_chain_decay();
     test_messages();
+    test_propagation_own();
     test_json_forms_and_copies();
     test_allocations_and_soak();
     return assert_summary();

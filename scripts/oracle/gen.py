@@ -4438,6 +4438,27 @@ TRUST_SNIPPETS = (
 )
 
 
+# trust_propagation (M5b part 2), pinned whole but its comments: the checks, the signed scan, the layers.
+TRUST_PROP_SNIPPETS = (
+    'network.check_pair(source, target)?; if max_hops == 0 { return Err(SanghaError::ComputationError("max_hops must '
+    'be > 0".into())); } validate_finite(decay, "decay")?; if !(0.0..=1.0).contains(&decay) || decay == 0.0 { return '
+    'Err(SanghaError::ComputationError(format!( "decay must be in (0, 1], got {decay}" ))); } if source == target { '
+    'return Ok(1.0); } let n = network.agent_count;',
+    "let signed = network.relations.iter().flatten().any(|&(_, t)| t < 0.0);",
+    "const UNSEEN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY); let mut best = vec![UNSEEN; n]; best[source] = "
+    "(1.0, 1.0);",
+    "let mut layer = vec![UNSEEN; n]; let mut touched: Vec<usize> = Vec::new();",
+    "let mut frontier: Vec<(usize, f64)> = vec![(source, 1.0)]; for _ in 0..max_hops { for &(node, value) in "
+    "&frontier { for &(neighbor, edge_trust) in &network.relations[node] { let slot = layer .get_mut(neighbor) "
+    ".ok_or_else(|| agent_out_of_bounds(neighbor, n))?; if *slot == UNSEEN { touched.push(neighbor); } let candidate "
+    "= value * edge_trust * decay; slot.0 = slot.0.max(candidate); if signed { slot.1 = slot.1.min(candidate); } } }",
+    "frontier.clear(); for &v in &touched { let (hi, lo) = core::mem::replace(&mut layer[v], UNSEEN); let committed = "
+    "&mut best[v]; let raises_max = hi > committed.0; let lowers_min = signed && lo < committed.1; if raises_max { "
+    "committed.0 = hi; frontier.push((v, hi)); } if lowers_min { committed.1 = lo; if !(raises_max && lo == hi) { "
+    "frontier.push((v, lo)); } } } touched.clear(); if frontier.is_empty() { break; } } let result = best[target].0; "
+    "if result == f64::NEG_INFINITY { Ok(0.0) } else { Ok(result) }",
+)
+
 def tr_level(t, level, name):
     v_finite(level, name, t)
     if not -1.0 <= level <= 1.0:
@@ -4511,6 +4532,81 @@ def tr_reputation(net, target):
     return target, (ws / wt if wt > 0.0 else 0.0)
 
 
+def tr_propagation(t, net, source, target, hops, decay):
+    """1.1.0's `trust_propagation`, transcribed: its checks in order, then the layered search over (max, min) slots,
+    `touched` in first-visit order with its repeats, and the commit."""
+    tr_pair(net, source, target)
+    if hops == 0:
+        fail("max_hops must be > 0")
+    v_finite(decay, "decay", t)
+    if not 0.0 <= decay <= 1.0 or decay == 0.0:
+        fail(f"decay must be in (0, 1], got {rust_display(decay)}")
+    if source == target:
+        return 1.0
+    n = net.node_count
+    signed = any(level < 0.0 for lst in net.edges for _, level in lst)
+    unseen = (-INF, INF)
+    best = [unseen] * n
+    best[source] = (1.0, 1.0)
+    layer = [unseen] * n
+    touched = []
+    frontier = [(source, 1.0)]
+    hop = 0
+    while hop < hops:
+        hop += 1
+        for node, value in frontier:
+            for neighbor, edge_trust in net.edges[node]:
+                if neighbor >= n:
+                    fail(f"agent index {neighbor} out of bounds for {n} agents")
+                slot = layer[neighbor]
+                if slot == unseen:
+                    touched.append(neighbor)
+                candidate = value * edge_trust * decay
+                layer[neighbor] = (rmax(slot[0], candidate), rmin(slot[1], candidate) if signed else slot[1])
+        frontier = []
+        for v in touched:
+            hi, lo = layer[v]
+            layer[v] = unseen
+            c_hi, c_lo = best[v]
+            raises_max = hi > c_hi
+            lowers_min = signed and lo < c_lo
+            if raises_max:
+                c_hi = hi
+                frontier.append((v, hi))
+            if lowers_min:
+                c_lo = lo
+                if not (raises_max and lo == hi):
+                    frontier.append((v, lo))
+            best[v] = (c_hi, c_lo)
+        touched = []
+        if not frontier:
+            break
+    result = best[target][0]
+    return 0.0 if result == -INF else result
+
+
+def tr_xorshift_nets(count):
+    """`test_propagation_matches_brute_force_on_signed_graphs`'s first `count` networks: its xorshift from
+    0x2545f4914f6cdd1d, 6 agents, a relation a → b (a ≠ b) when a draw is 0 mod 3, its level the next draw mod 21,
+    over 10, less 1."""
+    x = 0x2545F4914F6CDD1D
+
+    def rnd():
+        nonlocal x
+        x ^= (x << 13) & M64
+        x ^= x >> 7
+        x ^= (x << 17) & M64
+        return x
+    nets = []
+    for _ in range(count):
+        net = net_new(6)
+        for a in range(6):
+            for b in range(6):
+                if a != b and rnd() % 3 == 0:
+                    net.edges[a].append((b, (rnd() % 21) / 10.0 - 1.0))
+        nets.append(net)
+    return nets
+
 def tr_doc(net):
     return ('{"agent_count":' + str(net.node_count) + ',"relations":[' + ",".join(
         "[" + ",".join("[" + str(j) + "," + json_f64(w) + "]" for j, w in lst) + "]" for lst in net.edges) + "]}")
@@ -4553,7 +4649,7 @@ def read_trust_relation(t, raw):
 def gen_trust():
     m = g.Module("trust")
     t = error_templates()
-    for snippet in TRUST_SNIPPETS:
+    for snippet in TRUST_SNIPPETS + TRUST_PROP_SNIPPETS:
         rustsrc.require("trust", snippet)
     rng = Rng(0x74727573)                     # "trus"
 
@@ -4720,7 +4816,132 @@ def gen_trust():
     for cur, sev in betrayals:
         row("betrayal_impact", "B", [g.f(cur), g.f(sev)], lambda cur=cur, sev=sev: [g.f(tr_betrayal(t, cur, sev))],
             f"betrayal_impact({cur!r}, {sev!r})")
+    gen_trust_propagation(m, t, row)
     return m
+
+
+def gen_trust_propagation(m, t, row):
+    """trust_propagation's rows (M5b part 2), class B: 1.1.0's tests' and benchmarks' calls, each check's edges and
+    order, edited networks and seeded signed ones. A row is the network's tokens, then source, target, max_hops and
+    decay."""
+    rng = Rng(0x70726F70)                     # "prop"
+
+    def prop(net, s_, tg, hops, d):
+        row("trust_propagation", "B", net_toks(net) + [g.i(i64(s_)), g.i(i64(tg)), g.i(i64(hops)), g.f(d)],
+            lambda: [g.f(tr_propagation(t, net, s_, tg, hops, d))],
+            f"trust_propagation({net_label(net)}, {s_}, {tg}, {hops}, {d!r})")
+
+    def build(n, ops):
+        net = net_new(n)
+        for a, b, w in ops:
+            tr_add(t, net, a, b, w)
+        return net
+    chain3 = build(3, [(0, 1, 0.8), (1, 2, 0.8)])
+    chain4 = build(4, [(0, 1, 0.8), (1, 2, 0.8), (2, 3, 0.8)])
+    # 1.1.0's tests: direct, two hops, no path, the hop limit, self, the four refusals, the best path, the signed
+    # order (both orders), only distrust, and the integration test's chain.
+    prop(build(3, [(0, 1, 0.8)]), 0, 1, 3, 0.9)
+    prop(chain3, 0, 2, 3, 1.0)
+    prop(net_new(3), 0, 2, 5, 0.9)
+    prop(chain4, 0, 3, 2, 0.9)
+    prop(chain4, 0, 3, 3, 0.9)
+    prop(net_new(3), 1, 1, 3, 0.9)
+    for s_, tg, hops, d in [(0, 5, 3, 0.9), (0, 1, 0, 0.9), (0, 1, 3, 0.0), (0, 1, 3, 1.5)]:
+        prop(net_new(3), s_, tg, hops, d)
+    prop(build(3, [(0, 2, 0.1), (0, 1, 0.9), (1, 2, 0.9)]), 0, 2, 3, 0.9)
+    for first, second in [(1, 2), (2, 1)]:
+        prop(build(5, [(0, first, 1.0), (0, second, 1.0), (1, 3, 0.1), (2, 3, -0.9), (3, 4, -1.0)]), 0, 4, 5, 0.9)
+    prop(build(2, [(0, 1, -0.6)]), 0, 1, 3, 0.5)
+    chain_09 = build(4, [(0, 1, 0.9), (1, 2, 0.9), (2, 3, 0.9)])
+    prop(chain_09, 0, 1, 5, 0.9)
+    prop(chain_09, 0, 3, 5, 0.9)
+    # test_propagation_layer_width_is_bounded's layered network: 20 levels of 8, fully joined level to level.
+    levels, width = 20, 8
+    n = levels * width + 1
+    dag = net_new(n)
+    for lv in range(levels - 1):
+        for a in range(width):
+            for b in range(width):
+                w = -0.9 if (a + b + lv) % 3 == 0 else 0.5 + 0.05 * b
+                tr_add(t, dag, lv * width + a, (lv + 1) * width + b, w)
+    for a in range(width):
+        tr_add(t, dag, n - 1, a, 1.0)
+    prop(dag, n - 1, n - 2, levels + 1, 0.95)
+    prop(dag, n - 1, 3 * width + 2, 4, 0.95)
+    # test_propagation_matches_brute_force_on_signed_graphs: its first 40 networks, hops 1 to 4.
+    for net in tr_xorshift_nets(40):
+        for hops in range(1, 5):
+            prop(net, 0, 5, hops, 0.8)
+    # The benchmarks: the 100-agent chain and the dense signed 50.
+    bench_chain = build(100, [(i, i + 1, 0.8) for i in range(99)])
+    prop(bench_chain, 0, 50, 60, 0.9)
+    bench_signed = net_new(50)
+    for a in range(50):
+        for k in range(1, 5):
+            b = (a * 7 + k * 13) % 50
+            if a != b:
+                tr_add(t, bench_signed, a, b, ((a * 31 + k * 17) % 21) / 10.0 - 1.0)
+    prop(bench_signed, 0, 49, 4, 0.9)
+    # Each check's edges and order: the agents (the larger named, as usizes), the shape before max_hops, max_hops
+    # before the decay, the decay at the special values and its edges, the self case after the checks.
+    signed3 = build(3, [(0, 1, 0.5), (1, 2, -0.5)])
+    short = Net(3, [[(1, 0.5)], []])
+    for s_, tg in [(3, 0), (0, 3), (5, 7), (M64, 0), (1 << 63, 1), (2, M64)]:
+        prop(signed3, s_, tg, 3, 0.9)
+    prop(short, 0, 1, 3, 0.9)
+    prop(short, 5, 1, 3, 0.9)
+    prop(short, 0, 1, 0, NAN)
+    prop(signed3, 0, 1, 0, NAN)
+    for d in SPECIAL + [1.0000000000000002, 0.9999999999999999, 0.1]:
+        prop(signed3, 0, 2, 3, d)
+    prop(signed3, 2, 2, 3, NAN)
+    prop(signed3, 2, 2, 3, 0.5)
+    for hops in [1, 2, 3, M64, 1 << 63]:
+        prop(signed3, 0, 2, hops, 0.9)
+        prop(chain_09, 0, 3, hops, 1.0)
+    # Edited networks (1.1.0's public fields): a target out of range the search reaches, and one it doesn't; NaN,
+    # infinite and growing levels; signed zeros; a node first reached by a NaN candidate, then by a value, in one layer.
+    oob = Net(3, [[(1, 0.5)], [(9, 0.5)], []])
+    prop(oob, 0, 2, 3, 0.9)
+    prop(oob, 0, 1, 1, 0.9)
+    prop(oob, 2, 0, 3, 0.9)
+    prop(Net(2, [[(M64, 0.5)], []]), 0, 1, 2, 0.9)
+    prop(Net(3, [[(1, NAN), (2, 0.5)], [(2, 0.5)], []]), 0, 2, 3, 0.9)
+    nan_first = Net(4, [[(1, 1.0), (2, 1.0)], [(3, NAN)], [(3, 0.5)], []])
+    prop(nan_first, 0, 3, 3, 0.9)
+    prop(Net(4, [[(1, 1.0), (2, -1.0)], [(3, NAN)], [(3, 0.5)], []]), 0, 3, 3, 0.9)
+    prop(Net(4, [[(1, -1.0), (2, 1.0)], [(3, NAN)], [(3, -0.5)], [(1, 0.5)]]), 0, 3, 4, 0.9)
+    prop(Net(3, [[(1, INF)], [(2, 0.0)], []]), 0, 2, 3, 1.0)
+    prop(Net(3, [[(1, INF)], [(2, 0.5)], []]), 0, 2, 3, 1.0)
+    prop(Net(3, [[(1, -INF), (2, 0.5)], [(2, -1.0)], []]), 0, 2, 3, 0.5)
+    prop(Net(3, [[(1, 1.0), (2, MAX)], [(2, MAX)], []]), 0, 2, 3, 1.0)
+    grow = Net(2, [[(1, 2.0)], [(0, 2.0)]])
+    prop(grow, 0, 1, 3000, 1.0)
+    prop(grow, 0, 1, 7, 0.75)
+    prop(Net(2, [[(1, -2.0)], [(0, 2.0)]]), 0, 1, 3000, 1.0)
+    prop(Net(2, [[(1, -2.0)], [(0, 2.0)]]), 1, 0, 9, 0.5)
+    prop(build(3, [(0, 1, 0.0), (1, 2, -0.5)]), 0, 2, 3, 0.9)
+    prop(build(3, [(0, 1, -0.0), (1, 2, 0.5)]), 0, 2, 3, 0.9)
+    prop(build(4, [(0, 1, 0.5), (0, 2, -0.5), (1, 3, 0.0), (2, 3, 0.0)]), 0, 3, 3, 0.9)
+    prop(build(4, [(0, 2, -0.5), (0, 1, 0.5), (2, 3, 0.0), (1, 3, 0.0)]), 0, 3, 3, 0.9)
+    prop(build(3, [(0, 1, SUB), (1, 2, SUB)]), 0, 2, 3, 1.0)
+    cycle = build(3, [(0, 1, 1.0), (1, 0, 1.0), (1, 2, -1.0), (2, 0, -1.0)])
+    prop(cycle, 1, 0, M64, 1.0)
+    prop(cycle, 0, 2, 6, 1.0)
+    prop(build(2, [(0, 0, 0.5), (0, 1, -0.6), (1, 1, 0.5)]), 0, 1, 12, 0.9)
+    # Seeded signed networks: 30 of 2 to 12 agents, levels on a grid with signed zeros and seeded ones, three queries
+    # each over hops 1 to 8 and four decays.
+    grid = [1.0, -1.0, 0.5, -0.5, 0.9, -0.9, 0.0, -0.0, 0.25, -0.75]
+    for _ in range(30):
+        n = rng.int(2, 12)
+        net = net_new(n)
+        for a in range(n):
+            for b in range(n):
+                if rng.int(0, 3) == 0:
+                    w = rng.choice(grid) if rng.int(0, 1) else round(rng.unit() * 2.0 - 1.0, 3)
+                    tr_add(t, net, a, b, w)
+        for _ in range(3):
+            prop(net, rng.int(0, n - 1), rng.int(0, n - 1), rng.int(1, 8), rng.choice([1.0, 0.9, 0.5, 0.3]))
 
 
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,

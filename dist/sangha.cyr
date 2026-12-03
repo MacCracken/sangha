@@ -11127,7 +11127,7 @@ fn sng_split_coalition(s: *SngCoalitionStructure, coalition_idx, split_point, ou
 # trust.cyr — sangha 1.1.0's src/trust.rs: trust and reputation. M5b part 1 ports the types and the scalar models:
 # `TrustRelation` (validated, with its validating serde JSON), `TrustNetwork` (`new`, `add_trust`, `get_trust`,
 # `validate`, its validating serde JSON), `ReputationScore` with its JSON, `trust_decay` (class C, its `exp`),
-# `betrayal_impact` and `reputation_aggregate`; part 2 `trust_propagation`.
+# `betrayal_impact` and `reputation_aggregate`; part 2 `trust_propagation`, 1.1.0's layered signed search.
 #
 # `TrustNetwork { agent_count, relations: Vec<Vec<(usize, f64)>> }` is `SngTrustNetwork { agent_count; relations:
 # SngAdjacency }`, the network's own layout (ADR-008): one list of (target, trust level) per agent, in insertion
@@ -11591,4 +11591,168 @@ fn sng_reputation_aggregate(net: *SngTrustNetwork, target, out: *SngReputationSc
     out.agent = target;
     out.score = score;
     return SNG_ERR_NONE;
+}
+
+# ── trust_propagation (M5b part 2) ───────────────────────────────────────────────────────
+# 1.1.0's layered search, transcribed. Each node keeps the (max, min) decayed partial-path values committed by earlier
+# layers (best) and those the layer being built reaches (layer); a layer's frontier holds each node whose max rises
+# (and, in a signed network, whose min falls), so at most two entries a node. One scratch block holds them, in words:
+# best (2n), layer (2n), the touched mark (n), touched (n) and the frontier (4n, (node, value) pairs).
+#
+# 1.1.0 pushes a node to `touched` whenever the scan finds its layer slot unseen. A slot can stay unseen after a visit
+# only when every candidate so far was NaN, which max and min ignore; the commit then empties the slot at the node's
+# first entry, and any later entry finds it unseen and changes nothing. So the port pushes a node once, at its first
+# visit in the layer, which gives the same frontier in the same order, and `touched` needs n words, not one per entry
+# scanned.
+
+# `trust_propagation(network, source, target, max_hops, decay)`: the greatest decayed path product Π t·decay over the
+# walks from source to target of at most max_hops relations, 1.0 when source == target, 0.0 when none reaches it.
+# Signs multiply, so two distrust edges make a trusting path. Ok(its bits), or Err(ComputationError), in 1.1.0's order,
+# for an agent out of range (the larger, as a usize), the network's shape, a max_hops of 0, a decay that is not
+# finite or not in (0, 1], then a relation's target out of range that the search reaches
+# (`agent index {} out of bounds for {} agents`); Err(SNG_ERR_OUT_OF_MEMORY) when the scratch can't be had (1.1.0
+# panics: ADR-005 row 6); Err(ComputationError) for a null net. max_hops is a usize. O(max_hops · (n + E)).
+#must_use
+fn sng_trust_propagation(net: *SngTrustNetwork, source, target, max_hops, decay: f64, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_propagation needs a network"));
+    }
+    var n = net.agent_count;
+    if (!(source >= 0 && source < n && target >= 0 && target < n && net.relations.n == n && max_hops != 0 &&
+        decay > 0.0 && decay <= 1.0)) {
+        var c = _sng_trust_pair(net, source, target, err);
+        if (c == SNG_ERR_NONE && max_hops == 0) {
+            c = _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "max_hops must be > 0");
+        }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_finite(decay, "decay", err); }
+        if (c == SNG_ERR_NONE && !(decay > 0.0 && decay <= 1.0)) {
+            c = _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, "decay", 0, "in (0, 1]", load64(&decay));
+        }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var one: f64 = 1.0;
+    if (source == target) { return Ok(load64(&one)); }
+    var table = net.relations.table;
+    var rec = table;
+    var stop = table + n * 24;
+    var signed = 0;
+    while (rec < stop && signed == 0) {
+        var e = load64(rec);
+        var e_end = e + load64(rec + 8) * 16;
+        while (e < e_end) {
+            var level: f64 = load64(e + 8);
+            if (level < 0.0) {
+                signed = 1;
+                e = e_end;
+            } else {
+                e = e + 16;
+            }
+        }
+        rec = rec + 24;
+    }
+    var p, slot = _sng_scratch_take(_sng_sz_mul(n, 80));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var best = p;
+    var layer = p + n * 16;
+    var mark = p + n * 32;
+    var touched = p + n * 40;
+    var frontier = p + n * 48;
+    var unseen_hi: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_0;
+    var unseen_lo: f64 = _SNG_TRUST_PROPAGATION_UNSEEN_1;
+    var i = 0;
+    while (i < n) {
+        store64(best + i * 16, load64(&unseen_hi));
+        store64(best + i * 16 + 8, load64(&unseen_lo));
+        store64(layer + i * 16, load64(&unseen_hi));
+        store64(layer + i * 16 + 8, load64(&unseen_lo));
+        store64(mark + i * 8, 0);
+        i = i + 1;
+    }
+    store64(best + source * 16, load64(&one));
+    store64(best + source * 16 + 8, load64(&one));
+    store64(frontier, source);
+    store64(frontier + 8, load64(&one));
+    var fcount = 1;
+    var hop = 0;
+    while (hop != max_hops) {
+        var tcount = 0;
+        var f = frontier;
+        var f_end = frontier + fcount * 16;
+        while (f < f_end) {
+            var node = load64(f);
+            var value: f64 = load64(f + 8);
+            var q = load64(table + node * 24);
+            var q_end = q + load64(table + node * 24 + 8) * 16;
+            while (q < q_end) {
+                var nb = load64(q);
+                if (nb < 0 || nb >= n) {
+                    _sng_scratch_give(p, slot);
+                    return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR,
+                        "agent index {} out of bounds for {} agents", nb, n));
+                }
+                if (load64(mark + nb * 8) == 0) {
+                    store64(mark + nb * 8, 1);
+                    store64(touched + tcount * 8, nb);
+                    tcount = tcount + 1;
+                }
+                var edge_trust: f64 = load64(q + 8);
+                var vt: f64 = value * edge_trust;
+                var candidate: f64 = vt * decay;
+                var s = layer + nb * 16;
+                # slot.0.max(candidate), slot.0 never NaN: a NaN candidate changes nothing, and max(−0, +0) = +0.
+                var hi: f64 = load64(s);
+                if (candidate > hi || (candidate == hi && load64(&hi) != 0)) { store64(s, load64(&candidate)); }
+                if (signed == 1) {
+                    # slot.1.min(candidate): min(+0, −0) = −0.
+                    var lo: f64 = load64(s + 8);
+                    if (candidate < lo || (candidate == lo && load64(&lo) == 0)) {
+                        store64(s + 8, load64(&candidate));
+                    }
+                }
+                q = q + 16;
+            }
+            f = f + 16;
+        }
+        fcount = 0;
+        var k = 0;
+        while (k < tcount) {
+            var v = load64(touched + k * 8);
+            store64(mark + v * 8, 0);
+            var ls = layer + v * 16;
+            var bs = best + v * 16;
+            var lhi: f64 = load64(ls);
+            var llo: f64 = load64(ls + 8);
+            store64(ls, load64(&unseen_hi));
+            store64(ls + 8, load64(&unseen_lo));
+            var bhi: f64 = load64(bs);
+            var blo: f64 = load64(bs + 8);
+            var raises_max = 0;
+            if (lhi > bhi) { raises_max = 1; }
+            var lowers_min = 0;
+            if (signed == 1 && llo < blo) { lowers_min = 1; }
+            if (raises_max == 1) {
+                store64(bs, load64(&lhi));
+                store64(frontier + fcount * 16, v);
+                store64(frontier + fcount * 16 + 8, load64(&lhi));
+                fcount = fcount + 1;
+            }
+            if (lowers_min == 1) {
+                store64(bs + 8, load64(&llo));
+                if (!(raises_max == 1 && llo == lhi)) {
+                    store64(frontier + fcount * 16, v);
+                    store64(frontier + fcount * 16 + 8, load64(&llo));
+                    fcount = fcount + 1;
+                }
+            }
+            k = k + 1;
+        }
+        if (fcount == 0) { hop = max_hops; } else { hop = hop + 1; }
+    }
+    var result: f64 = load64(best + target * 16);
+    _sng_scratch_give(p, slot);
+    if (result == unseen_hi) {
+        var zero: f64 = 0.0;
+        return Ok(load64(&zero));
+    }
+    return Ok(load64(&result));
 }
