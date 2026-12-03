@@ -1,0 +1,526 @@
+"""The accuracy report: every float row's distance from the mathematically exact answer (port plan §5.1, ADR-004).
+
+    python3 -I -B scripts/oracle/exact.py .                  # write docs/development/accuracy-report.md
+    python3 -I -B scripts/oracle/exact.py . --check          # exit 1 if the report is stale or a model is missing
+    python3 -I -B scripts/oracle/exact.py . --golden DIR     # measure another copy of the corpus and print the
+                                                             # report, writing nothing (the self-test)
+
+The golden rows are each function evaluated in binary64, in 1.1.0's operation order, with correctly rounded primitives
+(gen.py and validate.py agree on every one). This is the third check ADR-004 names: for each row it computes what the
+function is meant to compute, its mathematical definition, with no binary64 rounding anywhere. That is exact rationals
+(`fractions`) where the definition is rational, and MPFR at 256 bits, with MPFR's widest exponent range, where it is
+transcendental. It then measures each float output's distance from that exact value, in ulps of the exact value:
+|golden − exact| / ulp(exact). A correctly rounded output is within 0.5. The definitions come from 1.1.0's
+documentation and IEEE 754, never from the order of its operations, so a misreading of the Rust text that gen.py,
+validate.py and the port all share would still show up here as a distance.
+
+The report is not a gate (port plan §5.1). A large distance means the source's algorithm loses accuracy there, and that
+is a finding for 2.1.x, never a reason to change the port, which reproduces the algorithm. The report is generated and
+committed, so a corpus change that moves a distance shows in review. `--check` fails only when the report is stale,
+when a function with float outputs has no model here, or when a model and a row disagree on their shape.
+
+Conventions:
+- the ulp of an exact value x ≠ 0 is 2^(max(⌊log2 |x|⌋, −1022) − 52), capped at the ulp of the largest double; the ulp
+  of 0 is 2^-1074 (the smallest subnormal);
+- a zero carries no sign in exact arithmetic, so ±0 against an exact 0 is distance 0. The parity classes judge the
+  sign against the source's operation order;
+- the special values follow IEEE 754 and C99 Annex F: an exact answer that is undefined is NaN (ln of a negative,
+  ∞ − ∞, the mean of nothing), an exact infinity is ±∞ (ln 0, a sum with an infinite term), and a finite exact value
+  of magnitude at least 2^1024 − 2^970 rounds to ±∞ (overflow). An output whose special value differs from the
+  exact answer's is listed as a finding, with an infinite distance;
+- `const` and `literal` rows are values, not computations. validate.py reads each from the Rust text and checks that it
+  is the literal's nearest double, so they are not measured here.
+
+Python 3 standard library plus libmpfr (its own ctypes binding, not mpfr.py's: 256 bits, the widest exponent range).
+"""
+
+import ctypes
+import ctypes.util
+import struct
+import sys
+from fractions import Fraction
+from pathlib import Path
+from urllib.parse import unquote
+
+sys.dont_write_bytecode = True
+
+# ── MPFR at 256 bits, with the widest exponent range (so x^n for an i32 n never under- or overflows) ─────────────
+
+_m = ctypes.CDLL(ctypes.util.find_library("mpfr") or "libmpfr.so.6")
+_P = ctypes.c_void_p
+_m.mpfr_get_version.restype = ctypes.c_char_p
+_m.mpfr_get_emin_min.restype = ctypes.c_long
+_m.mpfr_get_emax_max.restype = ctypes.c_long
+_m.mpfr_set_emin.argtypes = [ctypes.c_long]
+_m.mpfr_set_emax.argtypes = [ctypes.c_long]
+_m.mpfr_init2.argtypes = [_P, ctypes.c_long]
+_m.mpfr_set_d.argtypes = [_P, ctypes.c_double, ctypes.c_int]
+_m.mpfr_pow_si.argtypes = [_P, _P, ctypes.c_long, ctypes.c_int]
+_m.mpfr_get_str.argtypes = [_P, ctypes.POINTER(ctypes.c_long), ctypes.c_int, ctypes.c_size_t, _P, ctypes.c_int]
+_m.mpfr_get_str.restype = _P
+_m.mpfr_free_str.argtypes = [_P]
+for _f in ("mpfr_nan_p", "mpfr_inf_p", "mpfr_zero_p", "mpfr_signbit"):
+    getattr(_m, _f).argtypes = [_P]
+for _f in ("mpfr_exp", "mpfr_expm1", "mpfr_log", "mpfr_log1p", "mpfr_sqrt"):
+    getattr(_m, _f).argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_set_emin(_m.mpfr_get_emin_min())
+_m.mpfr_set_emax(_m.mpfr_get_emax_max())
+PREC = 256
+_RNDN = 0
+_a = (ctypes.c_byte * 32)()
+_r = (ctypes.c_byte * 32)()
+_m.mpfr_init2(ctypes.byref(_a), PREC)
+_m.mpfr_init2(ctypes.byref(_r), PREC)
+MPFR_VERSION = _m.mpfr_get_version().decode()
+
+# ── exact values: a Fraction, or one of these markers ────────────────────────────────────────────────────────────
+
+NAN = "NaN"            # undefined
+PINF = "+inf"          # an exact +∞ (ln of +∞, a sum with a +∞ term)
+NINF = "-inf"
+POVF = "+huge"         # finite, but beyond 2^2200: rounds to +∞
+NOVF = "-huge"
+TWO = Fraction(2)
+OVERFLOW = TWO ** 1024 - TWO ** 970      # the least magnitude that rounds to ±∞
+
+
+def from_bits(w):
+    return struct.unpack("<d", struct.pack("<Q", w & 0xFFFFFFFFFFFFFFFF))[0]
+
+
+def bits(x):
+    return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def is_nan(x):
+    return x != x
+
+
+def ext(x):
+    """A double as an exact value (a zero loses its sign)."""
+    if is_nan(x):
+        return NAN
+    if x == float("inf"):
+        return PINF
+    if x == float("-inf"):
+        return NINF
+    return Fraction(x)
+
+
+def _mpfr_value():
+    """_r as an exact value. Its 256-bit significand is read in base 16, which is exact."""
+    r = ctypes.byref(_r)
+    if _m.mpfr_nan_p(r):
+        return NAN
+    if _m.mpfr_inf_p(r):
+        return NINF if _m.mpfr_signbit(r) else PINF
+    if _m.mpfr_zero_p(r):
+        return Fraction(0)
+    e = ctypes.c_long()
+    p = _m.mpfr_get_str(None, ctypes.byref(e), 16, 0, r, _RNDN)
+    s = ctypes.string_at(p).decode()
+    _m.mpfr_free_str(p)
+    neg = s.startswith("-")
+    digits = s.lstrip("-")
+    exp2 = 4 * (e.value - len(digits))                  # value = 0.digits × 16^e = int(digits) × 2^exp2
+    mant = int(digits, 16)
+    top = exp2 + mant.bit_length()
+    if top > 2200:
+        return NOVF if neg else POVF
+    if top < -2200:
+        return Fraction(0)                                # below 2^-2200: within 2^-1126 ulp of 0
+    q = Fraction(mant) * TWO ** exp2
+    return -q if neg else q
+
+
+def mp_unary(name, x):
+    """The exact value of MPFR's function `name` at the double x (finite, in its domain), to 256 bits."""
+    _m.mpfr_set_d(ctypes.byref(_a), x, _RNDN)
+    getattr(_m, "mpfr_" + name)(ctypes.byref(_r), ctypes.byref(_a), _RNDN)
+    return _mpfr_value()
+
+
+def mp_pown(x, n):
+    """x^n for a finite non-zero double x and an integer n, to 256 bits."""
+    _m.mpfr_set_d(ctypes.byref(_a), x, _RNDN)
+    _m.mpfr_pow_si(ctypes.byref(_r), ctypes.byref(_a), n, _RNDN)
+    return _mpfr_value()
+
+
+# ── the definitions ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def x_sum(vals):
+    """Σ of exact values, with IEEE's infinities: any NaN, or +∞ with −∞, is undefined."""
+    if any(v == NAN for v in vals):
+        return NAN
+    pos, neg = PINF in vals, NINF in vals
+    if pos and neg:
+        return NAN
+    if pos:
+        return PINF
+    if neg:
+        return NINF
+    return sum(vals, Fraction(0))
+
+
+def d_exp(x):
+    if is_nan(x):
+        return NAN
+    if x == float("inf"):
+        return PINF
+    if x == float("-inf"):
+        return Fraction(0)
+    return mp_unary("exp", x)
+
+
+def d_expm1(x):
+    if is_nan(x):
+        return NAN
+    if x == float("inf"):
+        return PINF
+    if x == float("-inf"):
+        return Fraction(-1)
+    return mp_unary("expm1", x)
+
+
+def d_ln(x):
+    if is_nan(x) or x < 0.0:
+        return NAN
+    if x == 0.0:
+        return NINF
+    if x == float("inf"):
+        return PINF
+    return mp_unary("log", x)
+
+
+def d_ln1p(x):
+    if is_nan(x) or x < -1.0:
+        return NAN
+    if x == -1.0:
+        return NINF
+    if x == float("inf"):
+        return PINF
+    return mp_unary("log1p", x)
+
+
+def d_sqrt(x):
+    if is_nan(x) or x < 0.0:
+        return NAN
+    if x == 0.0:
+        return Fraction(0)
+    if x == float("inf"):
+        return PINF
+    return mp_unary("sqrt", x)
+
+
+def d_pown(x, n):
+    """x^n for an integer n, IEEE 754's pown: x^0 = 1 for every x (NaN too); 0^n is 0 for n > 0 and ±∞ for n < 0
+    (−∞ when x is −0 and n odd); ∞^n likewise."""
+    if n == 0:
+        return Fraction(1)
+    if is_nan(x):
+        return NAN
+    negative = (bits(x) >> 63) == 1 and n % 2 == 1
+    if x == 0.0:
+        return Fraction(0) if n > 0 else (NINF if negative else PINF)
+    if x in (float("inf"), float("-inf")):
+        return (NINF if negative else PINF) if n > 0 else Fraction(0)
+    return mp_pown(x, n)
+
+
+def d_max(a, b):
+    """IEEE 754-2019 maximumNumber: a NaN operand gives the other."""
+    if is_nan(a):
+        return ext(b)
+    if is_nan(b):
+        return ext(a)
+    return ext(a if a >= b else b)
+
+
+def d_min(a, b):
+    if is_nan(a):
+        return ext(b)
+    if is_nan(b):
+        return ext(a)
+    return ext(a if a <= b else b)
+
+
+def d_clamp(x, lo, hi):
+    if is_nan(x):
+        return NAN
+    return ext(lo if x < lo else hi if x > hi else x)
+
+
+def d_clamp01(x):
+    """1.1.0's doc: clamp to [0, 1], mapping NaN to 0."""
+    if is_nan(x):
+        return Fraction(0)
+    return ext(0.0 if x < 0.0 else 1.0 if x > 1.0 else x)
+
+
+def d_midpoint(a, b):
+    s = x_sum([ext(a), ext(b)])
+    return s / 2 if isinstance(s, Fraction) else s
+
+
+def d_mean(xs):
+    """1.1.0's doc: the arithmetic mean of a non-empty slice."""
+    if not xs:
+        return NAN
+    s = x_sum([ext(x) for x in xs])
+    return s / len(xs) if isinstance(s, Fraction) else s
+
+
+def lcg_constants(root):
+    """The MMIX multiplier and increment from the `constants` golden rows (validate.py reads them from the source)."""
+    out = {}
+    for line in (root / "tests/golden/constants.tsv").read_text().split("\n"):
+        cols = line.split("\t")
+        if len(cols) >= 4 and cols[0] == "literal" and cols[2] in ("s:math::Lcg::next_u64::multiplier",
+                                                                     "s:math::Lcg::next_u64::increment"):
+            out[cols[2].rsplit("::", 1)[1]] = int(cols[3][2:]) % 2 ** 64
+    return out["multiplier"], out["increment"]
+
+
+def d_next_f64(seed, count, mult, inc):
+    """1.1.0's doc: a uniform f64 in [0, 1) from the top 53 bits of each state, i.e. (s >> 11) / 2^53."""
+    s = seed % 2 ** 64
+    out = []
+    for _ in range(count):
+        s = (s * mult + inc) % 2 ** 64
+        out.append(Fraction(s >> 11, 2 ** 53))
+    return out
+
+
+def models(root):
+    """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
+    mult, inc = lcg_constants(root)
+    return {
+        "f64::exp": ("e^x (MPFR, 256 bits)", lambda a: [d_exp(a[0])]),
+        "f64::exp_m1": ("e^x − 1 (MPFR)", lambda a: [d_expm1(a[0])]),
+        "f64::ln": ("ln x (MPFR)", lambda a: [d_ln(a[0])]),
+        "f64::ln_1p": ("ln(1 + x) (MPFR)", lambda a: [d_ln1p(a[0])]),
+        "f64::powi": ("x^n, IEEE pown (MPFR)", lambda a: [d_pown(a[0], a[1])]),
+        "f64::sqrt": ("√x (MPFR)", lambda a: [d_sqrt(a[0])]),
+        "f64::abs": ("|x|", lambda a: [ext(abs(a[0]))]),
+        "f64::max": ("maximumNumber(a, b)", lambda a: [d_max(a[0], a[1])]),
+        "f64::min": ("minimumNumber(a, b)", lambda a: [d_min(a[0], a[1])]),
+        "f64::clamp": ("median(lo, x, hi); NaN stays", lambda a: [d_clamp(a[0], a[1], a[2])]),
+        "f64::midpoint": ("(a + b) / 2, exact", lambda a: [d_midpoint(a[0], a[1])]),
+        "iter::sum": ("Σ x, exact", lambda a: [x_sum([ext(x) for x in a[0]])]),
+        "math::clamp01": ("clamp to [0, 1]; NaN → 0", lambda a: [d_clamp01(a[0])]),
+        "math::mean": ("Σ x / n, exact", lambda a: [d_mean(a[0])]),
+        "Lcg::next_f64": ("(s >> 11) / 2^53 per state", lambda a: d_next_f64(a[0], a[1], mult, inc)),
+        "finite_result": ("x when finite", lambda a: [ext(a[0])]),
+    }
+
+
+# Rows that are values, not computations (see the docstring).
+NOT_MEASURED = {"const": "a constant's value", "literal": "an inline literal's value"}
+
+# ── distances ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def floor_log2(q):
+    """⌊log2 q⌋ for a Fraction q > 0."""
+    n, d = q.numerator, q.denominator
+    e = n.bit_length() - d.bit_length()
+    if (n < d << e) if e >= 0 else ((n << -e) < d):
+        e -= 1
+    return e
+
+
+def ulp(q):
+    if q == 0:
+        return TWO ** -1074
+    return TWO ** (min(max(floor_log2(abs(q)), -1022), 1023) - 52)
+
+
+def measure(g, x):
+    """(distance in ulps as a float, correctly rounded?, special?) for golden double g against exact value x."""
+    g_nan = is_nan(g)
+    g_inf = g in (float("inf"), float("-inf"))
+    if x == NAN:
+        return (0.0, True, True) if g_nan else (float("inf"), False, True)
+    if x in (PINF, NINF, POVF, NOVF):
+        want = float("inf") if x in (PINF, POVF) else float("-inf")
+        return (0.0, True, True) if g == want else (float("inf"), False, True)
+    if g_nan:
+        return float("inf"), False, True
+    if abs(x) >= OVERFLOW:
+        want = float("inf") if x > 0 else float("-inf")
+        return (0.0, True, True) if g == want else (float("inf"), False, True)
+    if g_inf:
+        return float("inf"), False, True
+    d = abs(Fraction(g) - x) / ulp(x)
+    return float(d), Fraction(g) == Fraction(float(x)), False
+
+
+# ── the corpus ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def read_values(toks):
+    """The tokens of an inputs field as Python values: f → float, i → int, s → str, v:n → a list of the next n."""
+    pos = 0
+
+    def one():
+        nonlocal pos
+        kind, val = toks[pos].split(":", 1)
+        pos += 1
+        if kind == "f":
+            return from_bits(int(val, 16))
+        if kind == "i":
+            return int(val)
+        if kind == "s":
+            return unquote(val)
+        if kind == "v":
+            return [one() for _ in range(int(val))]
+        return (kind, val)
+
+    out = []
+    while pos < len(toks):
+        out.append(one())
+    return out
+
+
+def rows(golden):
+    """(module, line number, fn, class, inputs, [golden float outputs], note) for every row, in modules.txt order."""
+    listed = (golden / "modules.txt").read_text().split("\n")
+    for module in [m.strip() for m in listed if m.strip() and not m.startswith("#")]:
+        for n, line in enumerate((golden / f"{module}.tsv").read_text().split("\n"), 1):
+            if not line or line.startswith("#"):
+                continue
+            fn, cls, ins, outs, note = line.split("\t")
+            in_toks = [] if ins == "-" else ins.split(" ")
+            floats = [from_bits(int(t[2:], 16)) for t in ([] if outs == "-" else outs.split(" ")) if t[:2] == "f:"]
+            yield module, n, fn, cls, read_values(in_toks), floats, note
+
+
+def fmt_d(d):
+    if d == float("inf"):
+        return "∞"
+    return f"{d:.3f}" if d < 1000 else f"{d:.3e}"
+
+
+def build(root, golden):
+    """(report text, problems) for the corpus in golden."""
+    table = models(root)
+    stats = {}          # (module, fn) -> dict
+    order = []
+    findings = []       # (distance, module, n, fn, k, note)
+    problems = []
+    skipped = {}
+    for module, n, fn, cls, ins, floats, note in rows(golden):
+        if not floats:
+            continue
+        if fn in NOT_MEASURED:
+            skipped[fn] = skipped.get(fn, 0) + 1
+            continue
+        if fn not in table:
+            if (module, fn) not in stats:
+                problems.append(f"{module}: {fn} has float outputs but no exact model in scripts/oracle/exact.py")
+                stats[(module, fn)] = None
+            continue
+        exact = table[fn][1](ins)
+        if len(exact) != len(floats):
+            problems.append(f"{module}.tsv:{n}: {fn}'s model gives {len(exact)} values for {len(floats)} float outputs")
+            continue
+        key = (module, fn)
+        if key not in stats:
+            stats[key] = {"cls": cls, "rows": 0, "outs": 0, "cr": 0, "special": 0, "max": -1.0, "at": "", "sum": 0.0}
+            order.append(key)
+        st = stats[key]
+        st["rows"] += 1
+        for k, (g, x) in enumerate(zip(floats, exact)):
+            d, cr, special = measure(g, x)
+            st["outs"] += 1
+            st["cr"] += cr
+            st["special"] += special
+            if d > st["max"]:
+                st["max"] = d
+                st["at"] = f"{module}.tsv:{n}" + (f" [{k}]" if len(floats) > 1 else "")
+            if d > 0.5:
+                findings.append((d, module, n, fn, k if len(floats) > 1 else None, note))
+    if problems:
+        return None, problems
+    findings.sort(key=lambda f: (-f[0], f[1], f[2], f[4] or 0))
+    outs = sum(stats[k]["outs"] for k in order)
+    cr = sum(stats[k]["cr"] for k in order)
+    lines = [
+        "# Accuracy report",
+        "",
+        f"> GENERATED by `scripts/oracle/exact.py` from `tests/golden/` (MPFR {MPFR_VERSION}, {PREC} bits): do not",
+        "> edit. Regenerate with `python3 -I -B scripts/oracle/exact.py .`; `--check` verifies it is current.",
+        "",
+        "Every float output of the golden corpus, measured against the mathematically exact answer of its function:",
+        "the function's definition evaluated with exact rationals or MPFR at 256 bits, with no binary64 rounding. The",
+        "distance is |golden − exact| / ulp(exact); a correctly rounded output is within 0.5. The golden values are",
+        "1.1.0's algorithms in binary64 (gen.py and validate.py agree on every row, and the port reproduces them),",
+        "so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port",
+        "plan §5.1).",
+        "",
+        f"**{len(order)} functions, {sum(stats[k]['rows'] for k in order):,} rows, {outs:,} float outputs; {cr:,} "
+        f"correctly rounded, {outs - cr:,} not.**",
+        "",
+        "Not measured: " + ", ".join(f"`{fn}` ({c} rows, {NOT_MEASURED[fn]})" for fn, c in sorted(skipped.items()))
+        + ".",
+        "validate.py checks each of them against the Rust text.",
+        "",
+        "| Module | Function | Class | Exact answer | Rows | Outputs | Correctly rounded | Specials | Max distance "
+        "(ulp) | At |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---|",
+    ]
+    for key in order:
+        st = stats[key]
+        module, fn = key
+        definition = table[fn][0].replace("|", "\\|")
+        lines.append(f"| `{module}` | `{fn}` | {st['cls']} | {definition} | {st['rows']:,} | {st['outs']:,} | "
+                     f"{st['cr']:,} | {st['special']:,} | {fmt_d(st['max'])} | {st['at']} |")
+    lines += ["", "Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its",
+              "golden value unless it is listed below with distance ∞.", ""]
+    lines.append("## Findings: the outputs more than 0.5 ulp from the exact answer")
+    lines.append("")
+    if not findings:
+        lines.append("None: every measured output is correctly rounded.")
+    else:
+        lines.append(f"{len(findings):,} outputs, the 40 farthest first.")
+        lines.append("")
+        lines.append("| Distance (ulp) | Row | Note |")
+        lines.append("|---:|---|---|")
+        for d, module, n, fn, k, note in findings[:40]:
+            text = note if len(note) <= 90 else note[:87] + "..."
+            text = text.replace("|", "\\|")
+            lines.append(f"| {fmt_d(d)} | {module}.tsv:{n}" + (f" [{k}]" if k is not None else "") + f" | {text} |")
+    return "\n".join(lines) + "\n", []
+
+
+def main():
+    argv = sys.argv[1:]
+    root = Path(argv[0] if argv and not argv[0].startswith("-") else ".").resolve()
+    golden = root / "tests/golden"
+    if "--golden" in argv:
+        golden = Path(argv[argv.index("--golden") + 1]).resolve()
+    out = root / "docs/development/accuracy-report.md"
+    text, problems = build(root, golden)
+    for p in problems:
+        print(f"NO MODEL  {p}")
+    if problems:
+        print(f"exact: {len(problems)} problem(s)")
+        return 1
+    summary = next(line for line in text.split("\n") if line.startswith("**"))
+    print("exact: " + summary.split("**")[1])
+    if "--golden" in argv:
+        sys.stdout.write(text)
+        return 0
+    if "--check" in argv:
+        if not out.exists() or out.read_text(encoding="utf-8") != text:
+            print("exact: STALE docs/development/accuracy-report.md "
+                  "(regenerate: python3 -I -B scripts/oracle/exact.py .)")
+            return 1
+        print("exact: docs/development/accuracy-report.md current")
+        return 0
+    out.write_text(text, encoding="utf-8")
+    print(f"exact: wrote docs/development/accuracy-report.md ({text.count(chr(10))} lines)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

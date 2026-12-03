@@ -529,3 +529,44 @@ it is new work; its gate stays a SKIP naming part 2c.
 **Gates:** all steps exit 0 in 165 s. The new steps are `vendor_crmath.py --check` (0.1 s), `crmath_tables.py`
 (0.2 s) and `cr_verify.py --quick` on three targets (60 s). Two SKIPs remain: `exact.py` (part 2c) and the example
 (M7).
+
+## 10. M1 part 2c: the accuracy report (2026-12-02)
+
+**`scripts/oracle/exact.py`** is the third check ADR-004 names (port plan §5.1). gen.py and validate.py compute each
+row as 1.1.0's algorithm in binary64. exact.py instead computes what the function is meant to compute, from its
+mathematical definition (1.1.0's documentation, IEEE 754) with no binary64 rounding:
+- exact rationals for `sum`, `mean`, `midpoint`, the selections and the `Lcg`'s `(s >> 11) / 2⁵³`;
+- MPFR at 256 bits for `exp`, `exp_m1`, `ln`, `ln_1p`, `powi` and `sqrt`. It has its own binding with MPFR's widest
+  exponent range, so `powi(δ, 2³¹ − 1)` neither underflows nor overflows before it is measured.
+
+It measures each float output's distance from that answer in ulps of the exact value, and writes
+`docs/development/accuracy-report.md`. A misreading of the Rust text that all three implementations shared would
+show here as a distance.
+
+**First reading** (MPFR 4.2.2): 16 functions, 23,263 rows, 24,503 float outputs.
+- All 16,835 transcendental outputs are correctly rounded (max 0.500 ulp). This also cross-checks the two MPFR
+  bindings: the 256-bit values, rounded, are the 53-bit golden ones on every row.
+- So are every `sqrt` and `midpoint` output, every selection (`max`, `min`, `clamp`, `clamp01`, `abs`),
+  `finite_result` and all 1,280 `Lcg::next_f64` draws. The last would catch the 1.0 bug the Lcg's regression test
+  names, a uniform divided by `u32::MAX`.
+- The 65 that are not are all 1.1.0's left-to-right sums: 26 of 54 `iter::sum` outputs and 39 of 77 `math::mean`
+  outputs. Most are within 1–30 ulp on the seeded sequences with mixed magnitudes. Under cancellation they are
+  without bound: `sum(1e16, 1, −1e16) = 0` is 4.5·10¹⁵ ulp from the exact 1, and `mean` of the same is 6.0·10¹⁵ ulp
+  from ⅓.
+
+That is a property of the algorithm, which the port reproduces bit for bit (P11). It is now a 2.1.x item on the
+roadmap: correctly rounded sums and means, as the plan's §9 anticipated.
+
+**Not measured:** the 9 float `const` and `literal` rows. They are values, not computations, and validate.py checks
+each against the Rust text.
+
+**What gates:** `exact.py . --check` fails when the report is stale, when a function with float outputs has no model,
+or when a model's output count differs from a row's. It never fails on a distance. On a scratch copy of the corpus:
+- one `exp` output moved 1 ulp read 0.674 ulp, and its function's correctly rounded count dropped by one;
+- one `sum` output with a flipped bit read 1.1·10¹² ulp;
+- a float row of an unknown function, and a row with two outputs where its model gives one, each failed the run with
+  exit 1.
+
+It runs in 1.2 s, in the gates and in CI's reference job.
+
+**Gates:** all steps exit 0 in 155 s; `exact.py . --check` takes 0.9 s. One SKIP remains: the example (M7).

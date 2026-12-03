@@ -57,6 +57,12 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   checks each primitive against MPFR: 6,746,689 arguments per target, 0 mismatches, identical on x86_64, aarch64
   and PE. `tests/math.tcyr` now ports all 7 of `math.rs`'s tests. Benchmarks for the five shims, with the stdlib's
   `f64_exp` and `f64_ln` beside them.
+- M1 part 2c: the accuracy report, `scripts/oracle/exact.py` and the generated
+  `docs/development/accuracy-report.md`. Every float output of the golden corpus is measured against the exact
+  answer of its function's definition (exact rationals, or MPFR at 256 bits), in ulps. The distances are not
+  gated; a stale report, or a float function with no exact model, is. It joins the gates and CI's reference job.
+  First reading: 24,438 of 24,503 outputs are correctly rounded. Every one of the 65 others is 1.1.0's
+  left-to-right `sum` or `mean` (up to 6·10¹⁵ ulp under cancellation), now a 2.1.x item on the roadmap.
 
 ### Changed
 

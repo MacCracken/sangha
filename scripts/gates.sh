@@ -67,7 +67,9 @@ PAT='current|stale|SKIP|refus|no ' run python3 -I -B scripts/vendor_crmath.py --
 PAT='DIFFERS|crmath_tables|Error|Traceback' run python3 -I -B scripts/oracle/crmath_tables.py
 PAT='MISMATCH|DIFFER|cr_verify:|special values|args:' TAILN=8 \
     run python3 -I -B scripts/oracle/cr_verify.py --quick --targets elf,aarch64,pe
-skip "scripts/oracle/exact.py (M1 part 2c, the accuracy report)"
+# The accuracy report: every float row's distance from its function's exact answer (port plan §5.1). The distances
+# are not gated; a stale report, or a float function with no exact model, is.
+PAT='exact:|NO MODEL|STALE|Error|Traceback' run python3 -I -B scripts/oracle/exact.py . --check
 
 # ── 2. Build ─────────────────────────────────────────────────────────────────────────────────────────────────────
 PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/sangha

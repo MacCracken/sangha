@@ -89,3 +89,6 @@ jobs:
 
       - name: The vendored tables of the correctly rounded primitives, recomputed from MPFR
         run: python3 -I -B scripts/oracle/crmath_tables.py
+
+      - name: The accuracy report is current (every float row against its exact answer; distances are not gated)
+        run: python3 -I -B scripts/oracle/exact.py . --check

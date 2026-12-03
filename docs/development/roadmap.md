@@ -30,6 +30,10 @@ decision rather than a bug fix:
   the *weakest* distrust (including via weaker trust prefixes). Candidate:
   one-step distrust (Guha, Kumar, Raghavan & Tomkins, 2004), where distrust
   ends a path but is never propagated.
+- `math::mean` (and every 1.1.0 sum: `iter::sum` from −0.0, left to right) loses accuracy under cancellation. The
+  port's accuracy report (`docs/development/accuracy-report.md`, M1 part 2c) measures 65 of 131 such outputs off
+  by more than 0.5 ulp, up to 6·10¹⁵ ulp for `mean(1e16, 1, −1e16) = 0` (exactly 1/3). Candidate: correctly rounded
+  sums and means (exact accumulation), as the port plan's P12 anticipates. The port reproduces 1.1.0's sums.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

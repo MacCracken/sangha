@@ -10,6 +10,7 @@ row against the Cyrius port, the second implementation.
 python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/*.tsv and modules.txt
 python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory; every file byte-identical
 python3 -I -B scripts/oracle/validate.py .        # every golden row against an independent model
+python3 -I -B scripts/oracle/exact.py . --check   # the accuracy report (docs/development/accuracy-report.md)
 python3 -I -B scripts/oracle/mpfr.py              # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/crmath_tables.py     # src/crmath_data.cyr's 32 tables against MPFR
 python3 -I -B scripts/oracle/cr_verify.py --quick # src/crmath.cyr's primitives against MPFR (needs cyrius)
@@ -33,6 +34,10 @@ Always run with `-I -B`: `-I` keeps the working directory off the import path, a
   is the proof (ADR-004). It also reads `src/constants.cyr` back under its own name table, and fails if a `.cr.tsv`
   correction file exists.
 
+- **`exact.py`** — the accuracy report: every float output of the corpus against the exact answer of its function's
+  definition (exact rationals, or MPFR at 256 bits with its own binding and the widest exponent range), in ulps of the
+  exact value. It writes `docs/development/accuracy-report.md`; `--check` fails when that is stale or a float
+  function has no model, never on a distance. `--golden DIR` measures another copy and prints (the self-test).
 - **`crmath_tables.py`** — recomputes every table of the vendored correctly rounded primitives
   (`src/crmath_data.cyr`, ADR-006) from MPFR at 400 bits and exact rationals, with rasayan's generator and its
   assertions, and compares each word with the vendored copy. The items must be exactly those `src/crmath.cyr` reads.
