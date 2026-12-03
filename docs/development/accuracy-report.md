@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**70 functions, 40,312 rows, 151,569 float outputs; 127,671 correctly rounded, 23,898 not.**
+**72 functions, 41,506 rows, 152,763 float outputs; 128,375 correctly rounded, 24,388 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -87,18 +87,25 @@ validate.py checks each of them against the Rust text.
 | `collective` | `borda_count` | A | Σ (n − 1 − rank) per candidate | 68 | 323 | 323 | 0 | 0.000 | collective.tsv:84 [0] |
 | `collective` | `VoteResult::new` | A | the scores given | 4 | 13 | 13 | 2 | 0.000 | collective.tsv:329 [0] |
 | `collective` | `VoteResult::from_json` | A | the decimals the document spells | 5 | 10 | 10 | 0 | 0.000 | collective.tsv:368 [1] |
+| `collective` | `wisdom_of_crowds` | B | the mean, the middle value(s), or the mean of the middle 80 %, exact | 672 | 672 | 549 | 3 | ∞ | collective.tsv:532 |
+| `collective` | `jury_theorem` | C | Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact | 522 | 522 | 155 | 0 | 5.858e+05 | collective.tsv:1620 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-23,871 outputs, the 40 farthest first.
+24,361 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
+| ∞ | collective.tsv:532 | wisdom_of_crowds(3 estimates, Mean) -> inf |
+| ∞ | collective.tsv:534 | wisdom_of_crowds(3 estimates, TrimmedMean) -> inf |
+| ∞ | collective.tsv:544 | wisdom_of_crowds(20 estimates, Mean) -> inf |
 | 7.386e+15 | influence.tsv:1055 | bass_diffusion(9007199254740993, 9007199254740995, 0.03, 0.38) -> 1.820765760385256e-16 |
+| 7.206e+15 | collective.tsv:588 | wisdom_of_crowds(12 estimates, TrimmedMean) -> 0.0 |
 | 6.725e+15 | influence.tsv:1057 | bass_diffusion(9007199254740993, 9007199254740995, 1e300, 1e300) -> 8.88178419700125e284 |
+| 6.005e+15 | collective.tsv:586 | wisdom_of_crowds(12 estimates, Mean) -> 0.0 |
 | 6.005e+15 | math.tsv:24576 | math::mean([3], 1.7976931348623157e308, 1.0, -1.7976931348623157e308) -> 0.0 |
 | 6.005e+15 | math.tsv:24585 | math::mean([3], 1e16, 1.0, -1e16) -> 0.0 |
 | 4.504e+15 | math.tsv:24483 | iter::sum([3], 1e16, 1.0, -1e16) -> 0.0 |
@@ -121,19 +128,14 @@ golden value unless it is listed below with distance ∞.
 | 2.162e+15 | opinion.tsv:567 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.3) -> 0.9, 0.1 |
 | 1.801e+15 | opinion.tsv:564 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.25) -> 0.1, 0.9 |
 | 1.801e+15 | opinion.tsv:565 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.25) -> 0.9, 0.1 |
-| 168.041 | population.tsv:1073 [1] | sir_step(0.99, 0.01, 0.0, 0.5, 100.0, 0.01) -> 0.9899505, 4.950000000000093e-5, 0.01 |
-| 130.640 | opinion.tsv:1922 | echo_chamber_index([1000], 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, ... |
-| 96.889 | population.tsv:536 | logistic_growth(662.9049562068315, 1.2570496050198385, 660.4073007937702) -> -3.1515509... |
-| 91.501 | network.tsv:3889 | average_clustering_coefficient(barabasi_albert_with_seed(2000, 10, 7), 1 queries) -> 0.... |
-| 74.449 | population.tsv:1539 [1] | sir_step(0.29613308960601015, 0.464035833820999, 0.47568098910064305, 0.191223711533378... |
-| 58.080 | population.tsv:1630 [0] | sir_step(0.1294595441070271, 0.13422178330042406, 0.057767871707099794, 1.4458999568402... |
-| 52.861 | population.tsv:766 | logistic_growth(759.1503614671096, 2.700977353564275, 764.5319924288618) -> 14.43334510... |
-| 43.835 | population.tsv:818 | logistic_growth(883.7825739823678, 0.8867669543046892, 875.4541810272631) -> -7.4556020... |
-| 37.922 | population.tsv:948 | logistic_growth(520.7462087548856, 2.9755077087162687, 524.1006537589928) -> 9.91729361... |
-| 32.640 | population.tsv:2462 [307] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 32.413 | population.tsv:701 | logistic_growth_step(524.1166979615452, 1.5865320313248263, 307.51532359053795, 0.87301... |
-| 30.633 | population.tsv:2462 [301] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 29.543 | math.tsv:24588 | math::mean([36], 2.19642984829371e-9, -1600910466.4834127, -5143.138242669623, -3.68861... |
-| 28.359 | population.tsv:2462 [295] | sir_trajectory(0.22217971507863843, 0.09000085087874679, 0.0, 0.2943565369450305, 0.335... |
-| 27.253 | math.tsv:24509 | iter::sum([20], -2.6763663386350335e-8, 205.97241657473546, 5262.747761963007, -5305.50... |
-| 26.832 | population.tsv:546 | logistic_growth(473.0472556300789, -0.9305256673216968, 459.8385075153331) -> 12.644137... |
+| 5.858e+05 | collective.tsv:1620 | jury_theorem(0.5000000000000001, 5000) -> 0.49435838628478573 |
+| 9.192e+04 | collective.tsv:1623 | jury_theorem(0.51, 2001) -> 0.8145669094575622 |
+| 3.005e+04 | collective.tsv:1387 | jury_theorem(0.6, 1000) -> 0.9999999999018562 |
+| 2.929e+04 | collective.tsv:1388 | jury_theorem(0.6, 1001) -> 0.9999999999224543 |
+| 2.363e+04 | collective.tsv:1622 | jury_theorem(0.999, 5000) -> 0.9999999999973764 |
+| 2.277e+04 | collective.tsv:1254 | jury_theorem(0.5000000000000001, 500) -> 0.4821676772245917 |
+| 2.216e+04 | collective.tsv:1353 | jury_theorem(0.55, 500) -> 0.9860275353483025 |
+| 2.077e+04 | collective.tsv:1386 | jury_theorem(0.6, 500) -> 0.9999961839538974 |
+| 1.518e+04 | collective.tsv:1320 | jury_theorem(0.51, 500) -> 0.6564399889615888 |
+| 1.484e+04 | collective.tsv:1354 | jury_theorem(0.55, 1000) -> 0.9991534507850279 |
+| 1.403e+04 | collective.tsv:1355 | jury_theorem(0.55, 1001) -> 0.9992446080897409 |

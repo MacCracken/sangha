@@ -256,3 +256,18 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   length {len} != candidate_count {n}`, `candidate index {c} out of bounds for {n} candidates`, `duplicate candidate
   index {c} in ballot`) are error form 11: a template whose `{}`s take the record's two usizes, printed unsigned. Later
   modules' messages with usizes use the same form.
+
+**Amended 2026-12-03 (M4a part 2): the wisdom of crowds and the jury theorem.**
+- **Enums.** `AggregationMethod` is `SngAggregationMethod`: `SNG_AGGREGATION_METHOD_MEAN` (0), `_MEDIAN` (1) and
+  `_TRIMMED_MEAN` (2), append-only, with `SNG_AGGREGATION_METHOD_COUNT`, `sng_aggregation_method_name` and its serde
+  JSON, as `Strategy` (M2b part 2). A word that is none of them can't be a Rust value, so `wisdom_of_crowds` refuses
+  it first, before the slice (`sng_wisdom_of_crowds needs an aggregation method`), as it does a null pointer.
+- **Row 9** stands: the trimmed mean sums the kept estimates in ascending total order. The port sorts only the ranks
+  it keeps, so the dropped ones are partitioned off and never sorted.
+- **Row 10.** The even median's other middle value is 1.1.0's `fold(f64::NEG_INFINITY, f64::max)` over the lower
+  half. Over finite estimates that is the greatest by total order, +0 above −0 as the row's `maximum` gives, so the
+  port takes the lower half's greatest total-order key. The bits are the same.
+- **Row 5.** `jury_theorem`'s `jury_size` is a usize's bits, compared and printed unsigned. Its n + 1 log-factorials,
+  1.1.0's `try_reserve_exact(n.saturating_add(1))`, are pool scratch. They are refused as 1.1.0 refuses them, with
+  `jury_size {n} is too large` (error form 11): at once when (n + 1) · 8 passes isize::MAX, and otherwise when the
+  pool can't have them.

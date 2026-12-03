@@ -56,6 +56,16 @@ decision rather than a bug fix:
 - The accuracy report (M3c part 2) finds `network::betweenness_centrality`'s float accumulation (σ and δ summed in
   binary64 over Brandes's order) up to 4.5 ulp from the exact Σ σ_st(v)/σ_st; 22 of 494 outputs are not correctly
   rounded. Candidate: exact path counts (integers) and rational dependencies, or a compensated sum.
+- The accuracy report (M4a part 2) finds two more in `collective`:
+  - `math::mean`'s overflow fallback, Σ (x / n), can overflow itself, since x / n can round up. So
+    `wisdom_of_crowds` gives +∞ for the mean of [MAX, MAX, MAX] and of twenty MAXes (exactly MAX), where 1.1.0's doc
+    says a mean of finite estimates can't overflow (its test's two MAXes halve exactly). Candidate: scale by a power
+    of two, which is exact, before summing, or the exact mean. Cancellation reaches it too, as for `mean`:
+    [1, 10¹⁶, −10¹⁶] × 4 gives 0 for 1/3.
+  - `collective::jury_theorem`'s log-space sum loses accuracy as the jury grows. The running log-factorials' rounding
+    grows with n, and `exp` turns an absolute error in a logarithm into a relative one: about 3 ulp up to n = 5, 59 at
+    25, 924 at 101 and 5.9·10⁵ at 5000, with 155 of 522 outputs correctly rounded. Candidate: the terms by the
+    recurrence C(n, k + 1) = C(n, k)·(n − k)/(k + 1) with a compensated sum, or a regularized incomplete beta function.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

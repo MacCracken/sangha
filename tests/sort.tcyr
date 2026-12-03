@@ -1,7 +1,7 @@
 # sort.tcyr — src/sort.cyr (M1 part 4; probe 4): what the golden rows can't see. The harness matches a NaN against any
 # NaN, so the order of NaNs by sign and payload is checked here bit for bit; the rest against a reference sort, every
 # selection against the sorted order, the refusals, introsort's heapsort fallback, and the orders that make a
-# quicksort quadratic, at 10^5 elements.
+# quicksort quadratic, at 10^5 elements. And (M4a part 2) the sort of a window of ranks, against the reference.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -266,6 +266,90 @@ fn test_existing_runs() {
     return 0;
 }
 
+# The window [from, to) of the n f64s at p sorted, as the trimmed mean does it: through the keys, the copy aside.
+fn ts_window(p, n, from, to): i64 {
+    _sng_keys_in_place(p, n);
+    _sng_sort_i64_window(p, n, from, to);
+    _sng_keys_in_place(p, n);
+    return 0;
+}
+
+# The sort of a window of ranks (M4a part 2, the trimmed mean): for random inputs with the special values and every
+# window, p[from, to) is the reference's, element for element, and nothing before it is above it or after it below
+# it; an ascending input stays as it is, a descending one ends ascending, 10^5 elements with a window at each end.
+fn test_window() {
+    test_group("window");
+    var a: i64[200];
+    var r: i64[200];
+    var bad_window = 0;
+    var bad_sides = 0;
+    var n = 0;
+    while (n <= 200) {
+        var from = 0;
+        while (from <= n) {
+            var to = from;
+            while (to <= n) {
+                var k = 0;
+                while (k < n) {
+                    var w = ts_rand();
+                    var pick = ts_rand() & 7;
+                    if (pick == 0) { w = w & 0x8000000000000007; }
+                    if (pick == 1) { w = (w & 0x8000000000000003) | 0x7FF0000000000000; }
+                    a[k] = w;
+                    r[k] = w;
+                    k = k + 1;
+                }
+                ts_window(&a, n, from, to);
+                ts_reference(&r, n);
+                k = from;
+                while (k < to) {
+                    if (a[k] != r[k]) { bad_window = bad_window + 1; }
+                    k = k + 1;
+                }
+                if (to > from) {
+                    var lo = _sng_total_key(a[from]);
+                    var hi = _sng_total_key(a[to - 1]);
+                    k = 0;
+                    while (k < n) {
+                        var kk = _sng_total_key(a[k]);
+                        if ((k < from && kk > lo) || (k >= to && kk < hi)) { bad_sides = bad_sides + 1; }
+                        k = k + 1;
+                    }
+                }
+                to = to + 1 + n / 5;
+            }
+            from = from + 1 + n / 7;
+        }
+        n = n + 1 + n / 4;
+    }
+    assert_eq(bad_window, 0, "the window is the reference's, element for element");
+    assert_eq(bad_sides, 0, "nothing before the window above it, nothing after it below it");
+    var big = 100000;
+    var p = alloc(big * 8);
+    var form = 0;
+    var ok = 1;
+    while (form < 3) {
+        var j = 0;
+        while (j < big) {
+            var v = (j * 7919) % big;
+            if (form == 1) { v = j; }
+            if (form == 2) { v = big - j; }
+            var x: f64 = f64_from(v);
+            store64(p + j * 8, load64(&x));
+            j = j + 1;
+        }
+        ts_window(p, big, big / 10, big - big / 10);
+        if (ts_sorted(p + (big / 10) * 8, big - 2 * (big / 10), 1) == 0) { ok = 0; }
+        var first: f64 = load64(p + (big / 10) * 8);
+        var want: f64 = f64_from(big / 10);
+        if (form == 2) { want = want + 1.0; }
+        if (first != want) { ok = 0; }
+        form = form + 1;
+    }
+    assert_eq(ok, 1, "10^5 elements: shuffled, ascending and descending, the middle 80 % sorted");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -274,6 +358,7 @@ fn main() {
     test_refusals_and_edges();
     test_fallback_and_adversarial_orders();
     test_existing_runs();
+    test_window();
     return assert_summary();
 }
 

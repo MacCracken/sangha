@@ -1384,9 +1384,10 @@ fn _par_doc_big_usize(): i64 {
     return 0;
 }
 
-# ── collective rows (M4a part 1) ────────────────────────────────────────────────────
+# ── collective rows (M4a) ───────────────────────────────────────────────────────────
 # A ballot list is `v:n`, then each ballot as `v:len` and its indices; a result is its winner (`i:` or `n:` for none),
-# then `v:count` and the scores.
+# then `v:count` and the scores. `wisdom_of_crowds` takes the estimates as `v:n` and its f64s, then the method as an
+# `e:AggregationMethod.<V>` token; `jury_theorem` (class C) its p and the jury's size as a usize's bits.
 
 var _par_ballots = 0;
 
@@ -1432,11 +1433,62 @@ fn _par_got_vote(r: *SngVoteResult) {
     return 0;
 }
 
+# The golden `e:` text of an AggregationMethod ("AggregationMethod.Median").
+fn _par_method_token(m): i64 {
+    if (m == SNG_AGGREGATION_METHOD_MEAN) { return "AggregationMethod.Mean"; }
+    if (m == SNG_AGGREGATION_METHOD_MEDIAN) { return "AggregationMethod.Median"; }
+    if (m == SNG_AGGREGATION_METHOD_TRIMMED_MEAN) { return "AggregationMethod.TrimmedMean"; }
+    return "AggregationMethod.Unknown";
+}
+
+# The method an `e:AggregationMethod.<V>` input k names, or -1.
+fn _par_method_in(k): i64 {
+    var vp = load64(_par_in_v + k * 8);
+    var vl = load64(_par_in_l + k * 8);
+    var m = 0;
+    while (m < SNG_AGGREGATION_METHOD_COUNT) {
+        if (_par_eq(vp, vl, _par_method_token(m)) == 1) { return m; }
+        m = m + 1;
+    }
+    return 0 - 1;
+}
+
 # One `collective` row.
 fn _par_collective(fp, fl): i64 {
     var e: SngError;
     var r: SngVoteResult;
     var c = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "jury_theorem") == 1) {
+        var tj, vj = sng_jury_theorem(_par_f(0), _par_in(1), &e);
+        _par_got_result(tj, vj, &e);
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "wisdom_of_crowds") == 1) {
+        if (_par_in_n < 2 || load64(_par_in_k) != 118) { return 0 - 1; }
+        var nw = _par_in(0);
+        if (nw < 0 || nw > 4000 || _par_in_n != nw + 2) { return 0 - 1; }
+        var method = _par_method_in(nw + 1);
+        if (method < 0) { return 0 - 1; }
+        if (_par_slice == 0) {
+            _par_slice = alloc(4000 * 8);
+            _par_points = alloc(4200 * 16);
+        }
+        _par_in_f64s(0, _par_slice);
+        var tw, vw = sng_wisdom_of_crowds(_par_slice, nw, method, &e);
+        _par_got_result(tw, vw, &e);
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AggregationMethod::to_json") == 1) {
+        var am = _par_method_in(0);
+        if (am < 0) { return 0 - 1; }
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_aggregation_method_to_json(am, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
     if (_par_eq(fp, fl, "plurality_vote") == 1) {
         var nv = _par_in(0);
         c = sng_plurality_vote(_par_in_v + 8, nv, _par_in(1 + nv), &r, &e);
@@ -1537,6 +1589,10 @@ fn _par_collective(fp, fl): i64 {
         } else {
             _par_got_err(c);
         }
+    } elif (_par_eq(fp, fl, "AggregationMethod::from_json") == 1) {
+        var got = 0;
+        c = sng_aggregation_method_from_json(p, n, &got, &e);
+        if (c == SNG_ERR_NONE) { _par_got_e(_par_method_token(got)); } else { _par_got_err(c); }
     } else {
         return 0;
     }
@@ -1572,7 +1628,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::exp") == 1 || _par_eq(fp, fl, "f64::exp_m1") == 1) { return 0; }
     if (_par_eq(fp, fl, "f64::ln") == 1 || _par_eq(fp, fl, "f64::ln_1p") == 1) { return 0; }
     if (_par_eq(fp, fl, "f64::powi") == 1) { return 0; }
-    if (_par_eq(fp, fl, "social_loafing") == 1) { return 0; }
+    if (_par_eq(fp, fl, "social_loafing") == 1 || _par_eq(fp, fl, "jury_theorem") == 1) { return 0; }
     return 0 - 1;
 }
 

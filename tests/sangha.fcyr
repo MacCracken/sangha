@@ -1,9 +1,8 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
-# part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a) and collective's two (M4a part 1),
-# on documents mutated from
-# valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
-# the text truncated; two documents spliced; deep nesting).
+# part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a) and collective's three (M4a), on
+# documents mutated from valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a
+# span doubled or cut; the text truncated; two documents spliced; deep nesting).
 #
 # For each it checks:
 # - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, (for the error reader) SNG_ERR_BUFFER_TOO_SMALL or (for
@@ -35,7 +34,7 @@ var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[24];
+var fz_seeds: i64[25];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -309,14 +308,28 @@ fn fz_network(p, n) {
     return 0;
 }
 
-# collective's readers on one document: a refusal is serde_json's or out of memory; an accepted ballot or result
-# round-trips, the two texts the same bytes and the two values equal.
+# collective's readers on one document: a refusal is serde_json's or out of memory; an accepted ballot, result or
+# aggregation method round-trips, the two texts the same bytes and the two values equal.
 fn fz_collective(p, n) {
     var b: SngRankedBallot;
     var r: SngVoteResult;
     var c1 = sng_ranked_ballot_from_json(p, n, &b);
     var c2 = sng_vote_result_from_json(p, n, &r);
-    fz_fold(c1 * 8 + c2);
+    var am = 0 - 1;
+    var c3 = sng_aggregation_method_from_json(p, n, &am);
+    fz_fold(c1 * 64 + c2 * 8 + c3);
+    if (c3 != SNG_ERR_NONE && c3 != SNG_ERR_DESERIALIZE && c3 != SNG_ERR_OUT_OF_MEMORY) { fz_bad("method code", p, n); }
+    if (c3 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var am2 = 0 - 1;
+        store64(fz_sb + 8, 0);
+        var w3 = sng_aggregation_method_to_json(am, fz_sb);
+        var r4 = sng_aggregation_method_from_json(load64(fz_sb), load64(fz_sb + 8), &am2);
+        if (w3 != 0 || r4 != 0 || am2 != am) { fz_bad("method round trip", p, n); }
+        fz_fold(am);
+    } elif (am != 0 - 1) {
+        fz_bad("a refused method left filled", p, n);
+    }
     if (c1 != SNG_ERR_NONE && c1 != SNG_ERR_DESERIALIZE && c1 != SNG_ERR_OUT_OF_MEMORY) { fz_bad("ballot code", p, n); }
     if (c2 != SNG_ERR_NONE && c2 != SNG_ERR_DESERIALIZE && c2 != SNG_ERR_OUT_OF_MEMORY) { fz_bad("result code", p, n); }
     if (c1 == SNG_ERR_NONE) {
@@ -463,7 +476,8 @@ fn main() {
     fz_seeds[21] = "{\"edges\":[[],[[1,1.0]]],\"x\":{\"y\":[1,\"]}\"]},\"node_count\":2}";
     fz_seeds[22] = "{\"node_count\":3,\"edges\":[[],[]]} x";
     fz_seeds[23] = "{\"winner\":1,\"scores\":[3.0,5.0,2.0]} [[2,0,1]]";
-    fz_nseeds = 24;
+    fz_seeds[24] = " {\"TrimmedMean\" : null} ";
+    fz_nseeds = 25;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

@@ -1293,6 +1293,18 @@ fn _sng_keys_in_place(p, n): i64 {
     return 0;
 }
 
+# Copies the n words at src to dst through `_sng_total_key`: the copy and the map in one pass (the wisdom of crowds
+# selects and sorts the keys of a copy).
+fn _sng_copy_keys(dst, src, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var w = load64(src + i * 8);
+        store64(dst + i * 8, w ^ ((w >>> 63) >> 1));
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Insertion sort of the words p[lo..hi] (inclusive), as signed integers.
 fn _sng_isort(p, lo, hi): i64 {
     var i = lo + 1;
@@ -1387,10 +1399,12 @@ fn _sng_depth_limit(n): i64 {
     return d;
 }
 
-# Introsort of p[lo..hi] (inclusive) with `depth` partitions left before heapsort: recurses into the smaller side
-# and loops on the larger, so the stack stays O(log n).
-fn _sng_introsort(p, lo, hi, depth): i64 {
-    while (hi - lo + 1 > _SNG_SORT_SMALL) {
+# Introsort of p[lo..hi] (inclusive) with `depth` partitions left before heapsort, sorting only the ranks
+# [from, to): a range that the partitions leave wholly outside them already holds its own ranks, in no particular
+# order, and is not sorted further. Recurses into the smaller side and loops on the larger, so the stack stays
+# O(log n).
+fn _sng_introsort_window(p, lo, hi, depth, from, to): i64 {
+    while (hi - lo + 1 > _SNG_SORT_SMALL && hi >= from && lo < to) {
         if (depth == 0) {
             _sng_heapsort(p, lo, hi);
             return 0;
@@ -1398,21 +1412,33 @@ fn _sng_introsort(p, lo, hi, depth): i64 {
         depth = depth - 1;
         var j = _sng_partition(p, lo, hi);
         if (j - lo < hi - j) {
-            _sng_introsort(p, lo, j, depth);
+            _sng_introsort_window(p, lo, j, depth, from, to);
             lo = j + 1;
         } else {
-            _sng_introsort(p, j + 1, hi, depth);
+            _sng_introsort_window(p, j + 1, hi, depth, from, to);
             hi = j;
         }
     }
-    if (hi > lo) { _sng_isort(p, lo, hi); }
+    if (hi > lo && hi >= from && lo < to) { _sng_isort(p, lo, hi); }
     return 0;
+}
+
+# Introsort of p[lo..hi] (inclusive), every rank, with `depth` partitions left before heapsort.
+fn _sng_introsort(p, lo, hi, depth): i64 {
+    return _sng_introsort_window(p, lo, hi, depth, lo, hi + 1);
 }
 
 # Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0). As Rust's
 # sort does, it first measures the run the words start with: when it is the whole input, ascending is done and
 # strictly descending is reversed, in one pass; otherwise the introsort runs, the scan having cost the run's length.
 fn _sng_sort_i64(p, n): i64 {
+    return _sng_sort_i64_window(p, n, 0, n);
+}
+
+# `_sng_sort_i64` for the ranks [from, to) only (0 ≤ from ≤ to ≤ n): p[from, to) ends ascending, every word before
+# from is ≤ them and every word after ≥ them, those two ranges in no particular order. On total-order keys it sorts a
+# window of f64s: the trimmed mean sorts only what it keeps.
+fn _sng_sort_i64_window(p, n, from, to): i64 {
     if (n < 2) { return 0; }
     var k = 1;
     if (load64(p + 8) < load64(p)) {
@@ -1431,7 +1457,7 @@ fn _sng_sort_i64(p, n): i64 {
         while (k < n && load64(p + k * 8) >= load64(p + (k - 1) * 8)) { k = k + 1; }
         if (k == n) { return 0; }
     }
-    _sng_introsort(p, 0, n - 1, _sng_depth_limit(n));
+    _sng_introsort_window(p, 0, n - 1, _sng_depth_limit(n), from, to);
     return 0;
 }
 
@@ -8152,7 +8178,7 @@ fn sng_betweenness_centrality(net: *SngSocialNetwork, node, err: *SngError = 0):
 
 # collective.cyr — sangha 1.1.0's src/collective.rs: group decisions. M4a part 1 ports the voting: `RankedBallot` and
 # `VoteResult` with their serde JSON, `plurality_vote`, `borda_count`, `condorcet_winner` and `majority_rule`; part 2
-# the wisdom of crowds and the jury theorem.
+# the wisdom of crowds (`AggregationMethod` and its JSON, `wisdom_of_crowds`) and `jury_theorem`.
 #
 # `RankedBallot { ranking: Vec<usize> }` and `VoteResult { winner: Option<usize>, scores: Vec<f64> }` own vectors, so
 # each is a record in the caller's storage whose vector the counted allocator owns (ADR-005 row 4): `_new` copies the
@@ -8164,6 +8190,11 @@ fn sng_betweenness_centrality(net: *SngSocialNetwork, node, err: *SngError = 0):
 #
 # The scores are integers held in f64s, so every sum is exact: plurality counts votes, Borda adds n − 1 − rank. The
 # winner is the one candidate within f64::EPSILON of the highest score (1.1.0's test), else none.
+#
+# The wisdom of crowds selects and sorts the total-order keys of a copy from the pool (`src/sort.cyr`); the trimmed mean
+# sums what it keeps in ascending total order, where 1.1.0's order is the one its selection leaves (ADR-005 row 9).
+# The jury theorem is 1.1.0's log-space sum, transcribed: the running log-factorials, then one `exp` per term, with
+# correctly rounded `ln` and `exp` (ADR-006, class C).
 
 # `None` for a winner: a tie, or no Condorcet winner.
 const SNG_NO_WINNER = -1;
@@ -8180,6 +8211,17 @@ struct SngVoteResult {
     scores;
     count;
 }
+
+# 1.1.0's `AggregationMethod`, in declaration order (append-only, never renumbered: the Cyrius form of
+# #[non_exhaustive]).
+enum SngAggregationMethod {
+    SNG_AGGREGATION_METHOD_MEAN = 0;
+    SNG_AGGREGATION_METHOD_MEDIAN = 1;
+    SNG_AGGREGATION_METHOD_TRIMMED_MEAN = 2;
+}
+
+# The number of aggregation methods: every method is in 0 .. SNG_AGGREGATION_METHOD_COUNT − 1.
+const SNG_AGGREGATION_METHOD_COUNT = 3;
 
 # The words a vector of n of them takes, refused as `cannot allocate {n} elements` (1.1.0's `try_filled_vec`) when
 # the block can't be had or n is 2⁶³ or more; 0 for n = 0.
@@ -8459,6 +8501,76 @@ fn sng_vote_result_from_json(text, n, out: *SngVoteResult, err: *SngError = 0): 
     return SNG_ERR_NONE;
 }
 
+# ── AggregationMethod ──────────────────────────────────────────────────────────────────
+
+# A method's Rust variant name ("TrimmedMean"), as serde writes it; "Unknown" for a value that is no method.
+#must_use
+fn sng_aggregation_method_name(method): cstring {
+    match method {
+        SNG_AGGREGATION_METHOD_MEAN => { return "Mean"; }
+        SNG_AGGREGATION_METHOD_MEDIAN => { return "Median"; }
+        SNG_AGGREGATION_METHOD_TRIMMED_MEAN => { return "TrimmedMean"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# 1 when the value is an aggregation method.
+#must_use
+#pure
+fn _sng_is_aggregation_method(m): i64 {
+    if (m >= 0 && m < SNG_AGGREGATION_METHOD_COUNT) { return 1; }
+    return 0;
+}
+
+# The methods' names in order, into names[0, SNG_AGGREGATION_METHOD_COUNT).
+fn _sng_aggregation_method_names(names): i64 {
+    var k = 0;
+    while (k < SNG_AGGREGATION_METHOD_COUNT) {
+        store64(names + k * 8, sng_aggregation_method_name(k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the method's JSON, serde's unit variant `"Median"`, to the builder sb. SNG_ERR_NONE, or
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a value that is no method or a null builder.
+#must_use
+fn sng_aggregation_method_to_json(method, sb, err: *SngError = 0): i64 {
+    if (sb == 0 || _sng_is_aggregation_method(method) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_aggregation_method_to_json needs a method and a builder");
+    }
+    var name = sng_aggregation_method_name(method);
+    var e = _sng_json_w_reserve(sb, strlen(name) + 2);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, name); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an AggregationMethod document, text[0, n), into *out as serde reads a unit variant: `"Median"` or
+# `{"Median":null}`. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out untouched), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_aggregation_method_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_aggregation_method_from_json needs a method and a text");
+    }
+    var names[24];
+    _sng_aggregation_method_names(&names);
+    var doc[_SNG_JSON_DOC_SIZE];
+    var j[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) {
+        e = _sng_json_unit_variant(_sng_json_root(&doc), &names, SNG_AGGREGATION_METHOD_COUNT, &j);
+    }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    store64(out, load64(&j));
+    return SNG_ERR_NONE;
+}
+
 # ── the votes ──────────────────────────────────────────────────────────────────────────
 
 # The winner of count scores at p: the one candidate within f64::EPSILON of the highest (1.1.0's fold from −∞ with
@@ -8723,4 +8835,130 @@ fn sng_majority_rule(votes, n, err: *SngError = 0): Result {
     }
     if (yes * 2 > n) { return Ok(1); }
     return Ok(0);
+}
+
+# ── the wisdom of crowds and the jury ─────────────────────────────────────────────────────
+
+# `wisdom_of_crowds(estimates, method)`: the n estimates at `estimates` aggregated by `method`. Mean: the arithmetic
+# mean, summed in index order. Median: the middle value by total order, or for an even n the midpoint of the larger
+# half's least and the smaller half's greatest. TrimmedMean: the mean of what is left once the ⌊n/10⌋ least and the
+# ⌊n/10⌋ greatest are dropped, summed in ascending total order (ADR-005 row 9); for n < 10 the plain mean. Ok(the
+# aggregate's bits), or Err: ComputationError for a method that is none of the three or a malformed slice, then, in
+# 1.1.0's order, for none (`no estimates provided`) or the first estimate that is not finite; SNG_ERR_OUT_OF_MEMORY
+# when the copy the median and the trimmed mean work on can't be had from the pool.
+#must_use
+fn sng_wisdom_of_crowds(estimates, n, method, err: *SngError = 0): Result {
+    if (_sng_is_aggregation_method(method) == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_wisdom_of_crowds needs an aggregation method"));
+    }
+    var c = _sng_validate_slice(estimates, n, "estimates.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "no estimates provided")); }
+    var k = 0;
+    while (k < n) {
+        var x: f64 = load64(estimates + k * 8);
+        if (!(x - x == 0.0)) { return Err(_sng_validate_finite_at(x, "estimates", k, err)); }
+        k = k + 1;
+    }
+    var trim = n / 10;
+    if (method == SNG_AGGREGATION_METHOD_MEAN || (method == SNG_AGGREGATION_METHOD_TRIMMED_MEAN && trim == 0)) {
+        var m: f64 = _sng_mean(estimates, n);
+        return Ok(load64(&m));
+    }
+    # A copy of the estimates' total-order keys (src/sort.cyr), selected or sorted as integers.
+    var p = 0;
+    var slot = 0 - 1;
+    p, slot = _sng_scratch_take(_sng_sz_mul(n, 8));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    _sng_copy_keys(p, estimates, n);
+    var r: f64 = 0.0;
+    if (method == SNG_AGGREGATION_METHOD_MEDIAN) {
+        var half = n / 2;
+        var upper: f64 = _sng_total_key(_sng_select_i64(p, n, half));
+        r = upper;
+        if (n % 2 == 0) {
+            # The other middle value is the greatest of the lower half: 1.1.0's fold of f64::max from −inf, which over
+            # finite estimates is the greatest by total order (+0 above −0, as P12b's max gives), so a key's.
+            var kb = load64(p);
+            var j = 1;
+            while (j < half) {
+                var kj = load64(p + j * 8);
+                if (kj > kb) { kb = kj; }
+                j = j + 1;
+            }
+            var below: f64 = _sng_total_key(kb);
+            r = _sng_midpoint(below, upper);
+        }
+    } else {
+        # The ⌊n/10⌋ least and greatest keys need only be partitioned off; the kept ones are sorted, then mapped back.
+        _sng_sort_i64_window(p, n, trim, n - trim);
+        _sng_keys_in_place(p + trim * 8, n - 2 * trim);
+        r = _sng_mean(p + trim * 8, n - 2 * trim);
+    }
+    _sng_scratch_give(p, slot);
+    return Ok(load64(&r));
+}
+
+# `jury_theorem(p, jury_size)`: the probability that a strict majority of jury_size independent jurors, each right with
+# probability p, is right: Σ C(n, k) pᵏ (1 − p)ⁿ⁻ᵏ over k from ⌊n/2⌋ + 1 to n (an even jury's tie counts as wrong),
+# summed in log space as 1.1.0 does, then capped at 1. jury_size is a usize (ADR-005 row 5). Ok(the probability's
+# bits), or Err(ComputationError), in 1.1.0's order, for a p that is not finite or not in (0.5, 1), a jury_size of 0,
+# then `jury_size {n} is too large` when the n + 1 log-factorials (a scratch from the pool) can't be had.
+#must_use
+fn sng_jury_theorem(p: f64, jury_size, err: *SngError = 0): Result {
+    if (!(p > 0.5 && p < 1.0 && jury_size != 0)) {
+        var c = _sng_validate_finite(p, "p", err);
+        if (c != SNG_ERR_NONE) { return Err(c); }
+        if (p <= 0.5 || p >= 1.0) {
+            return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+                "p must be in (0.5, 1.0) for the jury theorem to hold"));
+        }
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "jury_size must be > 0"));
+    }
+    var n = jury_size;
+    # `try_reserve_exact(n.saturating_add(1))` of f64s: refused when (n + 1) · 8 passes isize::MAX (always for a usize
+    # of 2⁶³ or more, negative here), or by the pool.
+    var fact = 0;
+    var slot = 0 - 1;
+    if (n > 0) {
+        var bytes = _sng_sz_mul(n + 1, 8);
+        if (bytes > 0) { fact, slot = _sng_scratch_take(bytes); }
+    }
+    if (fact == 0) {
+        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "jury_size {} is too large", n, 0));
+    }
+    store64(fact, 0);
+    var acc: f64 = 0.0;
+    var i = 1;
+    while (i <= n) {
+        var fi: f64 = f64_from(i);
+        var li: f64 = _sng_ln(fi);
+        acc = acc + li;
+        store64(fact + i * 8, load64(&acc));
+        i = i + 1;
+    }
+    var ln_p: f64 = _sng_ln(p);
+    var q: f64 = 1.0 - p;
+    var ln_q: f64 = _sng_ln(q);
+    var ln_n: f64 = load64(fact + n * 8);
+    var prob: f64 = 0.0;
+    var k = n / 2 + 1;
+    while (k <= n) {
+        var ln_k: f64 = load64(fact + k * 8);
+        var ln_nk: f64 = load64(fact + (n - k) * 8);
+        var d1: f64 = ln_n - ln_k;
+        var ln_binom: f64 = d1 - ln_nk;
+        var fk: f64 = f64_from(k);
+        var fnk: f64 = f64_from(n - k);
+        var tp: f64 = fk * ln_p;
+        var tq: f64 = fnk * ln_q;
+        var s1: f64 = ln_binom + tp;
+        var ln_term: f64 = s1 + tq;
+        var term: f64 = _sng_exp(ln_term);
+        prob = prob + term;
+        k = k + 1;
+    }
+    _sng_scratch_give(fact, slot);
+    var r: f64 = _sng_min(prob, 1.0);
+    return Ok(load64(&r));
 }

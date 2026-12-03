@@ -6,12 +6,12 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 222 ported; 21 at M4a part 2, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 243 ported; 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
 | `src/coalition.rs` | 32 | 0 | 0 | 32 (M5a) |
-| `src/collective.rs` | 45 | 25 | 0 | 20 (M4a part 2) |
+| `src/collective.rs` | 45 | 45 | 0 | — |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
 | `src/error.rs` | 11 | 11 | 0 | — |
@@ -24,13 +24,14 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 8 | 0 | 1 (M4a part 2), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **222** | **0** | |
+| `tests/integration.rs` | 14 | 9 | 0 | 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **243** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
+| `src/collective.rs` `test_aggregation_method_serde_roundtrip` | `tests/collective.tcyr` `test_aggregation_method_serde_roundtrip` |
 | `src/collective.rs` `test_borda_duplicate_candidate_error` | `tests/collective.tcyr` `test_borda_duplicate_candidate_error` |
 | `src/collective.rs` `test_borda_empty_error` | `tests/collective.tcyr` `test_borda_empty_error` |
 | `src/collective.rs` `test_borda_known_result` | `tests/collective.tcyr` `test_borda_known_result` |
@@ -44,6 +45,14 @@
 | `src/collective.rs` `test_condorcet_single_candidate_still_validates` | `tests/collective.tcyr` `test_condorcet_single_candidate_still_validates` |
 | `src/collective.rs` `test_condorcet_zero_candidates_error` | `tests/collective.tcyr` `test_condorcet_zero_candidates_error` |
 | `src/collective.rs` `test_huge_candidate_count_is_error_not_panic` | `tests/collective.tcyr` `test_huge_candidate_count_is_error_not_panic` |
+| `src/collective.rs` `test_jury_theorem_even_jury` | `tests/collective.tcyr` `test_jury_theorem_even_jury` |
+| `src/collective.rs` `test_jury_theorem_high_accuracy` | `tests/collective.tcyr` `test_jury_theorem_high_accuracy` |
+| `src/collective.rs` `test_jury_theorem_p_one_error` | `tests/collective.tcyr` `test_jury_theorem_p_one_error` |
+| `src/collective.rs` `test_jury_theorem_p_too_low_error` | `tests/collective.tcyr` `test_jury_theorem_p_too_low_error` |
+| `src/collective.rs` `test_jury_theorem_reference_values` | `tests/collective.tcyr` `test_jury_theorem_reference_values` |
+| `src/collective.rs` `test_jury_theorem_single_juror` | `tests/collective.tcyr` `test_jury_theorem_single_juror` |
+| `src/collective.rs` `test_jury_theorem_three_jurors` | `tests/collective.tcyr` `test_jury_theorem_three_jurors` |
+| `src/collective.rs` `test_jury_theorem_zero_jurors_error` | `tests/collective.tcyr` `test_jury_theorem_zero_jurors_error` |
 | `src/collective.rs` `test_majority_empty_error` | `tests/collective.tcyr` `test_majority_empty_error` |
 | `src/collective.rs` `test_majority_even_split_false` | `tests/collective.tcyr` `test_majority_even_split_false` |
 | `src/collective.rs` `test_majority_false` | `tests/collective.tcyr` `test_majority_false` |
@@ -56,6 +65,17 @@
 | `src/collective.rs` `test_plurality_zero_candidates_error` | `tests/collective.tcyr` `test_plurality_zero_candidates_error` |
 | `src/collective.rs` `test_ranked_ballot_serde_roundtrip` | `tests/collective.tcyr` `test_ranked_ballot_serde_roundtrip` |
 | `src/collective.rs` `test_vote_result_serde_roundtrip` | `tests/collective.tcyr` `test_vote_result_serde_roundtrip` |
+| `src/collective.rs` `test_wisdom_empty_error` | `tests/collective.tcyr` `test_wisdom_empty_error` |
+| `src/collective.rs` `test_wisdom_extreme_values_do_not_overflow` | `tests/collective.tcyr` `test_wisdom_extreme_values_do_not_overflow` |
+| `src/collective.rs` `test_wisdom_matches_sorted_reference` | `tests/collective.tcyr` `test_wisdom_matches_sorted_reference` |
+| `src/collective.rs` `test_wisdom_mean` | `tests/collective.tcyr` `test_wisdom_mean` |
+| `src/collective.rs` `test_wisdom_median_even` | `tests/collective.tcyr` `test_wisdom_median_even` |
+| `src/collective.rs` `test_wisdom_median_odd` | `tests/collective.tcyr` `test_wisdom_median_odd` |
+| `src/collective.rs` `test_wisdom_median_unsorted_even_and_odd` | `tests/collective.tcyr` `test_wisdom_median_unsorted_even_and_odd` |
+| `src/collective.rs` `test_wisdom_nan_error` | `tests/collective.tcyr` `test_wisdom_nan_error` |
+| `src/collective.rs` `test_wisdom_single_estimate` | `tests/collective.tcyr` `test_wisdom_single_estimate` |
+| `src/collective.rs` `test_wisdom_trimmed_mean` | `tests/collective.tcyr` `test_wisdom_trimmed_mean` |
+| `src/collective.rs` `test_wisdom_trimmed_mean_small_input` | `tests/collective.tcyr` `test_wisdom_trimmed_mean_small_input` |
 | `src/error.rs` `test_error_display` | `tests/error.tcyr` `test_error_display` |
 | `src/error.rs` `test_error_serde_roundtrip` | `tests/json.tcyr` `test_error_serde_roundtrip` |
 | `src/error.rs` `test_finite_result` | `tests/error.tcyr` `test_finite_result` |
@@ -249,6 +269,7 @@
 | `tests/integration.rs` `test_borda_elects_broadly_preferred` | `tests/collective.tcyr` `test_borda_elects_broadly_preferred` |
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
+| `tests/integration.rs` `test_jury_theorem_increases_with_size` | `tests/collective.tcyr` `test_jury_theorem_increases_with_size` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
 | `tests/integration.rs` `test_prisoners_dilemma_nash` | `tests/game_theory.tcyr` `test_prisoners_dilemma_nash` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |

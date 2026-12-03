@@ -58,13 +58,7 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {
-    # collective (M4a part 1 ported the voting): the wisdom of crowds and the jury theorem in part 2.
-    "collective::enum AggregationMethod": "M4a part 2", "collective::AggregationMethod: Serialize": "M4a part 2",
-    "collective::AggregationMethod: Deserialize": "M4a part 2", "collective::wisdom_of_crowds": "M4a part 2",
-    "collective::jury_theorem": "M4a part 2", "collective::AggregationMethod::Mean": "M4a part 2",
-    "collective::AggregationMethod::Median": "M4a part 2", "collective::AggregationMethod::TrimmedMean": "M4a part 2",
-}
+WAITING = {}
 
 
 def snake(camel):

@@ -544,6 +544,43 @@ def e_vote_doc(text):
     return [Fraction(x) for x in scores]
 
 
+def e_wisdom(xs, method):
+    """1.1.0's doc: Mean the arithmetic mean; Median the middle value, or the midpoint of the two middle values; and
+    TrimmedMean the mean once the ⌊n/10⌋ lowest and highest are removed. Nothing when 1.1.0 refuses (no estimates, a
+    non-finite one)."""
+    if not xs or any(is_nan(x) or abs(x) == float("inf") for x in xs):
+        return []
+    q = sorted(Fraction(x) for x in xs)
+    n = len(q)
+    name = method[1].split(".", 1)[1]
+    if name == "Mean":
+        return [sum(q, Fraction(0)) / n]
+    if name == "Median":
+        return [q[n // 2] if n % 2 else (q[n // 2 - 1] + q[n // 2]) / 2]
+    cut = n // 10
+    kept = q[cut:n - cut]
+    return [sum(kept, Fraction(0)) / len(kept)]
+
+
+def e_jury(p, n):
+    """1.1.0's doc: P = Σ_{k=⌊n/2⌋+1}^{n} C(n, k) p^k (1 − p)^(n−k), the chance a strict majority of n jurors is right,
+    capped at 1. p = a/d is dyadic, so P = Σ C(n, k) a^k b^(n−k) / d^n with b = d − a, a homogeneous polynomial summed
+    by Horner in integers. Nothing when 1.1.0 refuses (p not in (0.5, 1), no jurors, n + 1 words past isize::MAX)."""
+    n %= 2 ** 64
+    if not 0.5 < p < 1.0 or n == 0 or min(n + 1, 2 ** 64 - 1) * 8 >= 2 ** 63:
+        return []
+    q = Fraction(p)
+    a, d = q.numerator, q.denominator
+    b = d - a
+    t = n // 2 + 1
+    acc, c, bp = 0, 1, 1                      # c = C(n, k) for k = n, n − 1, …, t; bp = b^(n − k)
+    for k in range(n, t - 1, -1):
+        acc = acc * a + c * bp
+        bp *= b
+        c = c * k // (n - k + 1)
+    return [min(Fraction(acc * a ** t, d ** n), Fraction(1))]
+
+
 def d_network_from_json(toks):
     v = d_json_tree(unquote(toks[0][2:]))
     edges = v["edges"] if isinstance(v, dict) else v[1]
@@ -843,6 +880,9 @@ def models(root):
     table["borda_count"] = ("Σ (n − 1 − rank) per candidate", lambda a: e_borda(a[0], a[1]))
     table["VoteResult::new"] = ("the scores given", lambda a: [ext(x) for x in a[1]])
     table["VoteResult::from_json"] = ("the decimals the document spells", lambda a: e_vote_doc(a[0]))
+    table["wisdom_of_crowds"] = ("the mean, the middle value(s), or the mean of the middle 80 %, exact",
+                                 lambda a: e_wisdom(a[0], a[1]))
+    table["jury_theorem"] = ("Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact", lambda a: e_jury(a[0], a[1]))
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",

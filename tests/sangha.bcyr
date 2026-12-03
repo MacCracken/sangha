@@ -795,7 +795,10 @@ fn bench_ballots(bs, c): i64 {
 }
 
 # collective/borda_count_50v_5c: borda_count of 50 ballots of 5, 10^5 times, each result dropped (as criterion drops
-# 1.1.0's); collective/condorcet_50v_10c: condorcet_winner of 50 ballots of 10, 10^5 times.
+# 1.1.0's); collective/condorcet_50v_10c: condorcet_winner of 50 ballots of 10, 10^5 times;
+# collective/jury_theorem_101: jury_theorem(0.7, 101), 10^5 times; collective/wisdom_median_1001 and
+# collective/wisdom_trimmed_mean_1001: wisdom_of_crowds over 1.1.0's 1,001 estimates ((x · 7919) mod 1001) · 0.37,
+# 10^4 times each.
 fn bench_collective(): i64 {
     var bs[800];
     _bn_sink = _bn_sink + bench_ballots(&bs, 5);
@@ -831,6 +834,44 @@ fn bench_collective(): i64 {
         sng_ranked_ballot_drop(&bs + i * 16);
         i = i + 1;
     }
+    var j = bench_new("collective/jury_theorem_101");
+    bench_batch_start(j);
+    i = 0;
+    while (i < 100000) {
+        var tj, vj = sng_jury_theorem(0.7, 101);
+        _bn_sink = _bn_sink + tj + vj;
+        i = i + 1;
+    }
+    bench_batch_stop(j, 100000);
+    bench_report(j);
+    var est[8008];
+    i = 0;
+    while (i < 1001) {
+        var xf: f64 = f64_from((i * 7919) % 1001);
+        var y: f64 = xf * 0.37;
+        store64(&est + i * 8, load64(&y));
+        i = i + 1;
+    }
+    var md = bench_new("collective/wisdom_median_1001");
+    bench_batch_start(md);
+    i = 0;
+    while (i < 10000) {
+        var tm, vm = sng_wisdom_of_crowds(&est, 1001, SNG_AGGREGATION_METHOD_MEDIAN);
+        _bn_sink = _bn_sink + tm + vm;
+        i = i + 1;
+    }
+    bench_batch_stop(md, 10000);
+    bench_report(md);
+    var tr = bench_new("collective/wisdom_trimmed_mean_1001");
+    bench_batch_start(tr);
+    i = 0;
+    while (i < 10000) {
+        var tt, vt = sng_wisdom_of_crowds(&est, 1001, SNG_AGGREGATION_METHOD_TRIMMED_MEAN);
+        _bn_sink = _bn_sink + tt + vt;
+        i = i + 1;
+    }
+    bench_batch_stop(tr, 10000);
+    bench_report(tr);
     return 0;
 }
 

@@ -1666,3 +1666,96 @@ wait for part 2.
 - coverage is 90 of 90 public functions;
 - surface parity, the ledgers (222 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 25. M4a part 2: the wisdom of crowds and the jury theorem, completing collective (2026-12-03)
+
+This part ports the rest of collective.rs: `AggregationMethod`, `wisdom_of_crowds` and `jury_theorem`.
+
+**`AggregationMethod`** is an append-only enum, `SNG_AGGREGATION_METHOD_MEAN`, `_MEDIAN` and `_TRIMMED_MEAN`, with its
+name and serde's unit-variant JSON, as `Strategy`'s. A word that is none of them is refused before anything else,
+as a null pointer is (ADR-005 amended).
+
+**`wisdom_of_crowds`** checks in 1.1.0's order (no estimates, then the first that isn't finite, after the slice) and
+then aggregates:
+- Mean is `mean` over the estimates as given, and so is TrimmedMean below 10 estimates, where ⌊n/10⌋ = 0.
+- The median and the trimmed mean work on a pool copy of the estimates' total-order keys, made in one pass. The
+  median selects the middle key. For an even count, the other middle value is the lower half's greatest key. That
+  is 1.1.0's fold of `f64::max` from −inf over finite estimates, since the fold's +0 above −0 (P12b) is total
+  order's too.
+- The trimmed mean sorts only the ranks it keeps (`_sng_sort_i64_window`): the introsort stops at any range wholly
+  outside them, which the partitions have filled with its own ranks. It maps those keys back and takes `mean` of
+  them, summed in ascending total order (P12a, ADR-005 row 9).
+
+**`jury_theorem`** is 1.1.0's log-space sum, transcribed: the running log-factorials Σ ln i, `ln p`, `ln(1 − p)`,
+one `exp` per term from ⌊n/2⌋ + 1 to n in that order, then `min(1)`, with the correctly rounded primitives. Its size
+is a usize. The n + 1 log-factorials are pool scratch, refused with 1.1.0's `jury_size {n} is too large`: at once when
+(n + 1) · 8 passes isize::MAX, else when the pool can't have them.
+
+**Golden `collective`: +1,333 rows (1,698 in all)**, both models in agreement:
+- `wisdom_of_crowds` (B): 714 rows, the three methods over 238 crowds, 42 of them refusals. The crowds:
+  - 1.1.0's tests', with its sorted-reference test's ten xorshift crowds;
+  - bhava's calls (`[42, 45, 38, 50, 40]` three ways, and the empty one);
+  - the benchmark's 1,001 estimates;
+  - the non-finite values at each place;
+  - signed zeros in every arrangement;
+  - sums past `f64::MAX` and near half of it;
+  - subnormals and cancelling sums;
+  - every size from 1 to 41, across the trim's steps;
+  - and seeded crowds of every scale.
+- `jury_theorem` (C): 593 rows, 71 of them refusals. They cover:
+  - 1.1.0's tests' and the benchmark's calls;
+  - p at 0.5 and 1 and their neighbours, and every special value, each at sizes 0, 1 and 4;
+  - usizes no machine can allocate (usize::MAX, 2⁶³, 2⁶⁰ − 1);
+  - twelve values of p from just above 0.5 to just below 1, by sizes 1–25, 50, 51, 99–101, 500, 1,000 and 1,001;
+  - four calls at 2,001 and 5,000 jurors;
+  - and 80 seeded calls.
+- `AggregationMethod`'s JSON (A): 3 written, 23 read.
+
+The two models differ:
+- gen.py transcribes 1.1.0: the fold of `f64::max` for the even median, the log-factorials in a loop;
+- validate.py takes the even median's lower value from its total-order sort, builds the log-factorials with
+  `itertools.accumulate`, and reads its own MPFR binding.
+
+All 1,333 rows replay on four targets. The wisdom rows are at 0 ulp, and the jury's, gated at 0 ulp with
+`social_loafing`, are too.
+
+**The accuracy report** finds two limits of 1.1.0's algorithms (roadmap):
+- `mean`'s overflow fallback, Σ (x / n), overflows itself when x / n rounds up: +∞ for three `f64::MAX` (exactly
+  `f64::MAX`), where 1.1.0's doc says a mean of finite estimates can't overflow.
+- The jury's log-space sum loses accuracy with the jury's size: about 3 ulp up to 5 jurors, 59 at 25, 924 at 101 and
+  5.9·10⁵ at 5,000. 155 of the 522 outputs are correctly rounded.
+
+**Tests:** collective.rs's last 20 tests and `test_jury_theorem_increases_with_size` (`tests/collective.tcyr`, 265
+assertions; 243 of 425 Rust tests in all). The port's own tests cover:
+- the messages and their order (a usize jury, the method first);
+- `AggregationMethod`'s JSON forms;
+- a refused scratch for the wisdom of crowds and the jury, each sized past the pool's slots;
+- the 10³-round soak, now with both functions, with the heap and the pool unmoved.
+
+`tests/sort.tcyr` checks the windowed sort against the reference, for every window of random inputs with the
+special values, and at 10⁵ elements. The fuzz harness runs `AggregationMethod`'s reader.
+
+**The review.** Interleaved A/Bs against the plain forms (a full sort; a select, then the fold), pinned to one core,
+three runs each:
+- the median: 16.2 → 12.2 µs;
+- the trimmed mean: 41.1 → 35.5 µs;
+- the full sorts, through the windowed introsort, 1–1.5 % slower: 73.8 against 72.9 µs for 1,000 doubles, and
+  Lorenz 49.6 against 48.9 µs.
+
+**The twins** at load 4.0–4.2, the lowest of three pinned runs:
+- `jury_theorem_101`: 8.33 µs (Rust 889 ns, 9.4×), 8.2 µs of it the 103 correctly rounded `ln` and 51 `exp`. A
+  generated table of 1.1.0's running log-factorials would give the same bits in about a third of the time: a
+  candidate for M4's milestone-end review.
+- `wisdom_median_1001`: 12.0 µs (2.47 µs, 4.9×).
+- `wisdom_trimmed_mean_1001`: 35.1 µs (4.51 µs, 7.8×). 1.1.0 selects twice, O(n), where P12a's ascending sum needs
+  the kept values sorted.
+
+**Surface.** collective.rs's 20 public items are all mapped, and nothing waits for a later part.
+
+**Gates:** every step exits 0 in 307 s at load about 4, except `cyrius distlib --check`. A comment edited in
+`src/collective.cyr` during the run left `dist/sangha.cyr` one comment behind. Regenerated, `distlib --check`, the
+file's fmt and lint, the build and its tests pass.
+- The sixteen test files pass on four targets, with one parity summary line on all four (55,882 ok, 14 accepted).
+- Coverage is 95 of 95 public functions.
+- Surface parity, the ledgers (243 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

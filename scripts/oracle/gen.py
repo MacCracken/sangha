@@ -69,7 +69,12 @@ Modules (in tests/golden/modules.txt order):
   part 2) `betweenness_centrality` (B), Brandes transcribed, on the same networks and six generated ones;
 - collective: src/collective.rs (M4a part 1), class A: `plurality_vote`, `borda_count`, `condorcet_winner` and
   `majority_rule` over 1.1.0's tests' inputs, the benchmarks', ties, cycles and every kind of invalid ballot, and
-  `RankedBallot` and `VoteResult` with their JSON. A winner is `i:` or `n:` (None).
+  `RankedBallot` and `VoteResult` with their JSON. A winner is `i:` or `n:` (None). And (M4a part 2)
+  `wisdom_of_crowds` (B) with each `AggregationMethod` (an `e:` token, its variants read from the source) over 1.1.0's
+  tests' inputs, bhava's calls, the benchmark's, signed zeros, overflowing sums, the trim's boundaries and seeded
+  crowds, the trimmed mean summed in ascending total order (P12a); `jury_theorem` (C), the log-space sum transcribed
+  with MPFR's `ln` and `exp`, over a grid of p and jury sizes, both sides of every check and the usizes no machine can
+  allocate; and `AggregationMethod`'s JSON (A).
 """
 import decimal
 import math
@@ -3034,6 +3039,27 @@ COL_SNIPPETS = (
     "let mut pairwise = try_filled_vec(0usize, cells)?;",
     ".all(|(j, &wins)| j == w || wins * 2 > total_voters)",
     "let yes_count = votes.iter().filter(|&&v| v).count(); Ok(yes_count * 2 > votes.len())",
+    # M4a part 2: the wisdom of crowds and the jury theorem.
+    'pub fn wisdom_of_crowds(estimates: &[f64], method: AggregationMethod) -> Result<f64> { if estimates.is_empty() { '
+    'return Err(SanghaError::ComputationError( "no estimates provided".into(), )); } for (i, &e) in '
+    'estimates.iter().enumerate() { validate_finite_at(e, "estimates", i)?; }',
+    "let n = estimates.len(); match method { AggregationMethod::Mean => Ok(mean(estimates)), AggregationMethod::Median "
+    "=> { let mut values = estimates.to_vec(); let (lower, &mut upper, _) = values.select_nth_unstable_by(n / 2, "
+    "f64::total_cmp); if n % 2 == 1 { Ok(upper) } else { let below = "
+    "lower.iter().copied().fold(f64::NEG_INFINITY, f64::max); Ok(below.midpoint(upper)) } }",
+    "AggregationMethod::TrimmedMean => { let trim = n / 10; if trim == 0 { return Ok(mean(estimates)); } let mut "
+    "values = estimates.to_vec(); values.select_nth_unstable_by(trim, f64::total_cmp); let rest = &mut "
+    "values[trim..]; let keep = rest.len() - trim; rest.select_nth_unstable_by(keep, f64::total_cmp); "
+    "Ok(mean(&rest[..keep])) }",
+    'pub fn jury_theorem(p: f64, jury_size: usize) -> Result<f64> { validate_finite(p, "p")?; if p <= 0.5 || p >= 1.0 '
+    '{ return Err(SanghaError::ComputationError( "p must be in (0.5, 1.0) for the jury theorem to hold".into(), )); } '
+    'if jury_size == 0 { return Err(SanghaError::ComputationError( "jury_size must be > 0".into(), )); }',
+    "let n = jury_size; let threshold = n / 2 + 1; let mut ln_fact = Vec::new(); ln_fact "
+    ".try_reserve_exact(n.saturating_add(1)) .map_err(|_| SanghaError::ComputationError(format!(\"jury_size {n} is "
+    "too large\")))?; ln_fact.push(0.0_f64); let mut acc = 0.0; for i in 1..=n { acc += ln(i as f64); "
+    "ln_fact.push(acc); } let ln_p = ln(p); let ln_q = ln(1.0 - p); let mut prob = 0.0; for k in threshold..=n { "
+    "let ln_binom = ln_fact[n] - ln_fact[k] - ln_fact[n - k]; let ln_term = ln_binom + k as f64 * ln_p + (n - k) as "
+    "f64 * ln_q; prob += exp(ln_term); } Ok(prob.min(1.0))",
 )
 
 
@@ -3159,6 +3185,66 @@ def read_vote_result(raw):
     return winner, [read_f64_node(x) for x in got["scores"]]
 
 
+def aggregation_variants():
+    """AggregationMethod's variants, read from collective.rs (a unit enum with serde's derive), in declaration
+    order."""
+    body = rustsrc.require("collective", "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] "
+                                         "#[non_exhaustive] pub enum AggregationMethod { Mean, Median, TrimmedMean, }")
+    return re.findall(r"\b([A-Z][A-Za-z]+),", body.split("{", 1)[1])
+
+
+def col_wisdom(t, xs, method):
+    """`wisdom_of_crowds`: method 0 (Mean), 1 (Median) or 2 (TrimmedMean), in variant order. The median and the
+    trimmed mean on the estimates in total order; the trimmed mean sums what it keeps ascending (P12a)."""
+    import functools
+    if not xs:
+        fail("no estimates provided")
+    for k, x in enumerate(xs):
+        v_range_at(x, "estimates", k, math.isfinite, "finite", t)
+    n = len(xs)
+    if method == 0:
+        return mean(xs)
+    s = sorted(xs, key=functools.cmp_to_key(total_cmp))
+    if method == 1:
+        upper = s[n // 2]
+        if n % 2 == 1:
+            return upper
+        below = -INF
+        for x in s[:n // 2]:
+            below = rmax(below, x)
+        return midpoint(below, upper)
+    trim = n // 10
+    if trim == 0:
+        return mean(xs)
+    return mean(s[trim:n - trim])
+
+
+def col_jury(t, p, n):
+    """`jury_theorem(p, n)`, n a usize: the checks, the log-factorials' reservation (refused when (n + 1) · 8 passes
+    isize::MAX, a capacity overflow; the rows hold no size between that and what any machine grants), then the
+    log-space sum with MPFR's ln and exp."""
+    v_finite(p, "p", t)
+    if p <= 0.5 or p >= 1.0:
+        fail("p must be in (0.5, 1.0) for the jury theorem to hold")
+    if n == 0:
+        fail("jury_size must be > 0")
+    if min(n + 1, M64) * 8 > ISIZE_MAX:
+        fail(f"jury_size {n} is too large")
+    ln_fact = [0.0]
+    acc = 0.0
+    for i in range(1, n + 1):
+        acc = acc + mpfr.ln(float(i))
+        ln_fact.append(acc)
+    ln_p = mpfr.ln(p)
+    ln_q = mpfr.ln(1.0 - p)
+    prob = 0.0
+    for k in range(n // 2 + 1, n + 1):
+        ln_binom = ln_fact[n] - ln_fact[k] - ln_fact[n - k]
+        ln_term = ln_binom + float(k) * ln_p + float(n - k) * ln_q
+        prob = prob + mpfr.exp(ln_term)
+    return rmin(prob, 1.0)
+
+
 def gen_collective():
     m = g.Module("collective")
     t = dict(error_templates())
@@ -3269,7 +3355,86 @@ def gen_collective():
         except Refuse:
             outs = [g.err("Deserialize")]
         m.row("VoteResult::from_json", "A", [g.sb(raw)], outs)
+    gen_wisdom_jury(m, t, row)
     return m
+
+
+def gen_wisdom_jury(m, t, row):
+    """M4a part 2's rows: AggregationMethod's JSON, wisdom_of_crowds and jury_theorem."""
+    variants = aggregation_variants()
+    rng = Rng(0x7769736A)                     # "wisj"
+    E = lambda k: g.e("AggregationMethod", variants[k])   # noqa: E731
+    for k in range(len(variants)):
+        m.row("AggregationMethod::to_json", "A", [E(k)], [g.s(json_str(variants[k]))])
+    docs = [json_str(v) for v in variants] + ['{"%s":null}' % v for v in variants]
+    docs += ['"mean"', '"MEDIAN"', '"Trimmed"', '"TrimmedMean "', ' "Median" ', "0", "2", "null", "[]", "{}",
+             '{"Mean":0}', '{"Mean":null,"Median":null}', '"\\u004dean"', '"Median', '"Mean"x', '["Mean"]',
+             '{"TrimmedMean":[]}']
+    for d in docs:
+        try:
+            outs = [E(read_unit_variant(serde_parse(d.encode()), variants))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("AggregationMethod::from_json", "A", [g.s(d)], outs)
+    # wisdom_of_crowds: 1.1.0's tests' inputs (its sorted-reference test's xorshift crowds among them), bhava's calls,
+    # the benchmark's crowd, non-finite estimates at each place, signed zeros, sums that overflow, subnormals, every
+    # size across the trim's steps, ties, then seeded crowds of every scale.
+    crowds = [[10.0, 20.0, 30.0], [10.0, 30.0, 20.0], [10.0, 20.0, 30.0, 40.0], [], [1.0, NAN],
+              [7.0, -3.0, 12.0, 1.0, 5.0, 9.0], [7.0, -3.0, 12.0, 1.0, 5.0], [MAX, MAX], [42.0],
+              [1000.0] + [float(x) for x in range(2, 20)] + [-1000.0],
+              [42.0, 45.0, 38.0, 50.0, 40.0],
+              [float((x * 7919) % 1001) * 0.37 for x in range(1001)]]
+    x = 0x9E3779B97F4A7C15
+    for n in (1, 2, 9, 10, 11, 19, 20, 21, 100, 101):
+        est = []
+        for _ in range(n):
+            x ^= (x << 13) & M64
+            x ^= x >> 7
+            x ^= (x << 17) & M64
+            est.append(float(x % 10000) / 7.0 - 500.0)
+        crowds.append(est)
+    for v in SPECIAL:
+        if not math.isfinite(v):
+            crowds += [[v], [1.0, v], [v, 2.0, 3.0], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, v]]
+    crowds += [[-0.0], [0.0], [-0.0, -0.0], [0.0, -0.0], [-0.0, 0.0], [-0.0, 0.0, -0.0, 0.0], [0.0, 0.0, -0.0, -0.0],
+               [-0.0] * 10, [-0.0] * 9 + [0.0], [0.0] + [-0.0] * 10 + [0.0], [-0.0, 1.0, -1.0, 0.0],
+               [MAX, MAX, MAX], [MAX, -MAX], [-MAX, -MAX], [-MAX, MAX, MAX, MAX], [MAX] * 20, [MAX] * 19 + [-MAX],
+               [HI, HI], [HI, MAX], [-HI, -MAX], [MAX, HI, 1.0, -HI], [SUB, SUB], [SUB, -SUB], [SUB, 0.0, -SUB, -0.0],
+               [TINY, SUB], [SUB] * 21, [1e308, 1e308, -1e308, 1e308], [0.1] * 30, [0.1, 0.2, 0.3] * 7,
+               [1.0, 1e16, -1e16] * 4]
+    for n in range(1, 42):
+        crowds.append([float(rng.int(-50, 50)) for _ in range(n)])
+    for _ in range(40):
+        crowds.append([float(rng.int(0, 3)) for _ in range(rng.int(1, 40))])
+    for _ in range(60):
+        crowds.append([(rng.unit() - 0.5) * 2000.0 for _ in range(rng.int(1, 120))])
+    for _ in range(30):
+        sign = lambda: -1.0 if rng.int(0, 1) else 1.0   # noqa: E731
+        crowds.append([sign() * rng.binade(-1074, 1023) for _ in range(rng.int(2, 40))])
+    crowds += [[rng.unit() for _ in range(2000)], [float(k) for k in range(1, 101)], [float(-k) for k in range(250)]]
+    for xs in crowds:
+        for k in range(len(variants)):
+            row("wisdom_of_crowds", "B", slice_ins(xs, [E(k)]), lambda xs=xs, k=k: [g.f(col_wisdom(t, xs, k))],
+                f"wisdom_of_crowds({len(xs)} estimates, {variants[k]})")
+    # jury_theorem: 1.1.0's tests' and the benchmark's calls, every check's edges (p at 0.5, 1 and their neighbours,
+    # the special values, no jurors, usizes no machine can allocate), a grid of p by size, then seeded calls.
+    calls = [(0.9, 101), (0.7, 1), (0.6, 3), (0.5, 10), (0.3, 10), (1.0, 10), (0.7, 0), (0.7, 4), (0.6, 5),
+             (0.6, 11), (0.6, 101), (0.7, 101)]
+    calls += [(0.55, n) for n in range(1, 60, 2)]
+    for v in SPECIAL + [0.5000000000000001, 0.49999999999999994, 0.9999999999999999, 1.0000000000000002]:
+        calls += [(v, 1), (v, 4), (v, 0)]
+    calls += [(0.7, M64), (0.7, M64 - 1), (0.7, 1 << 63), (0.7, (1 << 60) - 1), (0.7, 1 << 62), (NAN, M64),
+              (0.5, M64), (0.6, (1 << 60) + 5)]
+    grid_p = [0.5000000000000001, 0.501, 0.51, 0.55, 0.6, 2.0 / 3.0, 0.7, 0.75, 0.9, 0.99, 0.999999,
+              0.9999999999999999]
+    for p in grid_p:
+        calls += [(p, n) for n in list(range(1, 26)) + [50, 51, 99, 100, 101, 500, 1000, 1001]]
+    calls += [(0.5000000000000001, 5000), (0.55, 5000), (0.999, 5000), (0.51, 2001)]
+    for _ in range(80):
+        calls.append((0.5 + rng.unit() * 0.5, rng.int(1, 300)))
+    for p, n in calls:
+        row("jury_theorem", "C", [g.f(p), g.i(i64(n))], lambda p=p, n=n: [g.f(col_jury(t, p, n))],
+            f"jury_theorem({p!r}, {n})")
 
 
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,

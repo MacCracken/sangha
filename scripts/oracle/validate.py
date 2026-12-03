@@ -1847,7 +1847,7 @@ def network_model(fn, ins):
         return f.toks
 
 
-# ── collective (M4a part 1), modelled separately from gen.py ──
+# ── collective (M4a), modelled separately from gen.py ──
 
 def vc_text(literal):
     """A message literal of collective.rs (a template quoted as 1.1.0 writes it), which must be in the source, once or
@@ -1905,8 +1905,69 @@ def vc_ballot_list(ins):
     return out, tok_i(ins[at]) % TWO64
 
 
+def vc_methods():
+    body = one("collective", r"pub enum AggregationMethod \{([^}]*)\}")
+    return [w.strip() for w in body.split(",") if w.strip()]
+
+
+def vc_wisdom(xs, method):
+    """wisdom_of_crowds: the checks, then Mean over the estimates as given; Median and TrimmedMean over them in total
+    order (the even median's other middle value is the order's, which for finite estimates is f64::max's), the trimmed
+    mean summed ascending (P12a)."""
+    import functools
+    if len(xs) == 0:
+        vc_fail(vc_text("no estimates provided"))
+    for k, x in enumerate(xs):
+        vo_at(x, "estimates", k, "validate_finite")
+    if method == "Mean":
+        return vo_mean(xs)
+    order = sorted(xs, key=functools.cmp_to_key(r_total_cmp))
+    n = len(order)
+    if method == "Median":
+        return order[n // 2] if n % 2 else r_midpoint(order[n // 2 - 1], order[n // 2])
+    cut = n // 10
+    return vo_mean(order[cut:n - cut]) if cut else vo_mean(xs)
+
+
+def vc_jury(p, size):
+    """jury_theorem: the checks, the n + 1 log-factorials' capacity, then 1.1.0's sum in its order."""
+    import itertools
+    vp_check(p, "p", "validate_finite")
+    if not 0.5 < p < 1.0:
+        vc_fail(vc_text("p must be in (0.5, 1.0) for the jury theorem to hold"))
+    if size == 0:
+        vc_fail(vc_text("jury_size must be > 0"))
+    if min(size + 1, TWO64 - 1) * 8 >= 2 ** 63:
+        vc_text('"jury_size {n} is too large"')
+        vc_fail(f"jury_size {size} is too large")
+    lf = list(itertools.accumulate((MP.log(float(i)) for i in range(1, size + 1)), initial=0.0))
+    lp, lq = MP.log(p), MP.log(1.0 - p)
+    total = 0.0
+    for k in range(size // 2 + 1, size + 1):
+        total += MP.exp(((lf[size] - lf[k]) - lf[size - k]) + float(k) * lp + float(size - k) * lq)
+    return r_min(total, 1.0)
+
+
 def collective_model(fn, ins):
     try:
+        if fn == "AggregationMethod::to_json":
+            name = ins[0].split(".", 1)[1]
+            if name not in vc_methods():
+                return None
+            return [s_tok(json.dumps(name))]
+        if fn == "AggregationMethod::from_json":
+            try:
+                return ["e:AggregationMethod." + vg_unit(VDoc(tok_raw(ins[0])).document(), vc_methods())]
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "wisdom_of_crowds":
+            xs, rest = vo_slice(ins)
+            method = rest[0].split(".", 1)[1]
+            if method not in vc_methods():
+                return None
+            return [f_tok(vc_wisdom(xs, method))]
+        if fn == "jury_theorem":
+            return [f_tok(vc_jury(tok_f(ins[0]), tok_i(ins[1]) % TWO64))]
         if fn == "plurality_vote":
             count = int(ins[0][2:])
             votes = [tok_i(x) % TWO64 for x in ins[1:1 + count]]

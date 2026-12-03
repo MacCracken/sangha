@@ -1,8 +1,8 @@
-# collective.tcyr — rust-old/src/collective.rs's unit tests for what M4a part 1 ports (the voting: `RankedBallot`,
-# `VoteResult`, plurality, Borda, Condorcet, majority rule, their JSON) and tests/integration.rs's
-# `test_borda_elects_broadly_preferred`, each naming the Rust test it carries; the wisdom of crowds' and the jury's
-# tests port in part 2. Then the port's own: the messages and their order, a usize's bits, the owned vectors, the JSON
-# forms, null pointers, refused allocations and a soak.
+# collective.tcyr — rust-old/src/collective.rs's unit tests (the voting: `RankedBallot`, `VoteResult`, plurality, Borda,
+# Condorcet, majority rule, their JSON; the wisdom of crowds, `AggregationMethod` and the jury theorem) and
+# tests/integration.rs's `test_borda_elects_broadly_preferred` and `test_jury_theorem_increases_with_size`, each naming
+# the Rust test it carries. Then the port's own: the messages and their order, a usize's bits, the owned vectors, the
+# JSON forms, null pointers, refused allocations and a soak.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -71,6 +71,81 @@ fn tc_w3(p, a, b, c): i64 {
     store64(p + 8, b);
     store64(p + 16, c);
     return p;
+}
+
+# The f64s at xs[0, n) set to the n values a, b, c, d, e, f (as many as n names).
+fn tc_f6(xs, n, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    if (n > 0) { store64(xs, load64(&a)); }
+    if (n > 1) { store64(xs + 8, load64(&b)); }
+    if (n > 2) { store64(xs + 16, load64(&c)); }
+    if (n > 3) { store64(xs + 24, load64(&d)); }
+    if (n > 4) { store64(xs + 32, load64(&e)); }
+    if (n > 5) { store64(xs + 40, load64(&f)); }
+    return xs;
+}
+
+# wisdom_of_crowds' value, asserting it is Ok (NaN otherwise).
+fn tc_wisdom(xs, n, method): f64 {
+    var t, v = sng_wisdom_of_crowds(xs, n, method);
+    assert_eq(is_ok(t), 1, "wisdom_of_crowds is Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# jury_theorem's value, asserting it is Ok (NaN otherwise).
+fn tc_jury(p: f64, n): f64 {
+    var t, v = sng_jury_theorem(p, n);
+    assert_eq(is_ok(t), 1, "jury_theorem is Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# 1 when wisdom_of_crowds is Err.
+fn tc_wisdom_err(xs, n, method): i64 {
+    var t, v = sng_wisdom_of_crowds(xs, n, method);
+    return is_err_result(t);
+}
+
+# 1 when jury_theorem is Err.
+fn tc_jury_err(p: f64, n): i64 {
+    var t, v = sng_jury_theorem(p, n);
+    return is_err_result(t);
+}
+
+# The blocks the scratch pool's slots hold: a refused call may grow the pool, which is no leak.
+fn tc_pool_blocks(): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < _SNG_POOL_SLOTS) {
+        if (load64(&_sng_pool_ptr + 8 * i) != 0) { c = c + 1; }
+        i = i + 1;
+    }
+    return c;
+}
+
+# Insertion sort of n f64s at p by total order: the reference the sorted-reference test checks against, apart from
+# src/sort.cyr.
+fn tc_isort(p, n): i64 {
+    var i = 1;
+    while (i < n) {
+        var v: f64 = load64(p + i * 8);
+        var j = i - 1;
+        var moving = 1;
+        while (j >= 0 && moving == 1) {
+            var w: f64 = load64(p + j * 8);
+            if (_sng_total_cmp(w, v) > 0) {
+                store64(p + (j + 1) * 8, load64(&w));
+                j = j - 1;
+            } else {
+                moving = 0;
+            }
+        }
+        store64(p + (j + 1) * 8, load64(&v));
+        i = i + 1;
+    }
+    return 0;
 }
 
 # rust src/collective.rs: test_plurality_clear_winner
@@ -440,6 +515,343 @@ fn test_borda_elects_broadly_preferred() {
     return 0;
 }
 
+# rust src/collective.rs: test_wisdom_mean
+fn test_wisdom_mean() {
+    test_group("wisdom_mean");
+    var xs[24];
+    tc_f6(&xs, 3, 10.0, 20.0, 30.0, 0.0, 0.0, 0.0);
+    assert(tc_near(tc_wisdom(&xs, 3, SNG_AGGREGATION_METHOD_MEAN), 20.0, 0.0000000001) == 1, "20");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_median_odd
+fn test_wisdom_median_odd() {
+    test_group("wisdom_median_odd");
+    var xs[24];
+    tc_f6(&xs, 3, 10.0, 30.0, 20.0, 0.0, 0.0, 0.0);
+    assert(tc_near(tc_wisdom(&xs, 3, SNG_AGGREGATION_METHOD_MEDIAN), 20.0, 0.0000000001) == 1, "20");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_median_even
+fn test_wisdom_median_even() {
+    test_group("wisdom_median_even");
+    var xs[32];
+    tc_f6(&xs, 4, 10.0, 20.0, 30.0, 40.0, 0.0, 0.0);
+    assert(tc_near(tc_wisdom(&xs, 4, SNG_AGGREGATION_METHOD_MEDIAN), 25.0, 0.0000000001) == 1, "25");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_trimmed_mean
+fn test_wisdom_trimmed_mean() {
+    test_group("wisdom_trimmed_mean");
+    var xs[160];
+    var k = 0;
+    while (k < 20) {
+        var v: f64 = f64_from(k + 1);
+        store64(&xs + k * 8, load64(&v));
+        k = k + 1;
+    }
+    var hi: f64 = 1000.0;
+    var lo: f64 = -1000.0;
+    store64(&xs, load64(&hi));
+    store64(&xs + 152, load64(&lo));
+    var sum: f64 = 0.0;
+    k = 3;
+    while (k <= 18) {
+        var fk: f64 = f64_from(k);
+        sum = sum + fk;
+        k = k + 1;
+    }
+    var expected: f64 = sum / 16.0;
+    var got: f64 = tc_wisdom(&xs, 20, SNG_AGGREGATION_METHOD_TRIMMED_MEAN);
+    assert(tc_near(got, expected, 0.0000000001) == 1, "the outliers trimmed");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_empty_error
+fn test_wisdom_empty_error() {
+    test_group("wisdom_empty_error");
+    var xs[8];
+    assert_eq(tc_wisdom_err(&xs, 0, SNG_AGGREGATION_METHOD_MEAN), 1, "no estimates");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_nan_error
+fn test_wisdom_nan_error() {
+    test_group("wisdom_nan_error");
+    var xs[16];
+    tc_f6(&xs, 1, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    store64(&xs + 8, 0x7FF8000000000000);
+    assert_eq(tc_wisdom_err(&xs, 2, SNG_AGGREGATION_METHOD_MEAN), 1, "a NaN estimate");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_high_accuracy
+fn test_jury_theorem_high_accuracy() {
+    test_group("jury_theorem_high_accuracy");
+    var prob: f64 = tc_jury(0.9, 101);
+    assert(prob > 0.999, "near 1");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_single_juror
+fn test_jury_theorem_single_juror() {
+    test_group("jury_theorem_single_juror");
+    assert(tc_near(tc_jury(0.7, 1), 0.7, 0.0000000001) == 1, "p itself");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_three_jurors
+fn test_jury_theorem_three_jurors() {
+    test_group("jury_theorem_three_jurors");
+    assert(tc_near(tc_jury(0.6, 3), 0.648, 0.0000000001) == 1, "3 · 0.36 · 0.4 + 0.216");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_p_too_low_error
+fn test_jury_theorem_p_too_low_error() {
+    test_group("jury_theorem_p_too_low_error");
+    assert_eq(tc_jury_err(0.5, 10), 1, "p = 0.5");
+    assert_eq(tc_jury_err(0.3, 10), 1, "p = 0.3");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_p_one_error
+fn test_jury_theorem_p_one_error() {
+    test_group("jury_theorem_p_one_error");
+    assert_eq(tc_jury_err(1.0, 10), 1, "p = 1");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_zero_jurors_error
+fn test_jury_theorem_zero_jurors_error() {
+    test_group("jury_theorem_zero_jurors_error");
+    assert_eq(tc_jury_err(0.7, 0), 1, "no jurors");
+    return 0;
+}
+
+# rust src/collective.rs: test_aggregation_method_serde_roundtrip
+fn test_aggregation_method_serde_roundtrip() {
+    test_group("aggregation_method_serde_roundtrip");
+    var sb = str_builder_new();
+    var m = 0;
+    while (m < SNG_AGGREGATION_METHOD_COUNT) {
+        store64(sb + 8, 0);
+        assert_eq(sng_aggregation_method_to_json(m, sb), SNG_ERR_NONE, "written");
+        var back = 0 - 1;
+        assert_eq(sng_aggregation_method_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+        assert_eq(back, m, "the same method");
+        m = m + 1;
+    }
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_even_jury
+fn test_jury_theorem_even_jury() {
+    test_group("jury_theorem_even_jury");
+    assert(tc_near(tc_jury(0.7, 4), 0.6517, 0.0001) == 1, "a tie counts as wrong");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_trimmed_mean_small_input
+fn test_wisdom_trimmed_mean_small_input() {
+    test_group("wisdom_trimmed_mean_small_input");
+    var xs[24];
+    tc_f6(&xs, 3, 10.0, 20.0, 30.0, 0.0, 0.0, 0.0);
+    assert(tc_near(tc_wisdom(&xs, 3, SNG_AGGREGATION_METHOD_TRIMMED_MEAN), 20.0, 0.0000000001) == 1,
+      "trim 0: the plain mean");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_median_unsorted_even_and_odd
+fn test_wisdom_median_unsorted_even_and_odd() {
+    test_group("wisdom_median_unsorted_even_and_odd");
+    var xs[48];
+    tc_f6(&xs, 6, 7.0, -3.0, 12.0, 1.0, 5.0, 9.0);
+    var even: f64 = tc_wisdom(&xs, 6, SNG_AGGREGATION_METHOD_MEDIAN);
+    assert(even == 6.0, "6 of six");
+    var odd: f64 = tc_wisdom(&xs, 5, SNG_AGGREGATION_METHOD_MEDIAN);
+    assert(odd == 5.0, "5 of five");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_matches_sorted_reference
+fn test_wisdom_matches_sorted_reference() {
+    test_group("wisdom_matches_sorted_reference");
+    var sizes[80];
+    tc_w3(&sizes, 1, 2, 9);
+    tc_w3(&sizes + 24, 10, 11, 19);
+    tc_w3(&sizes + 48, 20, 21, 100);
+    store64(&sizes + 72, 101);
+    var est[808];
+    var sorted[808];
+    var x = 0x9E3779B97F4A7C15;
+    var ok = 1;
+    var s = 0;
+    while (s < 10) {
+        var n = load64(&sizes + s * 8);
+        var k = 0;
+        while (k < n) {
+            x = x ^ (x << 13);
+            x = x ^ (x >> 7);
+            x = x ^ (x << 17);
+            # x % 10_000 as a u64: x = 2h + b, so it is 2 (h % 5000) + b.
+            var r = ((x >> 1) % 5000) * 2 + (x & 1);
+            var fr: f64 = f64_from(r);
+            var q: f64 = fr / 7.0;
+            var v: f64 = q - 500.0;
+            store64(&est + k * 8, load64(&v));
+            store64(&sorted + k * 8, load64(&v));
+            k = k + 1;
+        }
+        tc_isort(&sorted, n);
+        var median: f64 = load64(&sorted + (n / 2) * 8);
+        if (n % 2 == 0) {
+            var a: f64 = load64(&sorted + (n / 2 - 1) * 8);
+            var both: f64 = a + median;
+            median = both / 2.0;
+        }
+        var trim = n / 10;
+        var kept: f64 = _sng_sum(&sorted + trim * 8, n - 2 * trim);
+        var len: f64 = f64_from(n - 2 * trim);
+        var trimmed: f64 = kept / len;
+        if (tc_near(tc_wisdom(&est, n, SNG_AGGREGATION_METHOD_MEDIAN), median, 0.000000000001) == 0) { ok = 0; }
+        if (tc_near(tc_wisdom(&est, n, SNG_AGGREGATION_METHOD_TRIMMED_MEAN), trimmed, 0.000000001) == 0) { ok = 0; }
+        s = s + 1;
+    }
+    assert(ok == 1, "the median and the trimmed mean of a full sort, n = 1 … 101");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_extreme_values_do_not_overflow
+fn test_wisdom_extreme_values_do_not_overflow() {
+    test_group("wisdom_extreme_values_do_not_overflow");
+    var big: f64 = 0x7FEFFFFFFFFFFFFF;
+    var xs[16];
+    tc_f6(&xs, 2, big, big, 0.0, 0.0, 0.0, 0.0);
+    var m: f64 = tc_wisdom(&xs, 2, SNG_AGGREGATION_METHOD_MEAN);
+    assert(m == big, "the mean of f64::MAX twice");
+    var md: f64 = tc_wisdom(&xs, 2, SNG_AGGREGATION_METHOD_MEDIAN);
+    assert(md == big, "the median of f64::MAX twice");
+    return 0;
+}
+
+# rust src/collective.rs: test_jury_theorem_reference_values
+fn test_jury_theorem_reference_values() {
+    test_group("jury_theorem_reference_values");
+    assert(tc_near(tc_jury(0.6, 5), 0.68256, 0.000000000001) == 1, "n = 5, p = 0.6");
+    var prev: f64 = 0.0;
+    var rising = 1;
+    var n = 1;
+    while (n < 60) {
+        var p: f64 = tc_jury(0.55, n);
+        if (!(p > prev)) { rising = 0; }
+        prev = p;
+        n = n + 2;
+    }
+    assert(rising == 1, "rises with the jury, odd n (Condorcet 1785)");
+    return 0;
+}
+
+# rust src/collective.rs: test_wisdom_single_estimate
+fn test_wisdom_single_estimate() {
+    test_group("wisdom_single_estimate");
+    var xs[8];
+    tc_f6(&xs, 1, 42.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    assert(tc_near(tc_wisdom(&xs, 1, SNG_AGGREGATION_METHOD_MEAN), 42.0, 0.0000000001) == 1, "the mean");
+    assert(tc_near(tc_wisdom(&xs, 1, SNG_AGGREGATION_METHOD_MEDIAN), 42.0, 0.0000000001) == 1, "the median");
+    return 0;
+}
+
+# rust tests/integration.rs: test_jury_theorem_increases_with_size
+fn test_jury_theorem_increases_with_size() {
+    test_group("jury_theorem_increases_with_size");
+    var p3: f64 = tc_jury(0.6, 3);
+    var p11: f64 = tc_jury(0.6, 11);
+    var p101: f64 = tc_jury(0.6, 101);
+    assert(p3 < p11, "3 < 11");
+    assert(p11 < p101, "11 < 101");
+    return 0;
+}
+
+# The port's own: the wisdom of crowds' and the jury's messages, their order, a usize jury, a method that is none.
+fn test_wisdom_jury_messages() {
+    test_group("wisdom_jury_messages");
+    var e: SngError;
+    var xs[24];
+    tc_f6(&xs, 3, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0);
+    store64(&xs + 8, 0xFFF0000000000000);
+    store64(&xs + 16, 0x7FF8000000000000);
+    var t, v = sng_wisdom_of_crowds(&xs, 3, SNG_AGGREGATION_METHOD_MEDIAN, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: estimates[1] must be finite, got -inf") == 1,
+      "the first non-finite");
+    t, v = sng_wisdom_of_crowds(&xs, 0, SNG_AGGREGATION_METHOD_TRIMMED_MEAN, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: no estimates provided") == 1, "none");
+    t, v = sng_wisdom_of_crowds(&xs, 0 - 2, SNG_AGGREGATION_METHOD_MEAN, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: estimates.len() must be non-negative, got -2") == 1,
+      "a negative length");
+    t, v = sng_wisdom_of_crowds(0, 2, SNG_AGGREGATION_METHOD_MEAN, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "a null slice");
+    t, v = sng_wisdom_of_crowds(&xs, 0 - 2, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: sng_wisdom_of_crowds needs an aggregation method") == 1, "the method first");
+    t, v = sng_wisdom_of_crowds(&xs, 1, 0 - 1, &e);
+    assert(is_err_result(t) == 1, "a negative method");
+    var nan: f64 = 0x7FF8000000000000;
+    var t2, v2 = sng_jury_theorem(nan, 0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: p must be finite, got NaN") == 1, "p first");
+    t2, v2 = sng_jury_theorem(0.5, 0, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: p must be in (0.5, 1.0) for the jury theorem to hold") == 1, "p's range next");
+    var inf: f64 = 0x7FF0000000000000;
+    t2, v2 = sng_jury_theorem(inf, 3, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: p must be finite, got inf") == 1, "an infinite p");
+    t2, v2 = sng_jury_theorem(0.7, 0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: jury_size must be > 0") == 1, "no jurors");
+    t2, v2 = sng_jury_theorem(0.7, 0 - 1, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: jury_size 18446744073709551615 is too large") == 1, "usize::MAX, saturated");
+    t2, v2 = sng_jury_theorem(0.7, 1152921504606846975, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: jury_size 1152921504606846975 is too large") == 1, "(n + 1) · 8 past isize::MAX");
+    t2, v2 = sng_jury_theorem(0.7, 0 - 9223372036854775807 - 1, &e);
+    assert(is_err_result(t2) == 1 &&
+      tc_msg(&e, "computation error: jury_size 9223372036854775808 is too large") == 1, "2^63, unsigned");
+    var one: f64 = tc_jury(0.9999999999999999, 1001);
+    assert(one <= 1.0, "capped at 1");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: AggregationMethod's JSON forms, and what serde refuses.
+fn test_aggregation_method_json_forms() {
+    test_group("aggregation_method_json_forms");
+    var e: SngError;
+    var m = 0 - 1;
+    var obj = "{\"TrimmedMean\":null}";
+    assert_eq(sng_aggregation_method_from_json(obj, strlen(obj), &m), SNG_ERR_NONE, "the object form");
+    assert_eq(m, SNG_AGGREGATION_METHOD_TRIMMED_MEAN, "TrimmedMean");
+    var ws = " \"Median\" ";
+    assert_eq(sng_aggregation_method_from_json(ws, strlen(ws), &m), SNG_ERR_NONE, "with spaces");
+    assert_eq(m, SNG_AGGREGATION_METHOD_MEDIAN, "Median");
+    var low = "\"mean\"";
+    assert_eq(sng_aggregation_method_from_json(low, strlen(low), &m, &e), SNG_ERR_DESERIALIZE, "another case");
+    var idx = "0";
+    assert_eq(sng_aggregation_method_from_json(idx, strlen(idx), &m, &e), SNG_ERR_DESERIALIZE, "an index");
+    assert_eq(m, SNG_AGGREGATION_METHOD_MEDIAN, "out untouched");
+    assert_eq(sng_aggregation_method_from_json(0, 3, &m, &e), SNG_ERR_COMPUTATION_ERROR, "a null text");
+    assert_eq(sng_aggregation_method_from_json(idx, 1, 0, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    var sb = str_builder_new();
+    assert_eq(sng_aggregation_method_to_json(SNG_AGGREGATION_METHOD_TRIMMED_MEAN, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "\"TrimmedMean\"") == 1, "serde's text");
+    assert_eq(sng_aggregation_method_to_json(3, sb, &e), SNG_ERR_COMPUTATION_ERROR, "no method");
+    assert_eq(sng_aggregation_method_to_json(0, 0, &e), SNG_ERR_COMPUTATION_ERROR, "no builder");
+    assert(streq(sng_aggregation_method_name(SNG_AGGREGATION_METHOD_MEAN), "Mean") == 1, "the name");
+    assert(streq(sng_aggregation_method_name(7), "Unknown") == 1, "no method's name");
+    return 0;
+}
+
 # The port's own: 1.1.0's messages, their order, and a usize's bits (ADR-005 row 5).
 fn test_messages() {
     test_group("messages");
@@ -591,10 +1003,19 @@ fn test_refused_allocations() {
     assert_eq(tc_ballots(&bs, &flat, 3, 5), 0, "three ballots of 5");
     var e: SngError;
     var r: SngVoteResult;
+    # Wider than any scratch the tests before took, and the jury's more than twice the wisdom's (a slot grows to
+    # twice its size), so the pool must grow a slot for each.
+    var est = _sng_alloc(20000 * 8);
+    k = 0;
+    while (k < 20000) {
+        var x: f64 = f64_from((k * 7919) % 20000);
+        store64(est + k * 8, load64(&x));
+        k = k + 1;
+    }
     var clean = 1;
     var which = 0;
-    while (which < 3) {
-        var live = _sng_alloc_live_blocks();
+    while (which < 5) {
+        var live = _sng_alloc_live_blocks() - tc_pool_blocks();
         var done = 0;
         var j = 0;
         while (done == 0 && j < 10) {
@@ -604,29 +1025,41 @@ fn test_refused_allocations() {
                 c = sng_plurality_vote(&flat, 15, 5, &r, &e);
             } elif (which == 1) {
                 c = sng_borda_count(&bs, 3, 5, &r, &e);
-            } else {
+            } elif (which == 2) {
                 var t, v = sng_condorcet_winner(&bs, 3, 5, &e);
                 if (is_err_result(t) == 1) { c = v; }
+            } elif (which == 3) {
+                var t3, v3 = sng_wisdom_of_crowds(est, 20000, SNG_AGGREGATION_METHOD_TRIMMED_MEAN, &e);
+                if (is_err_result(t3) == 1) { c = v3; }
+            } else {
+                var t4, v4 = sng_jury_theorem(0.7, 100000, &e);
+                if (is_err_result(t4) == 1) { c = v4; }
             }
             _sng_alloc_fail_after(0 - 1);
             if (c == SNG_ERR_NONE) {
                 done = 1;
                 if (which < 2) { sng_vote_result_drop(&r); }
+                if (which >= 3 && j == 0) { clean = 0; }       # the pool grew a slot: the first try was refused
             } elif ((c != SNG_ERR_OUT_OF_MEMORY && c != SNG_ERR_COMPUTATION_ERROR) || r.count != 0) {
                 clean = 0;
+            }
+            if (which == 4 && c != SNG_ERR_NONE) {
+                if (tc_msg(&e, "computation error: jury_size 100000 is too large") == 0) { clean = 0; }
             }
             if (_sng_scratch_claimed() != 0) { clean = 0; }
             j = j + 1;
         }
-        if (done == 0 || _sng_alloc_live_blocks() != live) { clean = 0; }
+        if (done == 0 || _sng_alloc_live_blocks() - tc_pool_blocks() != live) { clean = 0; }
         which = which + 1;
     }
+    _sng_free(est);
     assert(clean == 1, "each refused cleanly, then granted");
     tc_drop_all(&bs, 3);
     return 0;
 }
 
-# The port's own (ADR-008): after a warm-up, 10^3 rounds of every count and the JSON move neither the heap nor the pool.
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of every count, the JSON, the wisdom of crowds and the jury
+# move neither the heap nor the pool.
 fn test_soak() {
     test_group("soak");
     var flat[400];
@@ -652,12 +1085,23 @@ fn test_soak() {
     var sb = str_builder_new();
     var r: SngVoteResult;
     var back: SngVoteResult;
+    var est[1608];
+    k = 0;
+    while (k < 201) {
+        var x: f64 = f64_from((k * 7919) % 201);
+        var y: f64 = x * 0.37;
+        store64(&est + k * 8, load64(&y));
+        k = k + 1;
+    }
     var round = 0 - 1;
     var bump = 0;
     var arena = 0;
     var live = 0;
     var held = 0;
     var same = 1;
+    var med = 0;
+    var trimmed = 0;
+    var jury = 0;
     while (round < 1000) {
         if (round == 0) {
             bump = alloc_used();
@@ -676,6 +1120,17 @@ fn test_soak() {
         sng_vote_result_drop(&back);
         var t, v = sng_condorcet_winner(&bs, 10, 5);
         if (c != 0 || is_ok(t) != 1) { same = 0; }
+        var tm, vm = sng_wisdom_of_crowds(&est, 201, SNG_AGGREGATION_METHOD_MEDIAN);
+        var tt, vt = sng_wisdom_of_crowds(&est, 201, SNG_AGGREGATION_METHOD_TRIMMED_MEAN);
+        var tj, vj = sng_jury_theorem(0.7, 101);
+        if (is_ok(tm) != 1 || is_ok(tt) != 1 || is_ok(tj) != 1) { same = 0; }
+        if (round <= 0) {
+            med = vm;
+            trimmed = vt;
+            jury = vj;
+        } elif (vm != med || vt != trimmed || vj != jury) {
+            same = 0;
+        }
         round = round + 1;
     }
     assert(same == 1, "the same answers each round");
@@ -714,7 +1169,30 @@ fn main() {
     test_condorcet_single_candidate_still_validates();
     test_condorcet_pairwise_tie_no_winner();
     test_borda_elects_broadly_preferred();
+    test_wisdom_mean();
+    test_wisdom_median_odd();
+    test_wisdom_median_even();
+    test_wisdom_trimmed_mean();
+    test_wisdom_empty_error();
+    test_wisdom_nan_error();
+    test_jury_theorem_high_accuracy();
+    test_jury_theorem_single_juror();
+    test_jury_theorem_three_jurors();
+    test_jury_theorem_p_too_low_error();
+    test_jury_theorem_p_one_error();
+    test_jury_theorem_zero_jurors_error();
+    test_aggregation_method_serde_roundtrip();
+    test_jury_theorem_even_jury();
+    test_wisdom_trimmed_mean_small_input();
+    test_wisdom_median_unsorted_even_and_odd();
+    test_wisdom_matches_sorted_reference();
+    test_wisdom_extreme_values_do_not_overflow();
+    test_jury_theorem_reference_values();
+    test_wisdom_single_estimate();
+    test_jury_theorem_increases_with_size();
     test_messages();
+    test_wisdom_jury_messages();
+    test_aggregation_method_json_forms();
     test_slices_and_nulls();
     test_json_forms();
     test_refused_allocations();

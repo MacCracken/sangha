@@ -38,6 +38,18 @@ fn _sng_keys_in_place(p, n): i64 {
     return 0;
 }
 
+# Copies the n words at src to dst through `_sng_total_key`: the copy and the map in one pass (the wisdom of crowds
+# selects and sorts the keys of a copy).
+fn _sng_copy_keys(dst, src, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var w = load64(src + i * 8);
+        store64(dst + i * 8, w ^ ((w >>> 63) >> 1));
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Insertion sort of the words p[lo..hi] (inclusive), as signed integers.
 fn _sng_isort(p, lo, hi): i64 {
     var i = lo + 1;
@@ -132,10 +144,12 @@ fn _sng_depth_limit(n): i64 {
     return d;
 }
 
-# Introsort of p[lo..hi] (inclusive) with `depth` partitions left before heapsort: recurses into the smaller side
-# and loops on the larger, so the stack stays O(log n).
-fn _sng_introsort(p, lo, hi, depth): i64 {
-    while (hi - lo + 1 > _SNG_SORT_SMALL) {
+# Introsort of p[lo..hi] (inclusive) with `depth` partitions left before heapsort, sorting only the ranks
+# [from, to): a range that the partitions leave wholly outside them already holds its own ranks, in no particular
+# order, and is not sorted further. Recurses into the smaller side and loops on the larger, so the stack stays
+# O(log n).
+fn _sng_introsort_window(p, lo, hi, depth, from, to): i64 {
+    while (hi - lo + 1 > _SNG_SORT_SMALL && hi >= from && lo < to) {
         if (depth == 0) {
             _sng_heapsort(p, lo, hi);
             return 0;
@@ -143,21 +157,33 @@ fn _sng_introsort(p, lo, hi, depth): i64 {
         depth = depth - 1;
         var j = _sng_partition(p, lo, hi);
         if (j - lo < hi - j) {
-            _sng_introsort(p, lo, j, depth);
+            _sng_introsort_window(p, lo, j, depth, from, to);
             lo = j + 1;
         } else {
-            _sng_introsort(p, j + 1, hi, depth);
+            _sng_introsort_window(p, j + 1, hi, depth, from, to);
             hi = j;
         }
     }
-    if (hi > lo) { _sng_isort(p, lo, hi); }
+    if (hi > lo && hi >= from && lo < to) { _sng_isort(p, lo, hi); }
     return 0;
+}
+
+# Introsort of p[lo..hi] (inclusive), every rank, with `depth` partitions left before heapsort.
+fn _sng_introsort(p, lo, hi, depth): i64 {
+    return _sng_introsort_window(p, lo, hi, depth, lo, hi + 1);
 }
 
 # Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0). As Rust's
 # sort does, it first measures the run the words start with: when it is the whole input, ascending is done and
 # strictly descending is reversed, in one pass; otherwise the introsort runs, the scan having cost the run's length.
 fn _sng_sort_i64(p, n): i64 {
+    return _sng_sort_i64_window(p, n, 0, n);
+}
+
+# `_sng_sort_i64` for the ranks [from, to) only (0 ≤ from ≤ to ≤ n): p[from, to) ends ascending, every word before
+# from is ≤ them and every word after ≥ them, those two ranges in no particular order. On total-order keys it sorts a
+# window of f64s: the trimmed mean sorts only what it keeps.
+fn _sng_sort_i64_window(p, n, from, to): i64 {
     if (n < 2) { return 0; }
     var k = 1;
     if (load64(p + 8) < load64(p)) {
@@ -176,7 +202,7 @@ fn _sng_sort_i64(p, n): i64 {
         while (k < n && load64(p + k * 8) >= load64(p + (k - 1) * 8)) { k = k + 1; }
         if (k == n) { return 0; }
     }
-    _sng_introsort(p, 0, n - 1, _sng_depth_limit(n));
+    _sng_introsort_window(p, 0, n - 1, _sng_depth_limit(n), from, to);
     return 0;
 }
 

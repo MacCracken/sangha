@@ -62,6 +62,14 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
     `VoteResult` inside the loop, as criterion drops 1.1.0's. Each check of a ballot writes its index test out as the
     usize test it is once the length has matched: Condorcet 11.3 → 10.0 µs interleaved. Hoisting a ballot's fields
     for the pair loop measured slower (12.2 µs) and was not kept.
+  - ‖ The wisdom and jury twins (M4a part 2, 2026-12-03): the lowest of three pinned runs at load 4.0–4.2.
+    - `jury_theorem_101` is its correctly rounded primitives (ADR-006): 103 `ln` at 57 ns and 51 `exp` at 46 ns make
+      8.2 of its 8.3 µs. A table of 1.1.0's running log-factorials, generated as the constants are, would give the
+      same bits for about a third of the time. It is a candidate for M4's milestone-end review.
+    - The wisdom twins select and sort a copy's total-order keys. The trimmed mean sorts only the ranks it keeps,
+      where 1.1.0 selects twice and sums in the order the selection leaves (ADR-005 row 9).
+    - Against the plain forms, interleaved: the median 16.2 → 12.2 µs and the trimmed mean 41.1 → 35.5 µs. The
+      full sorts measured 1–1.5 % slower through the windowed introsort.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -85,10 +93,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `influence/bass_diffusion` | 4.95 ns | B | 27 ns | 5.5× |
 | `group/social_loafing` | 8.06 ns | B | 73 ns | 9.1× |
 | `collective/borda_count_50v_5c` | 818 ns | B | 3.36 µs ¶ | 4.1× |
-| `collective/jury_theorem_101` | 889 ns | B | — | — |
+| `collective/jury_theorem_101` | 889 ns | B | 8.33 µs ‖ | 9.4× |
 | `collective/condorcet_50v_10c` | 2.17 µs | B | 10.8 µs ¶ | 5.0× |
-| `collective/wisdom_median_1001` | 2.47 µs | B | — | — |
-| `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | — | — |
+| `collective/wisdom_median_1001` | 2.47 µs | B | 12.0 µs ‖ | 4.9× |
+| `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.1 µs ‖ | 7.8× |
 | `coalition/shapley_value_10p` | 15.8 µs | B | — | — |
 | `coalition/is_core_stable_10p` | 988 ns | B | — | — |
 | `coordination/public_goods_100` | 172 ns | B | — | — |

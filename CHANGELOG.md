@@ -293,6 +293,31 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     port's own: messages and their order, owned copies, the JSON forms, refused allocations and a 10³-round soak.
     The fuzz harness runs the two new readers.
   - The Rust twins at load 4: `borda_count_50v_5c` 3.36 µs (Rust 818 ns) and `condorcet_50v_10c` 10.8 µs (2.17 µs).
+- M4a part 2, completing `collective`: the wisdom of crowds and the jury theorem.
+  - `src/collective.cyr` adds `SngAggregationMethod` (`SNG_AGGREGATION_METHOD_MEAN`, `_MEDIAN`, `_TRIMMED_MEAN`, with
+    its name and serde JSON), `sng_wisdom_of_crowds` and `sng_jury_theorem`
+    ([ADR-005](docs/adr/005-port-api-divergences.md) amended).
+    - The median and the trimmed mean select and sort the total-order keys of a pool copy. The trimmed mean sums what
+      it keeps in ascending total order (row 9).
+    - The jury theorem is 1.1.0's log-space sum, transcribed with the correctly rounded `ln` and `exp`. Its size is a
+      usize, and its log-factorials are pool scratch, refused as 1.1.0's `jury_size {n} is too large`.
+  - `src/sort.cyr` sorts a window of ranks (`_sng_sort_i64_window`), leaving the ranges outside it only partitioned,
+    and copies f64s as their keys in one pass (`_sng_copy_keys`).
+  - Golden `collective` gains 1,333 rows, agreed by both models, and replays on four targets:
+    - `wisdom_of_crowds` (B), 714 rows, each method over 238 crowds: 1.1.0's tests' (its sorted-reference crowds
+      among them), bhava's calls, the benchmark's, non-finite estimates, signed zeros, overflowing sums, every size
+      across the trim's steps, and seeded crowds;
+    - `jury_theorem` (C), 593 rows, gated at 0 ulp: a grid of p by size to 5,000 jurors, every check's edges, usizes
+      no machine can allocate;
+    - `AggregationMethod`'s JSON (A), 26 rows.
+  - The accuracy report finds two more of 1.1.0's algorithms' limits (roadmap):
+    - `mean`'s overflow fallback can itself overflow: +∞ for three `f64::MAX`;
+    - the jury's log-space sum drifts with the jury's size: 924 ulp at 101, 5.9·10⁵ at 5,000.
+  - collective.rs's last 20 tests and `test_jury_theorem_increases_with_size` are ported (243 of 425 in all), with
+    the port's own: the messages and their order, the JSON forms, a refused scratch for each, and the soak. The fuzz
+    harness runs `AggregationMethod`'s reader.
+  - The Rust twins at load 4: `jury_theorem_101` 8.33 µs (Rust 889 ns, its 103 correctly rounded `ln` and 51 `exp`
+    are 8.2 µs), `wisdom_median_1001` 12.0 µs (2.47 µs) and `wisdom_trimmed_mean_1001` 35.1 µs (4.51 µs).
 
 ### Changed
 
@@ -300,6 +325,17 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M4a part 2's review, against the plain forms (a full sort; a select, then the `f64::max` fold), interleaved and
+  pinned, three runs each, every golden row unchanged:
+  - the wisdom of crowds copies the estimates as total-order keys in one pass, and maps back only what it returns;
+  - the trimmed mean sorts only the ranks it keeps. The introsort stops at a range wholly outside them, which the
+    partitions have already filled with its own ranks;
+  - an even median's lower middle value is the lower half's greatest key, which over finite estimates is 1.1.0's
+    `f64::max` fold.
+
+  `wisdom_median_1001` went from 16.2 to 12.2 µs and `wisdom_trimmed_mean_1001` from 41.1 to 35.5 µs. The full
+  sorts, which now run through the windowed introsort, measured 1–1.5 % slower: 73.8 against 72.9 µs for 1,000
+  doubles, and Lorenz 49.6 against 48.9 µs.
 - M4a part 1's review: a ballot's index test written out as the usize test it is once the length has matched
   (`x < 0 || x >= n`), with a stepped pointer: Condorcet's benchmark 11.3 → 10.0 µs interleaved, Borda's 3.94 → 3.36
   µs. Hoisting a ballot's fields into locals for the pair loop measured slower (12.2 µs), so the loop stays indexed.
