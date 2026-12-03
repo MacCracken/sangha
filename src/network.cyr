@@ -379,13 +379,9 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
         sng_network_drop(out);
         return e;
     }
-    var k = end;
-    while (k < n) {
-        if (_sng_json_ws(load8(text + k)) == 0) {
-            sng_network_drop(out);
-            return _sng_fail_plain(err, SNG_ERR_DESERIALIZE);
-        }
-        k = k + 1;
+    if (_sng_json_tail_ok(text, end, n) == 0) {
+        sng_network_drop(out);
+        return _sng_fail_plain(err, SNG_ERR_DESERIALIZE);
     }
     return SNG_ERR_NONE;
 }
@@ -623,18 +619,6 @@ fn sng_barabasi_albert(out: *SngSocialNetwork, n, m, err: *SngError = 0): i64 {
 # collected and each pair is tested directly against the shorter of the two lists; above that, they are sorted and
 # deduplicated, and each neighbour's list is matched against the later ones by binary search, into a 64-bit mask for
 # k ≤ 64 neighbours, else into a sorted, deduplicated list. The coefficient is links / (k (k − 1) / 2), as f64s.
-
-# The number of set bits of a word.
-#must_use
-#pure
-fn _sng_popcount(w): i64 {
-    var c = 0;
-    while (w != 0) {
-        w = w & (w - 1);
-        c = c + 1;
-    }
-    return c;
-}
 
 # The position of x in the sorted, distinct words p[0, n), or −1 (`binary_search`; for distinct words any correct
 # search gives the one position).

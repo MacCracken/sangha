@@ -373,6 +373,36 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     `repeated_discount` 174 ns (11.4 ns) and `repeated_discount_near_one` 272 ns (27.2 ns). The two discounts are their
     correctly rounded primitives: `powi` is 133 ns, `ln_1p` 94 and `exp_m1` 52, where 1.1.0's `powi` is compiler-rt's
     repeated squaring.
+- M5a part 1: `coalition`'s game and its analyses.
+  - `src/coalition.cyr` has three types:
+    - `SngCoalitionGame`, a record whose 2ⁿ values the counted allocator owns (`_new` with 1.1.0's checks, `_validate`,
+      `_drop`, `_clone`, `_eq`, its validating JSON);
+    - `SngShapleyValues`, likewise (JSON);
+    - `SngStabilityStatus`, an append-only enum.
+  - It also has the functions:
+    - `sng_shapley_value`, 1.1.0's weight recurrence and increasing subset walk, transcribed;
+    - `sng_coalition_value`;
+    - `sng_is_core_stable`, its coalition sums in pool scratch.
+
+    They run only 1.1.0's shape check, so an edited game is refused before it is read past its values (ADR-005,
+    ADR-007 amended). Error form 12 gains `{v}` and `{w}` (a third usize) for `values length {} != 2^{} = {}`.
+  - `_sng_popcount` moves to `src/math.cyr` as a constant-time SWAR count, and serde_json's trailing-text check to
+    `src/json.cyr` (`_sng_json_tail_ok`), each now used by more than one module.
+  - Golden `coalition`, 398 rows agreed by both models, replays on four targets; 1 is accepted by ADR-005 row 5. The
+    rows cover:
+    - 1.1.0's tests' games (the majority, glove, dictator and permutation games);
+    - the benchmark's |S|² game;
+    - seeded games of every scale to 11 players;
+    - edited games;
+    - each check's edges, the core's tolerance edge and overflowing magnitudes;
+    - the three types' JSON.
+
+    The accuracy report finds the Shapley value up to 247 ulp off where a small φ cancels larger marginals (roadmap).
+  - 26 of coalition.rs's tests and `test_shapley_symmetric_players_equal` are ported (332 of 425 in all), with the
+    port's own: messages and their order, the JSON forms, a 14-player game, every allocation refused and a soak. The
+    fuzz harness runs the three new readers.
+  - The Rust twins at load 4: `shapley_value_10p` 48.1 µs (Rust 15.8 µs) and `is_core_stable_10p` 8.77 µs (988 ns);
+    the Cyrius-only 20-player Shapley value takes 102 ms.
 
 ### Changed
 
@@ -380,6 +410,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M5a part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
+  - the core check finds each coalition's lowest member by an inline scan (half the masks are odd, so one step on
+    average) and steps its pointers: `is_core_stable_10p` 15.8 → 9.1 µs;
+  - the Shapley value counts each subset's members with the SWAR count inline: `shapley_value_10p` 57.2 → 49.2 µs.
 - M4's milestone-end review: `jury_theorem`'s running log-factorials up to 1,024 are a generated table,
   `src/collective_data.cyr`, with the same bits as 1.1.0's loop (ADR-006 amended). gen.py writes it from MPFR,
   validate.py recomputes every word, and every golden row is unchanged. `jury_theorem_101` went from 8.66 to 2.97 µs

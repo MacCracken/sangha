@@ -115,17 +115,6 @@ fn sng_public_goods_game_to_json(game: *SngPublicGoodsGame, sb, err: *SngError =
     return SNG_ERR_NONE;
 }
 
-# serde_json's `end()`: 1 when text[from, n) is only whitespace, else 0.
-#must_use
-fn _sng_coord_tail_ok(text, from, n): i64 {
-    var k = from;
-    while (k < n) {
-        if (_sng_json_ws(load8(text + k)) == 0) { return 0; }
-        k = k + 1;
-    }
-    return 1;
-}
-
 # Reads a PublicGoodsGame document, text[0, n), into *out as 1.1.0's validating `Deserialize` does under serde_json's
 # `from_str`: serde's derive reads `{"player_count": …, "multiplier": …, "endowment": …}` (or `[3, 2.0, 10.0]`), then
 # `PublicGoodsGame::new` checks it, then only whitespace may follow. SNG_ERR_NONE, or (out untouched):
@@ -161,7 +150,7 @@ fn sng_public_goods_game_from_json(text, n, out: *SngPublicGoodsGame, err: *SngE
     var endowment: f64 = load64(&en);
     var c = _sng_pgg_check(load64(&pc), multiplier, endowment, err);
     if (c != SNG_ERR_NONE) { return c; }
-    if (_sng_coord_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
     out.player_count = load64(&pc);
     out.multiplier = multiplier;
     out.endowment = endowment;
@@ -710,7 +699,7 @@ fn sng_tragedy_of_commons_from_json(text, n, out: *SngTragedyOfCommons, err: *Sn
     var cost: f64 = load64(&cv);
     var c = _sng_toc_check(load64(&pc), capacity, cost, err);
     if (c != SNG_ERR_NONE) { return c; }
-    if (_sng_coord_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
     out.player_count = load64(&pc);
     out.resource_capacity = capacity;
     out.extraction_cost = cost;

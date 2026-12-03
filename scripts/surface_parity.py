@@ -28,9 +28,8 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective", "coordination"]
+          "network", "collective", "coordination", "coalition"]
 SCHEDULED = {
-    "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
@@ -51,6 +50,10 @@ TYPES = {
     "AuctionType": ("SngAuctionType", "auction_type"),
     "AuctionResult": ("SngAuctionResult", "auction_result"),
     "TragedyOfCommons": ("SngTragedyOfCommons", "tragedy_of_commons"),
+    "CoalitionGame": ("SngCoalitionGame", "coalition_game"),
+    "ShapleyValues": ("SngShapleyValues", "shapley_values"),
+    "StabilityStatus": ("SngStabilityStatus", "stability_status"),
+    "CoalitionStructure": ("SngCoalitionStructure", "coalition_structure"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -63,7 +66,15 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {}
+WAITING = {
+    # coalition (M5a part 1 ported the game and its analyses): the coalition structure, merge and split in part 2.
+    "coalition::struct CoalitionStructure": "M5a part 2",
+    "coalition::CoalitionStructure: Serialize": "M5a part 2",
+    "coalition::CoalitionStructure: Deserialize": "M5a part 2",
+    "coalition::CoalitionStructure::new": "M5a part 2",
+    "coalition::merge_coalitions": "M5a part 2",
+    "coalition::split_coalition": "M5a part 2",
+}
 
 
 def snake(camel):

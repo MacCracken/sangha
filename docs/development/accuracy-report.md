@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**89 functions, 42,432 rows, 165,051 float outputs; 139,002 correctly rounded, 26,049 not.**
+**95 functions, 42,558 rows, 169,261 float outputs; 143,151 correctly rounded, 26,110 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -106,13 +106,19 @@ validate.py checks each of them against the Rust text.
 | `coordination` | `commons_nash_equilibrium` | B | (K − c) / (n + 1) each, exact | 32 | 1,895 | 1,846 | 0 | 0.889 | coordination.tsv:1086 [0] |
 | `coordination` | `commons_social_optimum` | B | (K − c) / (2n) each, exact | 32 | 1,895 | 1,733 | 0 | 0.600 | coordination.tsv:1111 [0] |
 | `coordination` | `repeated_game_discount` | C | Σ_{t<r} payoff · δ^t (MPFR's δ^r) | 246 | 246 | 215 | 0 | 1.100 | coordination.tsv:1326 |
+| `coalition` | `CoalitionGame::new` | A | the values given | 46 | 4,005 | 4,005 | 0 | 0.000 | coalition.tsv:6 [0] |
+| `coalition` | `shapley_value` | B | Σ_S \|S\|!(n−\|S\|−1)!/n! · (v(S∪{i}) − v(S)), exact | 48 | 156 | 95 | 9 | 246.857 | coalition.tsv:153 [0] |
+| `coalition` | `coalition_value` | A | v of the members' set, the value given | 23 | 23 | 23 | 0 | 0.000 | coalition.tsv:189 |
+| `coalition` | `CoalitionGame::from_json` | A | the decimals the document spells | 4 | 12 | 12 | 0 | 0.000 | coalition.tsv:351 [0] |
+| `coalition` | `ShapleyValues::new` | A | the values given | 3 | 9 | 9 | 2 | 0.000 | coalition.tsv:367 [0] |
+| `coalition` | `ShapleyValues::from_json` | A | the decimals the document spells | 2 | 5 | 5 | 0 | 0.000 | coalition.tsv:375 [0] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-26,021 outputs, the 40 farthest first.
+26,081 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|

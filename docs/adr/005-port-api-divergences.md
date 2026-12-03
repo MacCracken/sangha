@@ -309,3 +309,20 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   does.
 - **Messages.** `discount_factor must be in [0, 1], got {…}` and `discount must be in [0, 1], got {…}` are error
   form 12, the f64 in Rust's Display.
+
+**Amended 2026-12-03 (M5a part 1): the coalition game, the Shapley value and the core.**
+- **Row 4.** `CoalitionGame { player_count, values: Vec<f64> }` is `SngCoalitionGame { player_count; values; count }`,
+  and `ShapleyValues` is `SngShapleyValues { values; count }`. Each is a record whose vector the counted allocator
+  owns. `_new` copies the caller's f64s in, after 1.1.0's checks for the game: at most 20 players, 2^player_count
+  values, each finite. `shapley_value` fills a `SngShapleyValues`.
+- **Edited games.** 1.1.0's analyses run only its O(1) `check_shape`, not the finite check, so the port's do the same.
+  A record whose count or player count was edited is refused before it is read past its values. One whose values
+  were edited to NaN flows through, as in 1.1.0.
+- **Enums and `Result<StabilityStatus>`.** `StabilityStatus` is `SNG_STABILITY_STATUS_STABLE` (0) and `_UNSTABLE` (1),
+  append-only. `is_core_stable` returns it in the value-form Result.
+- **Row 5.** The player count, `coalition_value`'s members and the lengths are usizes' bits, compared and printed
+  unsigned (`player index 18446744073709551615 out of bounds for 3 players`).
+- **Scratch.** `is_core_stable`'s 2ⁿ coalition sums, 1.1.0's infallible `vec!`, are pool scratch, refused as
+  `SNG_ERR_OUT_OF_MEMORY`. A 20-player check needs 8 MiB.
+- **Messages.** `values length {} != 2^{} = {}` holds three usizes, so error form 12 gains `{v}` and `{w}`: the record's
+  value and requirement fields read as usizes.

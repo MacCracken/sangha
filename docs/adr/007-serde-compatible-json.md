@@ -259,3 +259,18 @@ and passes it to `new`, by the same rule as `PublicGoodsGame` (M4b part 1). The 
 
 Six of the ten validating types remain, in M5 and M6: `TrustNetwork`, `TrustRelation`, `CoalitionGame`,
 `EmotionalState`, `SisState` and `HatfieldConfig`.
+
+## Amendment, 2026-12-03 (M5a part 1): a validating struct with a vector
+
+`CoalitionGame` reads 1.1.0's private `Raw { player_count: usize, values: Vec<f64> }` and passes it to `new`
+(`validate()`: the shape, then each value finite) by the same rule as the network's and the games'. Its values are read
+into a fresh block, freed if the check or the trailing text refuses. The `coalition` corpus reads 16 documents:
+- the sequence form;
+- a wrong length, followed by a tail;
+- a valid document with a tail;
+- a count of 2⁶³, which 1.1.0 reads and then refuses for its size (ADR-005 row 5 accepts the port's refusal);
+- null and out-of-range values;
+- missing fields and unknown members.
+
+`ShapleyValues` is a plain derive, and `StabilityStatus` reads through the unit-variant reader. Five validating types
+remain: `TrustNetwork` and `TrustRelation` (M5b), and `EmotionalState`, `SisState` and `HatfieldConfig` (M6).

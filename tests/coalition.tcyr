@@ -1,0 +1,912 @@
+# coalition.tcyr — rust-old/src/coalition.rs's unit tests for what M5a part 1 ports (the game, the Shapley value, a
+# coalition's value, core stability, their types' JSON) and tests/integration.rs's
+# `test_shapley_symmetric_players_equal`, each naming the Rust test it carries; the coalition structure's tests port
+# in part 2. Then the port's own: the messages and their order, a usize's bits, the JSON forms, null pointers, a
+# 14-player game, refused allocations and a soak.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/coalition.cyr"
+
+# |a − b| < tol.
+fn tc_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tc_msg(e: *SngError, want): i64 {
+    var msg[1024];
+    var mt, mn = sng_error_message(e, &msg, 1024);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tc_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# Element k of the f64s at p.
+fn tc_at(p, k): f64 {
+    var x: f64 = load64(p + k * 8);
+    return x;
+}
+
+# p[k] = x.
+fn tc_put(p, k, x: f64): i64 {
+    store64(p + k * 8, load64(&x));
+    return 0;
+}
+
+# The n f64s at p set to 0.
+fn tc_zero(p, n): i64 {
+    var k = 0;
+    while (k < n) {
+        store64(p + k * 8, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The blocks the scratch pool's slots hold: a refused call may grow the pool, which is no leak.
+fn tc_pool_blocks(): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < _SNG_POOL_SLOTS) {
+        if (load64(&_sng_pool_ptr + 8 * i) != 0) { c = c + 1; }
+        i = i + 1;
+    }
+    return c;
+}
+
+# 1.1.0's test helper: the 3-player majority game, v(S) = 1 when |S| ≥ 2.
+fn tc_majority(g: *SngCoalitionGame): i64 {
+    var v[64];
+    tc_zero(&v, 8);
+    tc_put(&v, 3, 1.0);
+    tc_put(&v, 5, 1.0);
+    tc_put(&v, 6, 1.0);
+    tc_put(&v, 7, 1.0);
+    assert_eq(sng_coalition_game_new(g, 3, &v, 8), SNG_ERR_NONE, "the majority game");
+    return 0;
+}
+
+# The glove game: player 0 a left glove, players 1 and 2 right ones; a pair is worth 1.
+fn tc_glove(g: *SngCoalitionGame): i64 {
+    var v[64];
+    tc_zero(&v, 8);
+    tc_put(&v, 3, 1.0);
+    tc_put(&v, 5, 1.0);
+    tc_put(&v, 7, 1.0);
+    assert_eq(sng_coalition_game_new(g, 3, &v, 8), SNG_ERR_NONE, "the glove game");
+    return 0;
+}
+
+# The status is_core_stable gives, asserting it is Ok (-1 otherwise).
+fn tc_core(g: *SngCoalitionGame, alloc, n): i64 {
+    var t, v = sng_is_core_stable(g, alloc, n);
+    assert_eq(is_ok(t), 1, "is_core_stable is Ok");
+    if (is_ok(t) == 1) { return v; }
+    return 0 - 1;
+}
+
+# rust src/coalition.rs: test_shapley_majority_game
+fn test_shapley_majority_game() {
+    test_group("shapley_majority_game");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var third: f64 = 1.0 / 3.0;
+    var ok = 1;
+    var k = 0;
+    while (k < 3) {
+        if (tc_near(tc_at(sv.values, k), third, 0.0000000001) == 0) { ok = 0; }
+        k = k + 1;
+    }
+    assert(sv.count == 3 && ok == 1, "each 1/3");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_efficiency
+fn test_shapley_efficiency() {
+    test_group("shapley_efficiency");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var sum: f64 = _sng_sum(sv.values, sv.count);
+    assert(tc_near(sum, tc_at(g.values, 7), 0.0000000001) == 1, "Σ φ = v(N)");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_single_player
+fn test_shapley_single_player() {
+    test_group("shapley_single_player");
+    var v[16];
+    tc_put(&v, 0, 0.0);
+    tc_put(&v, 1, 5.0);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 1, &v, 2), SNG_ERR_NONE, "made");
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    assert(tc_near(tc_at(sv.values, 0), 5.0, 0.0000000001) == 1, "the whole value");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_empty_game
+fn test_shapley_empty_game() {
+    test_group("shapley_empty_game");
+    var v[8];
+    tc_put(&v, 0, 0.0);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 0, &v, 1), SNG_ERR_NONE, "made");
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    assert_eq(sv.count, 0, "no players, no values");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_value_lookup
+fn test_coalition_value_lookup() {
+    test_group("coalition_value_lookup");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var m[16];
+    store64(&m, 0);
+    store64(&m + 8, 1);
+    var t, v = sng_coalition_value(&g, &m, 2);
+    var x: f64 = v;
+    assert(is_ok(t) == 1 && tc_near(x, 1.0, 0.0000000001) == 1, "v({0, 1}) = 1");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_value_empty
+fn test_coalition_value_empty() {
+    test_group("coalition_value_empty");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var m[8];
+    var t, v = sng_coalition_value(&g, &m, 0);
+    var x: f64 = v;
+    assert(is_ok(t) == 1 && tc_near(x, 0.0, 0.0000000001) == 1, "v(∅) = 0");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_value_out_of_bounds
+fn test_coalition_value_out_of_bounds() {
+    test_group("coalition_value_out_of_bounds");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var m[8];
+    store64(&m, 5);
+    var t, v = sng_coalition_value(&g, &m, 1);
+    assert_eq(is_err_result(t), 1, "player 5 of 3");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_equal_split
+fn test_core_stable_equal_split() {
+    test_group("core_stable_equal_split");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var a[24];
+    var third: f64 = 1.0 / 3.0;
+    tc_put(&a, 0, third);
+    tc_put(&a, 1, third);
+    tc_put(&a, 2, third);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_UNSTABLE, "a pair gets 2/3 < 1");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_superadditive
+fn test_core_stable_superadditive() {
+    test_group("core_stable_superadditive");
+    var v[64];
+    tc_put(&v, 0, 0.0);
+    tc_put(&v, 1, 1.0);
+    tc_put(&v, 2, 2.0);
+    tc_put(&v, 3, 3.0);
+    tc_put(&v, 4, 3.0);
+    tc_put(&v, 5, 4.0);
+    tc_put(&v, 6, 5.0);
+    tc_put(&v, 7, 6.0);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 3, &v, 8), SNG_ERR_NONE, "made");
+    var a[24];
+    tc_put(&a, 0, 1.0);
+    tc_put(&a, 1, 2.0);
+    tc_put(&a, 2, 3.0);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_STABLE, "the additive split");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_wrong_total
+fn test_core_stable_wrong_total() {
+    test_group("core_stable_wrong_total");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var a[24];
+    tc_put(&a, 0, 0.5);
+    tc_put(&a, 1, 0.5);
+    tc_put(&a, 2, 0.5);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_UNSTABLE, "1.5 for v(N) = 1");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_wrong_length
+fn test_core_stable_wrong_length() {
+    test_group("core_stable_wrong_length");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var a[16];
+    tc_put(&a, 0, 0.5);
+    tc_put(&a, 1, 0.5);
+    var t, v = sng_is_core_stable(&g, &a, 2);
+    assert_eq(is_err_result(t), 1, "two for three");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_game_too_many_players
+fn test_game_too_many_players() {
+    test_group("game_too_many_players");
+    var big = _sng_alloc((1 << 21) * 8);
+    assert(big != 0, "2^21 values");
+    tc_zero(big, 1 << 21);
+    var g: SngCoalitionGame;
+    assert(sng_coalition_game_new(&g, 21, big, 1 << 21) != SNG_ERR_NONE, "21 players");
+    _sng_free(big);
+    return 0;
+}
+
+# rust src/coalition.rs: test_game_wrong_values_length
+fn test_game_wrong_values_length() {
+    test_group("game_wrong_values_length");
+    var v[40];
+    tc_zero(&v, 5);
+    var g: SngCoalitionGame;
+    assert(sng_coalition_game_new(&g, 3, &v, 5) != SNG_ERR_NONE, "5 values for 3 players");
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_game_serde_roundtrip
+fn test_coalition_game_serde_roundtrip() {
+    test_group("coalition_game_serde_roundtrip");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var sb = str_builder_new();
+    assert_eq(sng_coalition_game_to_json(&g, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"player_count\":3,\"values\":[0.0,0.0,0.0,1.0,0.0,1.0,1.0,1.0]}") == 1, "serde's text");
+    var back: SngCoalitionGame;
+    assert_eq(sng_coalition_game_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_coalition_game_eq(&g, &back), 1, "equal");
+    sng_coalition_game_drop(&back);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_values_serde_roundtrip
+fn test_shapley_values_serde_roundtrip() {
+    test_group("shapley_values_serde_roundtrip");
+    var v[24];
+    tc_put(&v, 0, 1.0);
+    tc_put(&v, 1, 2.0);
+    tc_put(&v, 2, 3.0);
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_values_new(&sv, &v, 3), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_shapley_values_to_json(&sv, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"values\":[1.0,2.0,3.0]}") == 1, "serde's text");
+    var back: SngShapleyValues;
+    assert_eq(sng_shapley_values_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_shapley_values_eq(&sv, &back), 1, "equal");
+    sng_shapley_values_drop(&sv);
+    sng_shapley_values_drop(&back);
+    return 0;
+}
+
+# rust src/coalition.rs: test_stability_status_serde_roundtrip
+fn test_stability_status_serde_roundtrip() {
+    test_group("stability_status_serde_roundtrip");
+    var sb = str_builder_new();
+    var s = 0;
+    while (s < SNG_STABILITY_STATUS_COUNT) {
+        store64(sb + 8, 0);
+        assert_eq(sng_stability_status_to_json(s, sb), SNG_ERR_NONE, "written");
+        var back = 0 - 1;
+        assert_eq(sng_stability_status_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+        assert_eq(back, s, "the same status");
+        s = s + 1;
+    }
+    return 0;
+}
+
+# The brute force of 1.1.0's test: phi[p] += v(S ∪ {p}) − v(S) along every ordering of the n players at order,
+# order[k..] permuted by swaps.
+fn tc_permute(order, k, n, values, phi): i64 {
+    if (k == n) {
+        var mask = 0;
+        var j = 0;
+        while (j < n) {
+            var p = load64(order + j * 8);
+            var with: f64 = tc_at(values, mask | (1 << p));
+            var without: f64 = tc_at(values, mask);
+            var d: f64 = with - without;
+            var acc: f64 = tc_at(phi, p);
+            var sum: f64 = acc + d;
+            tc_put(phi, p, sum);
+            mask = mask | (1 << p);
+            j = j + 1;
+        }
+        return 0;
+    }
+    var i = k;
+    while (i < n) {
+        var a = load64(order + k * 8);
+        store64(order + k * 8, load64(order + i * 8));
+        store64(order + i * 8, a);
+        tc_permute(order, k + 1, n, values, phi);
+        a = load64(order + k * 8);
+        store64(order + k * 8, load64(order + i * 8));
+        store64(order + i * 8, a);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_matches_permutation_definition
+fn test_shapley_matches_permutation_definition() {
+    test_group("shapley_matches_permutation_definition");
+    var v[256];
+    var m = 0;
+    while (m < 32) {
+        var x: f64 = 0.0;
+        if (m != 0) {
+            var c = _sng_popcount(m);
+            x = f64_from(c * c + (m * 7) % 11);
+        }
+        tc_put(&v, m, x);
+        m = m + 1;
+    }
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 5, &v, 32), SNG_ERR_NONE, "made");
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var order[40];
+    var phi[40];
+    var k = 0;
+    while (k < 5) {
+        store64(&order + k * 8, k);
+        tc_put(&phi, k, 0.0);
+        k = k + 1;
+    }
+    tc_permute(&order, 0, 5, &v, &phi);
+    var ok = 1;
+    k = 0;
+    while (k < 5) {
+        var slow: f64 = tc_at(&phi, k);
+        var per: f64 = slow / 120.0;
+        if (tc_near(tc_at(sv.values, k), per, 0.000000000001) == 0) { ok = 0; }
+        k = k + 1;
+    }
+    assert(ok == 1, "the recurrence matches the 120 orderings");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_glove_game
+fn test_shapley_glove_game() {
+    test_group("shapley_glove_game");
+    var g: SngCoalitionGame;
+    tc_glove(&g);
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var two: f64 = 2.0 / 3.0;
+    var sixth: f64 = 1.0 / 6.0;
+    assert(tc_near(tc_at(sv.values, 0), two, 0.000000000000001) == 1, "2/3");
+    assert(tc_near(tc_at(sv.values, 1), sixth, 0.000000000000001) == 1, "1/6");
+    assert(tc_near(tc_at(sv.values, 2), sixth, 0.000000000000001) == 1, "1/6");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_glove_game_core_point
+fn test_core_stable_glove_game_core_point() {
+    test_group("core_stable_glove_game_core_point");
+    var g: SngCoalitionGame;
+    tc_glove(&g);
+    var a[24];
+    tc_put(&a, 0, 1.0);
+    tc_put(&a, 1, 0.0);
+    tc_put(&a, 2, 0.0);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_STABLE, "(1, 0, 0), the core");
+    tc_put(&a, 0, 0.9);
+    tc_put(&a, 1, 0.05);
+    tc_put(&a, 2, 0.05);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_UNSTABLE, "(0.9, 0.05, 0.05)");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_tolerance_scales_with_values
+fn test_core_tolerance_scales_with_values() {
+    test_group("core_tolerance_scales_with_values");
+    var scale: f64 = 100000000.0;
+    var third: f64 = scale / 3.0;
+    var v[64];
+    tc_zero(&v, 8);
+    tc_put(&v, 7, scale);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 3, &v, 8), SNG_ERR_NONE, "made");
+    var two: f64 = 2.0 * third;
+    var rest: f64 = scale - two;
+    var last: f64 = rest + 0.0000001;
+    var a[24];
+    tc_put(&a, 0, third);
+    tc_put(&a, 1, third);
+    tc_put(&a, 2, last);
+    assert_eq(tc_core(&g, &a, 3), SNG_STABILITY_STATUS_STABLE, "rounding within the scaled tolerance");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_overflowing_allocation_is_error
+fn test_core_overflowing_allocation_is_error() {
+    test_group("core_overflowing_allocation_is_error");
+    var v[32];
+    tc_zero(&v, 4);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 2, &v, 4), SNG_ERR_NONE, "made");
+    var max: f64 = 0x7FEFFFFFFFFFFFFF;
+    var a[16];
+    tc_put(&a, 0, max);
+    var nmax: f64 = -max;
+    tc_put(&a, 1, nmax);
+    var t, s = sng_is_core_stable(&g, &a, 2);
+    assert_eq(is_err_result(t), 1, "Σ|a| overflows");
+    var half: f64 = max / 4.0;
+    var nhalf: f64 = -half;
+    tc_put(&a, 0, half);
+    tc_put(&a, 1, nhalf);
+    assert_eq(tc_core(&g, &a, 2), SNG_STABILITY_STATUS_UNSTABLE, "summable: a verdict");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_edited_game_errors_instead_of_panicking
+fn test_edited_game_errors_instead_of_panicking() {
+    test_group("edited_game_errors_instead_of_panicking");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    g.count = 7;
+    var sv: SngShapleyValues;
+    assert(sng_shapley_value(&g, &sv) != SNG_ERR_NONE, "a value popped: shapley");
+    var m[24];
+    store64(&m, 0);
+    store64(&m + 8, 1);
+    store64(&m + 16, 2);
+    var t, v = sng_coalition_value(&g, &m, 3);
+    assert_eq(is_err_result(t), 1, "coalition_value");
+    var a[24];
+    tc_zero(&a, 3);
+    t, v = sng_is_core_stable(&g, &a, 3);
+    assert_eq(is_err_result(t), 1, "is_core_stable");
+    g.count = 8;
+    var huge: SngCoalitionGame;
+    tc_majority(&huge);
+    huge.player_count = 70;
+    assert(sng_shapley_value(&huge, &sv) != SNG_ERR_NONE, "70 players: shapley");
+    store64(&m, 65);
+    t, v = sng_coalition_value(&huge, &m, 1);
+    assert_eq(is_err_result(t), 1, "player 65");
+    huge.player_count = 3;
+    sng_coalition_game_drop(&huge);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_shapley_asymmetric_dictator
+fn test_shapley_asymmetric_dictator() {
+    test_group("shapley_asymmetric_dictator");
+    var v[64];
+    tc_zero(&v, 8);
+    tc_put(&v, 1, 1.0);
+    tc_put(&v, 3, 1.0);
+    tc_put(&v, 5, 1.0);
+    tc_put(&v, 7, 1.0);
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 3, &v, 8), SNG_ERR_NONE, "made");
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    assert(tc_near(tc_at(sv.values, 0), 1.0, 0.0000000001) == 1, "the dictator gets all");
+    assert(tc_near(tc_at(sv.values, 1), 0.0, 0.0000000001) == 1 && tc_near(tc_at(sv.values, 2), 0.0, 0.0000000001) == 1,
+      "the others nothing");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_core_stable_nan_allocation_error
+fn test_core_stable_nan_allocation_error() {
+    test_group("core_stable_nan_allocation_error");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var a[24];
+    tc_zero(&a, 3);
+    store64(&a, 0x7FF8000000000000);
+    var t, v = sng_is_core_stable(&g, &a, 3);
+    assert_eq(is_err_result(t), 1, "a NaN allocation");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# rust src/coalition.rs: test_game_nan_values_error
+fn test_game_nan_values_error() {
+    test_group("game_nan_values_error");
+    var v[16];
+    tc_put(&v, 0, 0.0);
+    store64(&v + 8, 0x7FF8000000000000);
+    var g: SngCoalitionGame;
+    assert(sng_coalition_game_new(&g, 1, &v, 2) != SNG_ERR_NONE, "a NaN value");
+    return 0;
+}
+
+# rust src/coalition.rs: test_coalition_game_deserialize_rejects_invalid
+fn test_coalition_game_deserialize_rejects_invalid() {
+    test_group("coalition_game_deserialize_rejects_invalid");
+    var doc = "{\"player_count\":2,\"values\":[0.0,1.0]}";
+    var g: SngCoalitionGame;
+    assert(sng_coalition_game_from_json(doc, strlen(doc), &g) != SNG_ERR_NONE, "2 values for 2 players");
+    return 0;
+}
+
+# rust tests/integration.rs: test_shapley_symmetric_players_equal
+fn test_shapley_symmetric_players_equal() {
+    test_group("shapley_symmetric_players_equal");
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var third: f64 = 1.0 / 3.0;
+    assert(tc_near(tc_at(sv.values, 0), third, 0.0000000001) == 1 && tc_near(tc_at(sv.values, 1), third,
+        0.0000000001) == 1 && tc_near(tc_at(sv.values, 2), third, 0.0000000001) == 1, "symmetric: 1/3 each");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# The port's own: 1.1.0's messages, their order, error forms 11 and 12, and a usize's bits (ADR-005 row 5).
+fn test_messages() {
+    test_group("messages");
+    var e: SngError;
+    var g: SngCoalitionGame;
+    var v[64];
+    tc_zero(&v, 8);
+    store64(&v + 8, 0x7FF8000000000000);
+    store64(&v + 16, 0x7FF0000000000000);
+    assert(sng_coalition_game_new(&g, 21, &v, 5, &e) != 0 &&
+      tc_msg(&e, "computation error: player_count must be <= 20 (bitmask limit), got 21") == 1, "the count first");
+    assert(sng_coalition_game_new(&g, 3, &v, 5, &e) != 0 &&
+      tc_msg(&e, "computation error: values length 5 != 2^3 = 8") == 1, "then the length (form 12)");
+    assert(sng_coalition_game_new(&g, 3, &v, 8, &e) != 0 &&
+      tc_msg(&e, "computation error: values[1] must be finite, got NaN") == 1, "then the first value");
+    assert(sng_coalition_game_new(&g, 0 - 1, &v, 8, &e) != 0 &&
+      tc_msg(&e, "computation error: player_count must be <= 20 (bitmask limit), got 18446744073709551615") == 1,
+      "usize::MAX players");
+    assert(sng_coalition_game_new(&g, 3, &v, 0 - 1, &e) != 0 &&
+      tc_msg(&e, "computation error: values.len() must be non-negative, got -1") == 1, "a malformed slice");
+    assert(g.count == 0 && g.values == 0, "out left empty");
+    tc_majority(&g);
+    var m[16];
+    store64(&m, 1);
+    store64(&m + 8, 0 - 1);
+    var t, x = sng_coalition_value(&g, &m, 2, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: player index 18446744073709551615 out of bounds for 3 players") == 1,
+      "a usize index");
+    var a[24];
+    tc_zero(&a, 3);
+    t, x = sng_is_core_stable(&g, &a, 2, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: allocation length 2 != player_count 3") == 1,
+      "the length");
+    store64(&a + 16, 0xFFF0000000000000);
+    t, x = sng_is_core_stable(&g, &a, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: allocation[2] must be finite, got -inf") == 1,
+      "the first refused");
+    var max: f64 = 0x7FEFFFFFFFFFFFFF;
+    tc_put(&a, 0, max);
+    tc_put(&a, 1, max);
+    tc_put(&a, 2, 0.0);
+    t, x = sng_is_core_stable(&g, &a, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: allocation magnitudes overflow when summed") == 1,
+      "the magnitudes");
+    g.player_count = 70;
+    var sv: SngShapleyValues;
+    assert(sng_shapley_value(&g, &sv, &e) != 0 &&
+      tc_msg(&e, "computation error: player_count must be <= 20 (bitmask limit), got 70") == 1, "an edited count");
+    g.player_count = 3;
+    t, x = sng_coalition_value(0, &m, 1, &e);
+    assert(is_err_result(t) == 1 && x == SNG_ERR_COMPUTATION_ERROR, "a null game");
+    assert_eq(sng_shapley_value(&g, 0, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    sng_coalition_game_drop(&g);
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: the JSON forms, the validating reader's order (ADR-005 row 15), copies and equality.
+fn test_json_forms_and_copies() {
+    test_group("json_forms_and_copies");
+    var e: SngError;
+    var g: SngCoalitionGame;
+    var seq = " [1, [0, 2.5]] ";
+    assert_eq(sng_coalition_game_from_json(seq, strlen(seq), &g), SNG_ERR_NONE, "the sequence form");
+    assert(g.player_count == 1 && g.count == 2 && tc_at(g.values, 1) == 2.5, "read");
+    var c: SngCoalitionGame;
+    assert_eq(sng_coalition_game_clone(&c, &g), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_coalition_game_eq(&c, &g), 1, "equal");
+    tc_put(c.values, 1, -2.5);
+    assert_eq(sng_coalition_game_eq(&c, &g), 0, "differ");
+    sng_coalition_game_drop(&c);
+    sng_coalition_game_drop(&g);
+    sng_coalition_game_drop(&g);
+    sng_coalition_game_drop(0);
+    var bad = "{\"player_count\":1,\"values\":[0]} x";
+    assert_eq(sng_coalition_game_from_json(bad, strlen(bad), &g, &e), SNG_ERR_COMPUTATION_ERROR,
+      "validated before the tail");
+    assert(tc_msg(&e, "computation error: values length 1 != 2^1 = 2") == 1, "its message");
+    var tail = "{\"player_count\":0,\"values\":[7]} x";
+    assert_eq(sng_coalition_game_from_json(tail, strlen(tail), &g, &e), SNG_ERR_DESERIALIZE, "then the tail");
+    var big = "{\"player_count\":9223372036854775808,\"values\":[]}";
+    assert_eq(sng_coalition_game_from_json(big, strlen(big), &g, &e), SNG_ERR_DESERIALIZE, "2^63 (row 5)");
+    var nul = "{\"player_count\":0,\"values\":[null]}";
+    assert_eq(sng_coalition_game_from_json(nul, strlen(nul), &g, &e), SNG_ERR_DESERIALIZE, "a null value");
+    assert(g.count == 0 && g.values == 0, "out empty");
+    var sv: SngShapleyValues;
+    var sseq = "[[1,-0.5e1]]";
+    assert_eq(sng_shapley_values_from_json(sseq, strlen(sseq), &sv), SNG_ERR_NONE, "the sequence form");
+    assert(sv.count == 2 && tc_at(sv.values, 1) == -5.0, "read");
+    var sc: SngShapleyValues;
+    assert_eq(sng_shapley_values_clone(&sc, &sv), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_shapley_values_eq(&sc, &sv), 1, "equal");
+    sng_shapley_values_drop(&sc);
+    sng_shapley_values_drop(&sv);
+    var st = 0 - 1;
+    var obj = "{\"Unstable\":null}";
+    assert_eq(sng_stability_status_from_json(obj, strlen(obj), &st), SNG_ERR_NONE, "the object form");
+    assert_eq(st, SNG_STABILITY_STATUS_UNSTABLE, "Unstable");
+    var low = "\"stable\"";
+    assert_eq(sng_stability_status_from_json(low, strlen(low), &st, &e), SNG_ERR_DESERIALIZE, "another case");
+    assert(streq(sng_stability_status_name(SNG_STABILITY_STATUS_STABLE), "Stable") == 1, "the name");
+    assert(streq(sng_stability_status_name(5), "Unknown") == 1, "no status's name");
+    var sb = str_builder_new();
+    assert_eq(sng_stability_status_to_json(2, sb, &e), SNG_ERR_COMPUTATION_ERROR, "no status");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: a 14-player game, v(S) = |S|² + the lowest member: Σ φ = v(N) and the equal split (stable for a
+# convex game? the check runs every one of 2^14 coalitions).
+fn test_fourteen_players() {
+    test_group("fourteen_players");
+    var n = 14;
+    var size = 1 << n;
+    var v = _sng_alloc(size * 8);
+    var m = 0;
+    while (m < size) {
+        var c = _sng_popcount(m);
+        var x: f64 = f64_from(c * c);
+        tc_put(v, m, x);
+        m = m + 1;
+    }
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, n, v, size), SNG_ERR_NONE, "made");
+    var sv: SngShapleyValues;
+    assert_eq(sng_shapley_value(&g, &sv), SNG_ERR_NONE, "computed");
+    var sum: f64 = _sng_sum(sv.values, n);
+    var grand: f64 = f64_from(n * n);
+    assert(tc_near(sum, grand, 0.000000001) == 1, "Σ φ = v(N) = 196");
+    assert(tc_near(tc_at(sv.values, 5), 14.0, 0.000000001) == 1, "symmetric: 14 each");
+    assert_eq(tc_core(&g, sv.values, n), SNG_STABILITY_STATUS_STABLE, "the convex game's Shapley value is in its core");
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&g);
+    _sng_free(v);
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of the constructor, the clone, the reader, the Shapley value and the core's
+# scratch refused in turn, cleanly, then granted.
+fn test_refused_allocations() {
+    test_group("refused_allocations");
+    var n = 18;
+    var size = 1 << n;
+    var v = _sng_alloc(size * 8);
+    tc_zero(v, size);
+    var big: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&big, n, v, size), SNG_ERR_NONE, "18 players");
+    var a[144];
+    tc_zero(&a, n);
+    var small: SngCoalitionGame;
+    tc_majority(&small);
+    var doc = "{\"player_count\":1,\"values\":[1.0,2.0]}";
+    var e: SngError;
+    var g: SngCoalitionGame;
+    var sv: SngShapleyValues;
+    g.values = 0;
+    g.count = 0;
+    sv.values = 0;
+    sv.count = 0;
+    var clean = 1;
+    var which = 0;
+    while (which < 5) {
+        var live = _sng_alloc_live_blocks() - tc_pool_blocks();
+        var done = 0;
+        var j = 0;
+        while (done == 0 && j < 10) {
+            _sng_alloc_fail_after(j);
+            var code = SNG_ERR_NONE;
+            if (which == 0) {
+                code = sng_coalition_game_new(&g, 3, small.values, 8, &e);
+            } elif (which == 1) {
+                code = sng_coalition_game_clone(&g, &small, &e);
+            } elif (which == 2) {
+                code = sng_coalition_game_from_json(doc, strlen(doc), &g, &e);
+            } elif (which == 3) {
+                code = sng_shapley_value(&small, &sv, &e);
+            } else {
+                var t, s = sng_is_core_stable(&big, &a, n, &e);
+                if (is_err_result(t) == 1) { code = s; }
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (code == SNG_ERR_NONE) {
+                done = 1;
+                sng_coalition_game_drop(&g);
+                sng_shapley_values_drop(&sv);
+            } elif (code != SNG_ERR_OUT_OF_MEMORY || g.count != 0 || sv.count != 0) {
+                clean = 0;
+            }
+            if (_sng_scratch_claimed() != 0) { clean = 0; }
+            j = j + 1;
+        }
+        if (done == 0 || j < 2 || _sng_alloc_live_blocks() - tc_pool_blocks() != live) { clean = 0; }
+        which = which + 1;
+    }
+    assert(clean == 1, "each refused cleanly, then granted");
+    sng_coalition_game_drop(&small);
+    sng_coalition_game_drop(&big);
+    _sng_free(v);
+    return 0;
+}
+
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of the Shapley value, the core, a coalition's value and the
+# JSON on the benchmark's 10-player game move neither the heap nor the pool.
+fn test_soak() {
+    test_group("soak");
+    var v[8192];
+    var m = 0;
+    while (m < 1024) {
+        var c = _sng_popcount(m);
+        var x: f64 = f64_from(c * c);
+        tc_put(&v, m, x);
+        m = m + 1;
+    }
+    var g: SngCoalitionGame;
+    assert_eq(sng_coalition_game_new(&g, 10, &v, 1024), SNG_ERR_NONE, "made");
+    var a[80];
+    var k = 0;
+    while (k < 10) {
+        tc_put(&a, k, 10.0);
+        k = k + 1;
+    }
+    var mem[24];
+    store64(&mem, 2);
+    store64(&mem + 8, 7);
+    store64(&mem + 16, 2);
+    var sb = str_builder_new();
+    var sv: SngShapleyValues;
+    var back: SngCoalitionGame;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var same = 1;
+    var first = 0;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var code = sng_shapley_value(&g, &sv);
+        var phi3 = load64(sv.values + 24);
+        if (round <= 0) { first = phi3; }
+        if (code != 0 || phi3 != first) { same = 0; }
+        sng_shapley_values_drop(&sv);
+        var t, s = sng_is_core_stable(&g, &a, 10);
+        var t2, w = sng_coalition_value(&g, &mem, 3);
+        var four: f64 = 4.0;
+        if (is_ok(t) != 1 || s != SNG_STABILITY_STATUS_STABLE || w != load64(&four)) { same = 0; }
+        store64(sb + 8, 0);
+        code = sng_coalition_game_to_json(&g, sb);
+        code = code + sng_coalition_game_from_json(load64(sb), load64(sb + 8), &back);
+        if (code != 0 || sng_coalition_game_eq(&g, &back) != 1) { same = 0; }
+        sng_coalition_game_drop(&back);
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    sng_coalition_game_drop(&g);
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_shapley_majority_game();
+    test_shapley_efficiency();
+    test_shapley_single_player();
+    test_shapley_empty_game();
+    test_coalition_value_lookup();
+    test_coalition_value_empty();
+    test_coalition_value_out_of_bounds();
+    test_core_stable_equal_split();
+    test_core_stable_superadditive();
+    test_core_stable_wrong_total();
+    test_core_stable_wrong_length();
+    test_game_too_many_players();
+    test_game_wrong_values_length();
+    test_coalition_game_serde_roundtrip();
+    test_shapley_values_serde_roundtrip();
+    test_stability_status_serde_roundtrip();
+    test_shapley_matches_permutation_definition();
+    test_shapley_glove_game();
+    test_core_stable_glove_game_core_point();
+    test_core_tolerance_scales_with_values();
+    test_core_overflowing_allocation_is_error();
+    test_edited_game_errors_instead_of_panicking();
+    test_shapley_asymmetric_dictator();
+    test_core_stable_nan_allocation_error();
+    test_game_nan_values_error();
+    test_coalition_game_deserialize_rejects_invalid();
+    test_shapley_symmetric_players_equal();
+    test_messages();
+    test_json_forms_and_copies();
+    test_fourteen_players();
+    test_refused_allocations();
+    test_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

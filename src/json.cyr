@@ -710,6 +710,17 @@ fn _sng_json_ws(c): i64 {
     return 0;
 }
 
+# serde_json's `end()` after a validating reader's value: 1 when text[from, n) is only whitespace, else 0.
+#must_use
+fn _sng_json_tail_ok(text, from, n): i64 {
+    var k = from;
+    while (k < n) {
+        if (_sng_json_ws(load8(text + k)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
 # The end of the number that text[0, n) starts with (after whitespace), as serde_json's `parse_number` reads one:
 # `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, stopping at the first byte that can't continue it. −1 when
 # the text starts with no number, or with a malformed one serde_json refuses as it reads it (a digit after a leading

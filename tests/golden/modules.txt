@@ -14,3 +14,4 @@ game_theory
 network
 collective
 coordination
+coalition

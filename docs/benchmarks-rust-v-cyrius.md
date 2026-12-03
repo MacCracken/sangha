@@ -85,6 +85,12 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   - ◊ The M4 twins, all eleven together at M4's milestone-end review (2026-12-03): the lowest of three pinned runs at
     load 3.6–4.1. The jury now reads its log-factorials from a generated table (ADR-006 amended): 8.66 → 2.97 µs
     interleaved. The other ten are within 7 % of their parts' readings.
+  - ⁂ The coalition twins (M5a part 1, 2026-12-03): the lowest of three pinned runs at load 4.
+    - The Shapley value counts each subset's members inline: 57.2 → 49.2 µs interleaved.
+    - The core check finds each coalition's lowest member by an inline scan and steps its pointers: 15.8 → 9.1 µs.
+      It is still about 8.5 ns a coalition, against Rust's 1 ns: one dependent load, an add and a compare per mask.
+    - The Cyrius-only `coalition/shapley_value_20p_cyrius` (the port plan's 20-player timing: 2²⁰ values, 10⁷ subset
+      steps) takes 102 ms.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -112,8 +118,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `collective/condorcet_50v_10c` | 2.17 µs | B | 10.0 µs ◊ | 4.6× |
 | `collective/wisdom_median_1001` | 2.47 µs | B | 12.2 µs ◊ | 4.9× |
 | `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.7 µs ◊ | 7.9× |
-| `coalition/shapley_value_10p` | 15.8 µs | B | — | — |
-| `coalition/is_core_stable_10p` | 988 ns | B | — | — |
+| `coalition/shapley_value_10p` | 15.8 µs | B | 48.1 µs ⁂ | 3.0× |
+| `coalition/is_core_stable_10p` | 988 ns | B | 8.77 µs ⁂ | 8.9× |
 | `coordination/public_goods_100` | 172 ns | B | 775 ns ◊ | 4.5× |
 | `coordination/auction_100` | 179 ns | B | 526 ns ◊ | 2.9× |
 | `coordination/tragedy_100` | 385 ns | B | 769 ns ◊ | 2.0× |

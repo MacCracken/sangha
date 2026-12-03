@@ -191,6 +191,19 @@ fn _sng_mean(xs, n): f64 {
     return s;
 }
 
+# ── bits ──────────────────────────────────────────────────────────────────────────────────
+
+# The number of set bits of a word, `count_ones` (network's clustering masks, coalition's tests): the SWAR sum of
+# pairs, nibbles and bytes, constant time. `>>` is logical.
+#must_use
+#pure
+fn _sng_popcount(w): i64 {
+    var x = w - ((w >> 1) & 0x5555555555555555);
+    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (x * 0x0101010101010101) >> 56;
+}
+
 # ── Rust's usize semantics ───────────────────────────────────────────────────────────────
 # A usize is an i64 carrying its bits (ADR-005 row 5, amended at M3a for node indices and counts): these compare and
 # convert it unsigned, so −1 is usize::MAX, as in 1.1.0.

@@ -6,11 +6,11 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 305 ported; 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 332 ported; 6 at M5a part 2, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
-| `src/coalition.rs` | 32 | 0 | 0 | 32 (M5a) |
+| `src/coalition.rs` | 32 | 26 | 0 | 6 (M5a part 2) |
 | `src/collective.rs` | 45 | 45 | 0 | — |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 60 | 0 | — |
@@ -24,13 +24,39 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 11 | 0 | 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **305** | **0** | |
+| `tests/integration.rs` | 14 | 12 | 0 | 1 (M5b), 1 (M6) |
+| **Total** | **425** | **332** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
+| `src/coalition.rs` `test_coalition_game_deserialize_rejects_invalid` | `tests/coalition.tcyr` `test_coalition_game_deserialize_rejects_invalid` |
+| `src/coalition.rs` `test_coalition_game_serde_roundtrip` | `tests/coalition.tcyr` `test_coalition_game_serde_roundtrip` |
+| `src/coalition.rs` `test_coalition_value_empty` | `tests/coalition.tcyr` `test_coalition_value_empty` |
+| `src/coalition.rs` `test_coalition_value_lookup` | `tests/coalition.tcyr` `test_coalition_value_lookup` |
+| `src/coalition.rs` `test_coalition_value_out_of_bounds` | `tests/coalition.tcyr` `test_coalition_value_out_of_bounds` |
+| `src/coalition.rs` `test_core_overflowing_allocation_is_error` | `tests/coalition.tcyr` `test_core_overflowing_allocation_is_error` |
+| `src/coalition.rs` `test_core_stable_equal_split` | `tests/coalition.tcyr` `test_core_stable_equal_split` |
+| `src/coalition.rs` `test_core_stable_glove_game_core_point` | `tests/coalition.tcyr` `test_core_stable_glove_game_core_point` |
+| `src/coalition.rs` `test_core_stable_nan_allocation_error` | `tests/coalition.tcyr` `test_core_stable_nan_allocation_error` |
+| `src/coalition.rs` `test_core_stable_superadditive` | `tests/coalition.tcyr` `test_core_stable_superadditive` |
+| `src/coalition.rs` `test_core_stable_wrong_length` | `tests/coalition.tcyr` `test_core_stable_wrong_length` |
+| `src/coalition.rs` `test_core_stable_wrong_total` | `tests/coalition.tcyr` `test_core_stable_wrong_total` |
+| `src/coalition.rs` `test_core_tolerance_scales_with_values` | `tests/coalition.tcyr` `test_core_tolerance_scales_with_values` |
+| `src/coalition.rs` `test_edited_game_errors_instead_of_panicking` | `tests/coalition.tcyr` `test_edited_game_errors_instead_of_panicking` |
+| `src/coalition.rs` `test_game_nan_values_error` | `tests/coalition.tcyr` `test_game_nan_values_error` |
+| `src/coalition.rs` `test_game_too_many_players` | `tests/coalition.tcyr` `test_game_too_many_players` |
+| `src/coalition.rs` `test_game_wrong_values_length` | `tests/coalition.tcyr` `test_game_wrong_values_length` |
+| `src/coalition.rs` `test_shapley_asymmetric_dictator` | `tests/coalition.tcyr` `test_shapley_asymmetric_dictator` |
+| `src/coalition.rs` `test_shapley_efficiency` | `tests/coalition.tcyr` `test_shapley_efficiency` |
+| `src/coalition.rs` `test_shapley_empty_game` | `tests/coalition.tcyr` `test_shapley_empty_game` |
+| `src/coalition.rs` `test_shapley_glove_game` | `tests/coalition.tcyr` `test_shapley_glove_game` |
+| `src/coalition.rs` `test_shapley_majority_game` | `tests/coalition.tcyr` `test_shapley_majority_game` |
+| `src/coalition.rs` `test_shapley_matches_permutation_definition` | `tests/coalition.tcyr` `test_shapley_matches_permutation_definition` |
+| `src/coalition.rs` `test_shapley_single_player` | `tests/coalition.tcyr` `test_shapley_single_player` |
+| `src/coalition.rs` `test_shapley_values_serde_roundtrip` | `tests/coalition.tcyr` `test_shapley_values_serde_roundtrip` |
+| `src/coalition.rs` `test_stability_status_serde_roundtrip` | `tests/coalition.tcyr` `test_stability_status_serde_roundtrip` |
 | `src/collective.rs` `test_aggregation_method_serde_roundtrip` | `tests/collective.tcyr` `test_aggregation_method_serde_roundtrip` |
 | `src/collective.rs` `test_borda_duplicate_candidate_error` | `tests/collective.tcyr` `test_borda_duplicate_candidate_error` |
 | `src/collective.rs` `test_borda_empty_error` | `tests/collective.tcyr` `test_borda_empty_error` |
@@ -333,6 +359,7 @@
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
 | `tests/integration.rs` `test_prisoners_dilemma_nash` | `tests/game_theory.tcyr` `test_prisoners_dilemma_nash` |
 | `tests/integration.rs` `test_public_goods_social_dilemma` | `tests/coordination.tcyr` `test_public_goods_social_dilemma` |
+| `tests/integration.rs` `test_shapley_symmetric_players_equal` | `tests/coalition.tcyr` `test_shapley_symmetric_players_equal` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |
 | `tests/integration.rs` `test_tragedy_of_commons_demonstrates_tragedy` | `tests/coordination.tcyr` `test_tragedy_of_commons_demonstrates_tragedy` |
 | `tests/integration.rs` `test_watts_strogatz_regular_lattice_clustering` | `tests/network.tcyr` `test_watts_strogatz_regular_lattice_clustering` |

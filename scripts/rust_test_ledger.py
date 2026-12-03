@@ -26,7 +26,7 @@ out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective", "coordination"]
+          "network", "collective", "coordination", "coalition"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",
@@ -35,7 +35,15 @@ MILESTONE = {
     "contagion": "M6",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
-WAITING = {}
+WAITING = {
+    # coalition (M5a part 1 ported the game and its analyses): the coalition structure's tests in part 2.
+    ("src/coalition.rs", "test_merge_coalitions"): "M5a part 2",
+    ("src/coalition.rs", "test_merge_coalitions_same_index_error"): "M5a part 2",
+    ("src/coalition.rs", "test_merge_coalitions_out_of_bounds"): "M5a part 2",
+    ("src/coalition.rs", "test_split_coalition"): "M5a part 2",
+    ("src/coalition.rs", "test_split_coalition_boundary_error"): "M5a part 2",
+    ("src/coalition.rs", "test_coalition_structure_serde_roundtrip"): "M5a part 2",
+}
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
 

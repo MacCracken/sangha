@@ -2309,6 +2309,151 @@ def coordination_model(fn, ins):
         return f.toks
 
 
+# ── coalition (M5a part 1), modelled separately from gen.py ──
+
+def vl_text(literal):
+    if literal not in lib_text("coalition"):
+        raise ValueError(f"validate: coalition.rs has no {literal!r}")
+    return literal
+
+
+def vl_max_players():
+    return int(one("coalition", r"const MAX_PLAYERS: usize = (\d+);"))
+
+
+def vl_game(ins):
+    """A game's tokens: (player_count, values, the rest)."""
+    pc = tok_i(ins[0]) % TWO64
+    vals, rest = vo_slice(ins[1:])
+    return pc, vals, rest
+
+
+def vl_shape(pc, vals):
+    cap = vl_max_players()
+    if pc > cap:
+        vl_text('"player_count must be <= {MAX_PLAYERS} (bitmask limit), got {}"')
+        vc_fail(f"player_count must be <= {cap} (bitmask limit), got {pc}")
+    if len(vals) != 2 ** pc:
+        vl_text('"values length {} != 2^{} = {expected_len}"')
+        vc_fail(f"values length {len(vals)} != 2^{pc} = {2 ** pc}")
+
+
+def vl_shapley(pc, vals):
+    """The weights by the recurrence (1.1.0's order), then every coalition s without i in increasing order."""
+    vl_shape(pc, vals)
+    if pc == 0:
+        return []
+    w = [1.0 / float(pc)]
+    for k in range(1, pc):
+        w.append(w[-1] * float(k) / float(pc - k))
+    out = []
+    for i in range(pc):
+        acc = 0.0
+        for s in range(2 ** pc):
+            if s >> i & 1:
+                continue
+            acc += w[bin(s).count("1")] * (vals[s + 2 ** i] - vals[s])
+        out.append(acc)
+    return out
+
+
+def vl_core(pc, vals, alloc):
+    """Efficiency, then every coalition's allocation, folded from +0 over its members from the highest down (the order
+    1.1.0's lowest-member recurrence adds them in)."""
+    vl_shape(pc, vals)
+    if len(alloc) != pc:
+        vl_text('"allocation length {} != player_count {n}"')
+        vc_fail(f"allocation length {len(alloc)} != player_count {pc}")
+    for k, a in enumerate(alloc):
+        vo_at(a, "allocation", k, "validate_finite")
+    total_abs = r_sum([abs(a) for a in alloc])
+    if not math.isfinite(total_abs):
+        vc_fail(vl_text("allocation magnitudes overflow when summed"))
+    grand = vals[2 ** pc - 1]
+    tol = 1e-9 * r_max(r_max(abs(grand), total_abs), 1.0)
+    if abs(r_sum(alloc) - grand) > tol:
+        return "Unstable"
+    for mask in range(1, 2 ** pc):
+        acc = 0.0
+        for i in reversed(range(pc)):
+            if mask >> i & 1:
+                acc += alloc[i]
+        if acc < vals[mask] - tol:
+            return "Unstable"
+    return "Stable"
+
+
+def coalition_model(fn, ins):
+    try:
+        if fn in ("CoalitionGame::new", "CoalitionGame::validate"):
+            pc, vals, _ = vl_game(ins)
+            vl_shape(pc, vals)
+            for k, v in enumerate(vals):
+                vo_at(v, "values", k, "validate_finite")
+            return list(ins) if fn.endswith("new") else []
+        if fn == "CoalitionGame::to_json":
+            pc, vals, _ = vl_game(ins)
+            return [s_tok('{"player_count":' + str(pc) + ',"values":[' + ",".join(vg_num(x) for x in vals) + "]}")]
+        if fn == "CoalitionGame::from_json":
+            try:
+                d = VDoc(tok_raw(ins[0]))
+                got = v_struct(d.value(0), ("player_count", "values"))
+                node = got["player_count"]
+                if node[0] != "num" or v_num(node[1])[0] != "u64" or got["values"][0] != "arr":
+                    raise VRefuse()
+                pc = v_num(node[1])[1]
+                vals = [v_f64_field(x) for x in got["values"][1]]
+                vl_shape(pc, vals)
+                for k, v in enumerate(vals):
+                    vo_at(v, "values", k, "validate_finite")
+                d.skip_ws()
+                if d.i != len(d.b):
+                    raise VRefuse()
+                return [f"i:{as_i64(pc)}", f"v:{len(vals)}"] + [f_tok(x) for x in vals]
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "shapley_value":
+            pc, vals, _ = vl_game(ins)
+            phi = vl_shapley(pc, vals)
+            return [f"v:{len(phi)}"] + [f_tok(x) for x in phi]
+        if fn == "coalition_value":
+            pc, vals, rest = vl_game(ins)
+            members = [tok_i(x) % TWO64 for x in rest[1:1 + int(rest[0][2:])]]
+            vl_shape(pc, vals)
+            for mm in members:
+                if mm >= pc:
+                    vl_text('"player index {m} out of bounds for {} players"')
+                    vc_fail(f"player index {mm} out of bounds for {pc} players")
+            return [f_tok(vals[sum(2 ** mm for mm in set(members))])]
+        if fn == "is_core_stable":
+            pc, vals, rest = vl_game(ins)
+            alloc, _ = vo_slice(rest)
+            return ["e:StabilityStatus." + vl_core(pc, vals, alloc)]
+        if fn in ("ShapleyValues::new",):
+            return list(ins)
+        if fn == "ShapleyValues::to_json":
+            return [s_tok('{"values":[' + ",".join(vg_num(tok_f(x)) for x in ins[1:]) + "]}")]
+        if fn in ("ShapleyValues::from_json", "StabilityStatus::from_json"):
+            try:
+                node = VDoc(tok_raw(ins[0])).document()
+                if fn == "StabilityStatus::from_json":
+                    names = [w.strip() for w in one("coalition", r"pub enum StabilityStatus \{([^}]*)\}").split(",")
+                             if w.strip()]
+                    return ["e:StabilityStatus." + vg_unit(node, names)]
+                got = v_struct(node, ("values",))
+                if got["values"][0] != "arr":
+                    raise VRefuse()
+                vals = [v_f64_field(x) for x in got["values"][1]]
+                return [f"v:{len(vals)}"] + [f_tok(x) for x in vals]
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "StabilityStatus::to_json":
+            return [s_tok(json.dumps(ins[0].split(".", 1)[1]))]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -2384,6 +2529,9 @@ def model(fn, ins, consts):
     coord_rows = coordination_model(fn, ins)
     if coord_rows is not None:
         return coord_rows
+    coal_rows = coalition_model(fn, ins)
+    if coal_rows is not None:
+        return coal_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

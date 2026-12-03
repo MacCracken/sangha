@@ -1986,3 +1986,84 @@ mean sorts what it keeps, where 1.1.0 selects twice (P12a).
 - coverage is 125 of 125 public functions;
 - surface parity, the ledgers (305 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 29. M5a part 1: coalition's game, the Shapley value and the core (2026-12-03)
+
+M5a is split in two by subject. This part ports the coalition game and its analyses; part 2 ports the coalition
+structure with `merge_coalitions` and `split_coalition`, whose nested `Vec<Vec<usize>>` is a shape of its own.
+
+**The types.** `CoalitionGame { player_count, values }` and `ShapleyValues { values }` own vectors, so each is a
+record whose vector the counted allocator owns (`_new`, `_drop`, `_clone`, `_eq`, serde JSON). The game's `_new` runs
+1.1.0's checks: at most 20 players, then 2^player_count values, then each value finite. `StabilityStatus` is an
+append-only enum, and `is_core_stable` returns it in the value-form Result.
+
+**Edited games.** 1.1.0's three analyses run only its O(1) `check_shape`, so the port's do too. A record with an edited
+count or player count is refused before anything reads past its values. A NaN value flows through, as in 1.1.0, and
+the corpus holds such games.
+
+**The Shapley value** is 1.1.0's recurrence, transcribed:
+- the weights s!(n − s − 1)!/n! are built from 1/n by the ratio s/(n − s), in its order;
+- for each player, the subsets of the others are walked in increasing order by its `(s − mask) & mask` step, each
+  adding `weight[|S|] · (v(S ∪ {i}) − v(S))` from +0.
+
+**The core** sums each coalition's allocation from the coalition without its lowest member, 2ⁿ words of pool scratch,
+with the tolerance 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|) and its overflow refusal, in 1.1.0's order.
+
+**Shared helpers.** `_sng_popcount` moves to `src/math.cyr`, now the constant-time SWAR count; network's clustering
+rows are unchanged. serde_json's trailing-text check moves to `src/json.cyr` (`_sng_json_tail_ok`) with its third
+reader. Error form 12 gains `{v}` and `{w}` for a message with three usizes (`values length 5 != 2^3 = 8`).
+
+**Golden `coalition`: 398 rows**, both models in agreement:
+- `CoalitionGame::new` and `validate`: 61 games each, every check's edges and their order. They include 21 and 70
+  players and usize::MAX, wrong lengths, and values at the special values;
+- `shapley_value` (B): the same 61 games. They are 1.1.0's tests' (the majority, glove, dictator and permutation
+  games), the benchmark's |S|² game of 10 players, an 11-player game, seeded games of every scale and sign, and the
+  edited ones;
+- `coalition_value`: 70 calls (member lists with repeats, out of range, usize::MAX, empty) over seven games;
+- `is_core_stable`: 88 calls. They cover 1.1.0's tests', each game's Shapley value and equal split, the tolerance's
+  edge either way, and overflowing magnitudes. The refusals and games with a NaN grand value are among them;
+- the three types' JSON: 16 game documents, 10 Shapley and 17 status documents read, and their writers.
+
+The two models differ:
+- gen.py transcribes 1.1.0's loops;
+- validate.py walks every s without i in increasing order. For each coalition it folds the allocation from +0 over
+  the members from the highest down, the order 1.1.0's lowest-member recurrence adds them in.
+
+All 398 rows replay on four targets; 1 is accepted by ADR-005 row 5: a player count of 2⁶³ in a document, which 1.1.0
+reads and then refuses for its size, where the port refuses it as JSON.
+
+**The accuracy report** finds the Shapley value within 247 ulp of its exact sum, with 95 of 156 outputs correctly
+rounded. A small φᵢ carries the rounding of the larger marginals it sums: φ = 0.073 from terms near ±10 at n = 7. The
+weights' recurrence adds a few ulp, so the |S|² game's 10 comes out 10.00000000000002 (roadmap). Every other output is
+exact.
+
+**Tests:** 26 of coalition.rs's tests and `test_shapley_symmetric_players_equal` (`tests/coalition.tcyr`, 137
+assertions; 332 of 425 Rust tests in all). 1.1.0's permutation brute force runs as written, over 120 orderings. The
+port's own tests cover:
+- each message, in order, with forms 11 and 12 and usize counts;
+- the JSON forms, copies and equality;
+- a 14-player game: Σ φ = v(N), and the convex game's Shapley value in its core;
+- every allocation of the constructor, the clone, the reader, the Shapley value and an 18-player core refused in turn;
+- a 10³-round soak with the heap and the pool unmoved.
+
+The fuzz harness runs the three new readers.
+
+**The review.** Interleaved A/Bs, pinned, three runs each, every row unchanged:
+- the core finds each coalition's lowest member by an inline scan (half the masks are odd, so one step on average) and
+  steps its pointers: 15.8 → 9.1 µs;
+- the Shapley value counts each subset's members inline: 57.2 → 49.2 µs.
+
+**The twins** at load 4, the lowest of three pinned runs:
+- `shapley_value_10p`: 48.1 µs (Rust 15.8 µs, 3.0×);
+- `is_core_stable_10p`: 8.77 µs (988 ns, 8.9×). Its loop is a dependent load, an add and a compare per coalition,
+  about 8.5 ns against Rust's 1;
+- the Cyrius-only 20-player Shapley value (2²⁰ values): 102 ms.
+
+**Surface.** 17 of coalition.rs's 23 public items are mapped; the coalition structure, merge and split wait for part
+2.
+
+**Gates:** all steps exit 0 in 386 s, at load about 4, on the first run:
+- the eighteen test files pass on four targets, with one parity summary line on all four (57,811 ok, 19 accepted);
+- coverage is 144 of 144 public functions;
+- surface parity, the ledgers (332 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

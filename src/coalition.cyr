@@ -1,0 +1,587 @@
+# coalition.cyr — sangha 1.1.0's src/coalition.rs: coalition games. M5a part 1 ports the game and its analyses:
+# `CoalitionGame` (its 2ⁿ values validated, with its validating serde JSON), `ShapleyValues` with its JSON,
+# `StabilityStatus`, `shapley_value`, `coalition_value` and `is_core_stable`; part 2 the coalition structure,
+# `merge_coalitions` and `split_coalition`.
+#
+# `CoalitionGame { player_count, values: Vec<f64> }` and `ShapleyValues { values: Vec<f64> }` own vectors, so each is
+# a record whose vector the counted allocator owns (ADR-005 row 4), as `VoteResult` is: `_new` copies, `_drop` frees,
+# `_clone` and `_eq` are the derives. A coalition is a bitmask: values[mask] is v(S), bit i set when player i is in S.
+# A player count or index is a usize's bits, compared and printed unsigned (row 5). 1.1.0's algorithms run only its
+# O(1) shape check (`check_shape`), so a game whose fields were edited is refused, never read past its values.
+#
+# `shapley_value` is 1.1.0's recurrence, transcribed: the weights s!(n − s − 1)!/n! built by the ratio (s + 1)/(n − s
+# − 1), then for each player the subsets of the others in increasing order, `φᵢ += weight[|S|] · (v(S ∪ {i}) − v(S))`
+# (P11). `is_core_stable` builds each coalition's allocation sum from its lowest member's, in pool scratch, with the
+# tolerance 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|).
+
+# 1.1.0's `StabilityStatus`, in declaration order (append-only, never renumbered: the Cyrius form of
+# #[non_exhaustive]).
+enum SngStabilityStatus {
+    SNG_STABILITY_STATUS_STABLE = 0;
+    SNG_STABILITY_STATUS_UNSTABLE = 1;
+}
+
+# The number of statuses: every status is in 0 .. SNG_STABILITY_STATUS_COUNT − 1.
+const SNG_STABILITY_STATUS_COUNT = 2;
+
+# 1.1.0's `CoalitionGame`: `count` f64s at `values`, values[mask] = v(S); 2^player_count of them when well formed.
+struct SngCoalitionGame {
+    player_count;
+    values;
+    count;
+}
+
+# 1.1.0's `ShapleyValues`: `count` f64s at `values`, one per player.
+struct SngShapleyValues {
+    values;
+    count;
+}
+
+# ── CoalitionGame ──────────────────────────────────────────────────────────────────────
+
+# 1.1.0's `check_shape` for a player count and a values length: `player_count must be <= 20 (bitmask limit), got {}`,
+# then `values length {} != 2^{} = {}`. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_coal_shape(player_count, count, err: *SngError = 0): i64 {
+    if (player_count < 0 || player_count > _SNG_MAX_PLAYERS) {
+        return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "player_count must be <= {} (bitmask limit), got {}",
+          _SNG_MAX_PLAYERS, player_count);
+    }
+    var expected = 1 << player_count;
+    if (count != expected) {
+        return _sng_fail_tfmt3(err, SNG_ERR_COMPUTATION_ERROR, "values length {u} != 2^{v} = {w}", count, player_count,
+          expected);
+    }
+    return SNG_ERR_NONE;
+}
+
+# 1.1.0's `validate()` for the parts: the shape, then each value finite in turn (`validate_finite_at(v, "values",
+# i)`). SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_coal_check(player_count, values, count, err: *SngError = 0): i64 {
+    var c = _sng_coal_shape(player_count, count, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var q = values;
+    var end = values + count * 8;
+    while (q < end) {
+        var x: f64 = load64(q);
+        if (!(x - x == 0.0)) { return _sng_validate_finite_at(x, "values", (q - values) >> 3, err); }
+        q = q + 8;
+    }
+    return SNG_ERR_NONE;
+}
+
+# `CoalitionGame::new(player_count, values)`: fills out with a copy of the count f64s at values, once 1.1.0's
+# `validate()` passes: at most 20 players, 2^player_count values, each finite. SNG_ERR_NONE, or (out empty)
+# ComputationError for a malformed slice (ADR-005 row 5) or the first check that fails, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out. player_count is a usize.
+#must_use
+fn sng_coalition_game_new(out: *SngCoalitionGame, player_count, values, count, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_new needs a game"); }
+    out.player_count = 0;
+    out.values = 0;
+    out.count = 0;
+    var c = _sng_validate_slice(values, count, "values.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_coal_check(player_count, values, count, err); }
+    if (c != SNG_ERR_NONE) { return c; }
+    var p = _sng_alloc(_sng_sz_mul(count, 8));
+    if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    _sng_copy_words(p, values, count);
+    out.player_count = player_count;
+    out.values = p;
+    out.count = count;
+    return SNG_ERR_NONE;
+}
+
+# `CoalitionGame::validate()`: the constructor's checks on a game whose fields may have been edited. SNG_ERR_NONE, or
+# SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null game included).
+#must_use
+fn sng_coalition_game_validate(game: *SngCoalitionGame, err: *SngError = 0): i64 {
+    if (game == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_validate needs a game");
+    }
+    return _sng_coal_check(game.player_count, game.values, game.count, err);
+}
+
+# Frees the game's values; g is then empty. Safe twice, and on a null g.
+fn sng_coalition_game_drop(g: *SngCoalitionGame): i64 {
+    if (g == 0) { return 0; }
+    _sng_free(g.values);
+    g.player_count = 0;
+    g.values = 0;
+    g.count = 0;
+    return 0;
+}
+
+# 1 when the count f64s at a and at b are equal as f64s (a NaN equals nothing, +0 equals −0).
+#must_use
+fn _sng_coal_same(a, b, count): i64 {
+    var k = 0;
+    while (k < count) {
+        var x: f64 = load64(a + k * 8);
+        var y: f64 = load64(b + k * 8);
+        if (!(x == y)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `PartialEq` (derived): 1 when the player counts and the values are equal (f64s compared as f64s), else 0 (and 0
+# when either is null).
+#must_use
+fn sng_coalition_game_eq(a: *SngCoalitionGame, b: *SngCoalitionGame): i64 {
+    if (a == 0 || b == 0 || a.player_count != b.player_count || a.count != b.count) { return 0; }
+    return _sng_coal_same(a.values, b.values, a.count);
+}
+
+# `Clone` (derived): fills out with a copy of g, as it stands (an edited game is copied, not checked). SNG_ERR_NONE,
+# or (out empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_coalition_game_clone(out: *SngCoalitionGame, g: *SngCoalitionGame, err: *SngError = 0): i64 {
+    if (out == 0 || g == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_clone needs two games");
+    }
+    out.player_count = 0;
+    out.values = 0;
+    out.count = 0;
+    var p = 0;
+    if (g.count > 0) {
+        p = _sng_alloc(_sng_sz_mul(g.count, 8));
+        if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+        _sng_copy_words(p, g.values, g.count);
+    }
+    out.player_count = g.player_count;
+    out.values = p;
+    out.count = g.count;
+    return SNG_ERR_NONE;
+}
+
+# Appends the count f64s at p as a JSON array, `null` for one that is not finite (serde_json's f64).
+#must_use
+fn _sng_json_w_f64s(sb, p, count): i64 {
+    var e = _sng_json_w_lit(sb, "[");
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < count) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        var x: f64 = load64(p + k * 8);
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, x); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
+# Appends `{"player_count":3,"values":[0.0,…]}`, serde's derive of CoalitionGame (as it stands, unvalidated). Room is
+# reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
+# for a null game or builder.
+#must_use
+fn sng_coalition_game_to_json(g: *SngCoalitionGame, sb, err: *SngError = 0): i64 {
+    if (g == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_to_json needs a game and a builder");
+    }
+    var need = _sng_sz_add(64, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, g.count));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "player_count", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, g.player_count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "values", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64s(sb, g.values, g.count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# A `Vec<f64>` node v into a fresh block: (SNG_ERR_NONE, the block, its length), or (SNG_ERR_DESERIALIZE or
+# SNG_ERR_OUT_OF_MEMORY, 0, 0) with nothing held. Each element is any JSON number in f64's range.
+#must_use
+fn _sng_json_f64_vec(v): (i64, i64, i64) {
+    if (bayan_json_v_tag(v) != JTAG_ARR) { return (SNG_ERR_DESERIALIZE, 0, 0); }
+    var count = bayan_json_v_arr_len(v);
+    var p = 0;
+    if (count > 0) {
+        p = _sng_alloc(_sng_sz_mul(count, 8));
+        if (p == 0) { return (SNG_ERR_OUT_OF_MEMORY, 0, 0); }
+    }
+    var e = SNG_ERR_NONE;
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < count) {
+        e = _sng_json_f64(bayan_json_v_arr_get(v, k), p + k * 8);
+        k = k + 1;
+    }
+    if (e != SNG_ERR_NONE) {
+        _sng_free(p);
+        return (e, 0, 0);
+    }
+    return (SNG_ERR_NONE, p, count);
+}
+
+# Reads a CoalitionGame document, text[0, n), into out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"player_count": …, "values": […]}` (or `[n, […]]`), then `CoalitionGame::new`
+# checks it, then only whitespace may follow. SNG_ERR_NONE with out filled (drop it), or (out empty):
+# - the check's code and record (ADR-005 row 15), even with malformed text after the document;
+# - SNG_ERR_DESERIALIZE for what serde_json refuses itself (a player count of 2⁶³ or more among them, which 1.1.0
+#   reads: row 5), or text after a valid document;
+# - SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_coalition_game_from_json(text, n, out: *SngCoalitionGame, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_from_json needs a game and a text");
+    }
+    out.player_count = 0;
+    out.values = 0;
+    out.count = 0;
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var names[16];
+    store64(&names, "player_count");
+    store64(&names + 8, "values");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[16];
+    var pc[8];
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
+    var p = 0;
+    var count = 0;
+    if (e == SNG_ERR_NONE) { e, p, count = _sng_json_f64_vec(load64(&slots + 8)); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var c = _sng_coal_check(load64(&pc), p, count, err);
+    if (c == SNG_ERR_NONE && _sng_json_tail_ok(text, end, n) == 0) {
+        c = _sng_fail_plain(err, SNG_ERR_DESERIALIZE);
+    }
+    if (c != SNG_ERR_NONE) {
+        _sng_free(p);
+        return c;
+    }
+    out.player_count = load64(&pc);
+    out.values = p;
+    out.count = count;
+    return SNG_ERR_NONE;
+}
+
+# ── ShapleyValues and StabilityStatus ──────────────────────────────────────────────────
+
+# `ShapleyValues::new(values)`: fills out with a copy of the count f64s at values. SNG_ERR_NONE, or (out empty)
+# ComputationError for a malformed slice (ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a
+# null out.
+#must_use
+fn sng_shapley_values_new(out: *SngShapleyValues, values, count, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shapley_values_new needs a result"); }
+    out.values = 0;
+    out.count = 0;
+    var c = _sng_validate_slice(values, count, "values.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var p = 0;
+    if (count > 0) {
+        p = _sng_alloc(_sng_sz_mul(count, 8));
+        if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+        _sng_copy_words(p, values, count);
+    }
+    out.values = p;
+    out.count = count;
+    return SNG_ERR_NONE;
+}
+
+# Frees the values; s is then empty. Safe twice, and on a null s.
+fn sng_shapley_values_drop(s: *SngShapleyValues): i64 {
+    if (s == 0) { return 0; }
+    _sng_free(s.values);
+    s.values = 0;
+    s.count = 0;
+    return 0;
+}
+
+# `PartialEq` (derived): 1 when the values are equal as f64s, else 0 (and 0 when either is null).
+#must_use
+fn sng_shapley_values_eq(a: *SngShapleyValues, b: *SngShapleyValues): i64 {
+    if (a == 0 || b == 0 || a.count != b.count) { return 0; }
+    return _sng_coal_same(a.values, b.values, a.count);
+}
+
+# `Clone` (derived): fills out with a copy of s. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_shapley_values_clone(out: *SngShapleyValues, s: *SngShapleyValues, err: *SngError = 0): i64 {
+    if (s == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shapley_values_clone needs a result"); }
+    return sng_shapley_values_new(out, s.values, s.count, err);
+}
+
+# Appends `{"values":[1.0,2.0,3.0]}`, serde's derive (`null` for a value that is not finite). Room is reserved first,
+# so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null result
+# or builder.
+#must_use
+fn sng_shapley_values_to_json(s: *SngShapleyValues, sb, err: *SngError = 0): i64 {
+    if (s == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_shapley_values_to_json needs a result and a builder");
+    }
+    var need = _sng_sz_add(16, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, s.count));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "values", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64s(sb, s.values, s.count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a ShapleyValues document, text[0, n), into out as serde's derive reads it: `{"values":[…]}` or `[[…]]`, each
+# value any JSON number in f64's range. SNG_ERR_NONE with out filled (drop it), or (out empty) SNG_ERR_DESERIALIZE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_shapley_values_from_json(text, n, out: *SngShapleyValues, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_shapley_values_from_json needs a result and a text");
+    }
+    out.values = 0;
+    out.count = 0;
+    var names[8];
+    store64(&names, "values");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    var p = 0;
+    var count = 0;
+    if (e == SNG_ERR_NONE) { e, p, count = _sng_json_f64_vec(load64(&slots)); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    out.values = p;
+    out.count = count;
+    return SNG_ERR_NONE;
+}
+
+# A status's Rust variant name ("Unstable"), as serde writes it; "Unknown" for a value that is no status.
+#must_use
+fn sng_stability_status_name(status): cstring {
+    match status {
+        SNG_STABILITY_STATUS_STABLE => { return "Stable"; }
+        SNG_STABILITY_STATUS_UNSTABLE => { return "Unstable"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# 1 when the value is a stability status.
+#must_use
+#pure
+fn _sng_is_stability_status(s): i64 {
+    if (s >= 0 && s < SNG_STABILITY_STATUS_COUNT) { return 1; }
+    return 0;
+}
+
+# Appends the status's JSON, serde's unit variant `"Stable"`, to the builder sb. SNG_ERR_NONE, or
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a value that is no status or a null builder.
+#must_use
+fn sng_stability_status_to_json(status, sb, err: *SngError = 0): i64 {
+    if (sb == 0 || _sng_is_stability_status(status) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_stability_status_to_json needs a status and a builder");
+    }
+    var name = sng_stability_status_name(status);
+    var e = _sng_json_w_reserve(sb, strlen(name) + 2);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, name); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a StabilityStatus document, text[0, n), into *out as serde reads a unit variant: `"Stable"` or
+# `{"Stable":null}`. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out untouched), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_stability_status_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_stability_status_from_json needs a status and a text");
+    }
+    var names[16];
+    store64(&names, sng_stability_status_name(SNG_STABILITY_STATUS_STABLE));
+    store64(&names + 8, sng_stability_status_name(SNG_STABILITY_STATUS_UNSTABLE));
+    var doc[_SNG_JSON_DOC_SIZE];
+    var j[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) {
+        e = _sng_json_unit_variant(_sng_json_root(&doc), &names, SNG_STABILITY_STATUS_COUNT, &j);
+    }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    store64(out, load64(&j));
+    return SNG_ERR_NONE;
+}
+
+# ── the analyses ───────────────────────────────────────────────────────────────────────
+
+# `shapley_value(game)`: each player's Shapley value, `φᵢ = Σ_{S ⊆ N∖{i}} |S|!(n − |S| − 1)!/n! · (v(S ∪ {i}) −
+# v(S))`, by 1.1.0's recurrence (the file header). Fills out (drop it) with player_count values, none for no players.
+# SNG_ERR_NONE, or (out empty) the game's shape check (a null game too), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_shapley_value(game: *SngCoalitionGame, out: *SngShapleyValues, err: *SngError = 0): i64 {
+    if (game == 0 || out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shapley_value needs a game and a result");
+    }
+    out.values = 0;
+    out.count = 0;
+    var c = _sng_coal_shape(game.player_count, game.count, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var n = game.player_count;
+    if (n == 0) { return SNG_ERR_NONE; }
+    var weight[168];
+    var nf: f64 = f64_from(n);
+    var w0: f64 = 1.0 / nf;
+    store64(&weight, load64(&w0));
+    var size = 1;
+    while (size < n) {
+        var prev: f64 = load64(&weight + (size - 1) * 8);
+        var sf: f64 = f64_from(size);
+        var rest: f64 = f64_from(n - size);
+        var up: f64 = prev * sf;
+        var w: f64 = up / rest;
+        store64(&weight + size * 8, load64(&w));
+        size = size + 1;
+    }
+    var phi = _sng_alloc(n * 8);
+    if (phi == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var v = game.values;
+    var full = (1 << n) - 1;
+    var i = 0;
+    while (i < n) {
+        var bit = 1 << i;
+        var others = full ^ bit;
+        var acc: f64 = 0.0;
+        var s = 0;
+        var going = 1;
+        while (going == 1) {
+            var with: f64 = load64(v + (s | bit) * 8);
+            var without: f64 = load64(v + s * 8);
+            var marginal: f64 = with - without;
+            # |S|: `_sng_popcount` inline, the call being a seventh of the loop.
+            var x = s - ((s >> 1) & 0x5555555555555555);
+            x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+            x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+            var ws: f64 = load64(&weight + ((x * 0x0101010101010101) >> 56) * 8);
+            var term: f64 = ws * marginal;
+            acc = acc + term;
+            if (s == others) {
+                going = 0;
+            } else {
+                s = (s - others) & others;
+            }
+        }
+        store64(phi + i * 8, load64(&acc));
+        i = i + 1;
+    }
+    out.values = phi;
+    out.count = n;
+    return SNG_ERR_NONE;
+}
+
+# `coalition_value(game, members)`: v of the coalition of the n players at members (a repeated index counts once).
+# Ok(its bits), or Err(ComputationError): the game's shape check (a null game too), a malformed slice, then the first
+# member out of range, `player index {} out of bounds for {} players` (both usizes).
+#must_use
+fn sng_coalition_value(game: *SngCoalitionGame, members, n, err: *SngError = 0): Result {
+    if (game == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_value needs a game"));
+    }
+    var c = _sng_validate_slice(members, n, "members.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_coal_shape(game.player_count, game.count, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var mask = 0;
+    var k = 0;
+    while (k < n) {
+        var m = load64(members + k * 8);
+        if (m < 0 || m >= game.player_count) {
+            return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "player index {} out of bounds for {} players", m,
+                game.player_count));
+        }
+        mask = mask | (1 << m);
+        k = k + 1;
+    }
+    return Ok(load64(game.values + mask * 8));
+}
+
+# `is_core_stable(game, allocation)`: Ok(SNG_STABILITY_STATUS_STABLE) when the n f64s at allocation are in the core:
+# Σ aᵢ within the tolerance of v(N), and every coalition's Σ_{i∈S} aᵢ at least v(S) − tolerance, the tolerance
+# 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|); else Ok(SNG_STABILITY_STATUS_UNSTABLE). Err(ComputationError), in 1.1.0's order: the
+# game's shape check (a null game too), a malformed slice, `allocation length {} != player_count {}`, the first
+# allocation that is not finite, `allocation magnitudes overflow when summed`; SNG_ERR_OUT_OF_MEMORY when the 2ⁿ
+# coalition sums (pool scratch) can't be had.
+#must_use
+fn sng_is_core_stable(game: *SngCoalitionGame, allocation, n, err: *SngError = 0): Result {
+    if (game == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_is_core_stable needs a game"));
+    }
+    var c = _sng_validate_slice(allocation, n, "allocation.len()", err);
+    if (c == SNG_ERR_NONE) { c = _sng_coal_shape(game.player_count, game.count, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var pc = game.player_count;
+    if (n != pc) {
+        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "allocation length {} != player_count {}", n, pc));
+    }
+    var abs_sum: f64 = -0.0;
+    var alloc_sum: f64 = -0.0;
+    var k = 0;
+    while (k < n) {
+        var a: f64 = load64(allocation + k * 8);
+        if (!(a - a == 0.0)) { return Err(_sng_validate_finite_at(a, "allocation", k, err)); }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < n) {
+        var b: f64 = load64(allocation + k * 8);
+        var ab: f64 = f64_abs(b);
+        abs_sum = abs_sum + ab;
+        k = k + 1;
+    }
+    if (!(abs_sum - abs_sum == 0.0)) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "allocation magnitudes overflow when summed"));
+    }
+    var grand_mask = (1 << pc) - 1;
+    var grand: f64 = load64(game.values + grand_mask * 8);
+    var ag: f64 = f64_abs(grand);
+    var big: f64 = _sng_max(ag, abs_sum);
+    var big1: f64 = _sng_max(big, 1.0);
+    var tolerance: f64 = _SNG_CORE_TOLERANCE_SCALE * big1;
+    k = 0;
+    while (k < n) {
+        var x: f64 = load64(allocation + k * 8);
+        alloc_sum = alloc_sum + x;
+        k = k + 1;
+    }
+    var gap: f64 = alloc_sum - grand;
+    var agap: f64 = f64_abs(gap);
+    if (agap > tolerance) { return Ok(SNG_STABILITY_STATUS_UNSTABLE); }
+    var sums = 0;
+    var slot = 0 - 1;
+    sums, slot = _sng_scratch_take(_sng_sz_mul(grand_mask + 1, 8));
+    if (sums == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    store64(sums, 0);
+    var status = SNG_STABILITY_STATUS_STABLE;
+    var mask = 1;
+    var vp = game.values + 8;
+    var sp = sums + 8;
+    while (mask <= grand_mask && status == SNG_STABILITY_STATUS_STABLE) {
+        # The lowest member, `trailing_zeros` by a scan: half the masks are odd, so it averages one step.
+        var lowest = 0;
+        var mm = mask;
+        while ((mm & 1) == 0) {
+            mm = mm >> 1;
+            lowest = lowest + 1;
+        }
+        var base: f64 = load64(sums + (mask & (mask - 1)) * 8);
+        var al: f64 = load64(allocation + lowest * 8);
+        var sum: f64 = base + al;
+        store64(sp, load64(&sum));
+        var vm: f64 = load64(vp);
+        var floor: f64 = vm - tolerance;
+        if (sum < floor) { status = SNG_STABILITY_STATUS_UNSTABLE; }
+        mask = mask + 1;
+        vp = vp + 8;
+        sp = sp + 8;
+    }
+    _sng_scratch_give(sums, slot);
+    return Ok(status);
+}

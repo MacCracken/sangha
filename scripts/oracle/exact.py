@@ -572,6 +572,13 @@ def e_doc_fields(text, names):
     return [Fraction(v[i]) for i in range(len(names))]
 
 
+def e_doc_values(text):
+    """A CoalitionGame's or ShapleyValues' `values`, map or sequence form, as the decimals they spell."""
+    v = d_json_tree(text)
+    vals = v["values"] if isinstance(v, dict) else v[-1]
+    return [Fraction(x) for x in vals]
+
+
 def e_outcome_doc(text):
     v = d_json_tree(text)
     pay, total = (v["payoffs"], v["total_contribution"]) if isinstance(v, dict) else (v[0], v[1])
@@ -598,6 +605,34 @@ def e_discount(payoff, rounds, delta):
     if not isinstance(power, Fraction):
         return [NAN]
     return [Fraction(payoff) * (1 - power) / (1 - Fraction(delta))]
+
+
+# ── coalition (M5a part 1): Shapley's definition, exactly ──
+
+def e_shapley(pc, vals):
+    """φᵢ = Σ_{S ⊆ N∖{i}} |S|!(n − |S| − 1)!/n! · (v(S ∪ {i}) − v(S)), in rationals (a NaN or infinite value makes the
+    player's φ undefined)."""
+    from math import factorial
+    n = pc
+    if n == 0 or len(vals) != 1 << n:
+        return []
+    q = [ext(v) for v in vals]
+    out = []
+    for i in range(n):
+        bit = 1 << i
+        terms = []
+        for s in range(1 << n):
+            if s & bit:
+                continue
+            k = bin(s).count("1")
+            weight = Fraction(factorial(k) * factorial(n - k - 1), factorial(n))
+            d = x_sum([q[s | bit], NEG.get(q[s], None) if not isinstance(q[s], Fraction) else -q[s]])
+            terms.append(d * weight if isinstance(d, Fraction) else d)
+        out.append(x_sum(terms))
+    return out
+
+
+NEG = {NAN: NAN, PINF: NINF, NINF: PINF}
 
 
 def e_wisdom(xs, method):
@@ -967,6 +1002,14 @@ def models(root):
     table["commons_social_optimum"] = ("(K − c) / (2n) each, exact",
                                        lambda a: [(Fraction(a[1]) - Fraction(a[2])) / (2 * a[0])] * a[0])
     table["repeated_game_discount"] = ("Σ_{t<r} payoff · δ^t (MPFR's δ^r)", lambda a: e_discount(*a))
+    # coalition (M5a part 1).
+    table["CoalitionGame::new"] = ("the values given", lambda a: [ext(x) for x in a[1]])
+    table["CoalitionGame::from_json"] = ("the decimals the document spells", lambda a: e_doc_values(a[0]))
+    table["shapley_value"] = ("Σ_S |S|!(n−|S|−1)!/n! · (v(S∪{i}) − v(S)), exact", lambda a: e_shapley(a[0], a[1]))
+    table["coalition_value"] = ("v of the members' set, the value given",
+                                lambda a: [ext(a[1][sum(1 << (m % 2 ** 64) for m in set(a[2]))])])
+    table["ShapleyValues::new"] = ("the values given", lambda a: [ext(x) for x in a[0]])
+    table["ShapleyValues::from_json"] = ("the decimals the document spells", lambda a: e_doc_values(a[0]))
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",

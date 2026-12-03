@@ -87,6 +87,12 @@ Modules (in tests/golden/modules.txt order):
   (C, MPFR's `powi`, `exp_m1` and `ln_1p` in 1.1.0's three branches, each branch's edges: δ^r at 0.5, rounds at
   i32::MAX and past it, δ at ±0 and one ulp below 1) and `folk_theorem_threshold` (A, its threshold met exactly, and
   differences that overflow). A commons is `i:player_count f:resource_capacity f:extraction_cost`.
+- coalition: src/coalition.rs (M5a part 1): `CoalitionGame` (A: `new` and `validate` over each check's edges and their
+  order, its validating JSON), `shapley_value` (B, 1.1.0's weight recurrence and increasing subset walk transcribed,
+  games to 11 players: 1.1.0's tests' (the majority, glove, dictator and permutation games), the benchmark's |S|²,
+  seeded games of every scale and sign, edited games), `coalition_value` (A), `is_core_stable` (A, its status an `e:`
+  token: each Shapley value, equal splits, the tolerance's edge, overflowing magnitudes) and `ShapleyValues` and
+  `StabilityStatus` with their JSON (A). A game is `i:player_count v:count` and its values.
 """
 import decimal
 import math
@@ -4018,11 +4024,281 @@ def gen_commons_discount(m, t, row):
             f"folk_theorem_threshold({tt!r}, {rr!r}, {pp!r}, {dd!r})")
 
 
+# ── coalition (rust-old/src/coalition.rs, M5a part 1): the game, the Shapley value, the core ──
+
+COAL_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Serialize)] #[non_exhaustive] pub struct CoalitionGame { pub player_count: "
+    "usize, pub values: Vec<f64>, }",
+    "#[derive(Deserialize)] struct Raw { player_count: usize, values: Vec<f64>, } let raw = "
+    "Raw::deserialize(deserializer)?; CoalitionGame::new(raw.player_count, raw.values).map_err(serde::de::Error::custom)",
+    'fn check_shape(&self) -> Result<()> { if self.player_count > MAX_PLAYERS { return '
+    'Err(SanghaError::ComputationError(format!( "player_count must be <= {MAX_PLAYERS} (bitmask limit), got {}", '
+    'self.player_count ))); } let expected_len = 1usize << self.player_count; if self.values.len() != expected_len { '
+    'return Err(SanghaError::ComputationError(format!( "values length {} != 2^{} = {expected_len}", '
+    'self.values.len(), self.player_count ))); } Ok(()) }',
+    'pub fn validate(&self) -> Result<()> { self.check_shape()?; for (i, &v) in self.values.iter().enumerate() { '
+    'validate_finite_at(v, "values", i)?; } Ok(()) }',
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct ShapleyValues { pub "
+    "values: Vec<f64>, }",
+    "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[non_exhaustive] pub enum "
+    "StabilityStatus { Stable, Unstable, }",
+    "game.check_shape()?; let n = game.player_count; if n == 0 { return Ok(ShapleyValues::new(vec![])); } let mut "
+    "weight = vec![0.0_f64; n]; weight[0] = 1.0 / n as f64; for size in 1..n { weight[size] = weight[size - 1] * "
+    "size as f64 / (n - size) as f64; } let mut phi = vec![0.0; n]; let full = (1usize << n) - 1;",
+    "let i_bit = 1usize << i; let mask_without_i = full ^ i_bit; let mut s = 0usize; loop { let marginal = "
+    "game.values[s | i_bit] - game.values[s]; *phi_i += weight[s.count_ones() as usize] * marginal; if s == "
+    "mask_without_i { break; } s = s.wrapping_sub(mask_without_i) & mask_without_i; }",
+    'game.check_shape()?; let mut mask = 0usize; for &m in members { if m >= game.player_count { return '
+    'Err(SanghaError::ComputationError(format!( "player index {m} out of bounds for {} players", game.player_count '
+    '))); } mask |= 1 << m; } Ok(game.values[mask])',
+    'game.check_shape()?; let n = game.player_count; if allocation.len() != n { return '
+    'Err(SanghaError::ComputationError(format!( "allocation length {} != player_count {n}", allocation.len() ))); } '
+    'for (i, &a) in allocation.iter().enumerate() { validate_finite_at(a, "allocation", i)?; } let grand_mask = '
+    '(1usize << n) - 1; let grand_value = game.values[grand_mask];',
+    'let abs_sum: f64 = allocation.iter().map(|a| a.abs()).sum(); if !abs_sum.is_finite() { return '
+    'Err(SanghaError::ComputationError( "allocation magnitudes overflow when summed".into(), )); } let tolerance = '
+    '1e-9 * grand_value.abs().max(abs_sum).max(1.0); let alloc_sum: f64 = allocation.iter().sum(); if (alloc_sum - '
+    'grand_value).abs() > tolerance { return Ok(StabilityStatus::Unstable); }',
+    "let mut sums = vec![0.0_f64; grand_mask + 1]; for mask in 1..=grand_mask { let lowest = mask.trailing_zeros() as "
+    "usize; let sum = sums[mask & (mask - 1)] + allocation[lowest]; sums[mask] = sum; if sum < game.values[mask] - "
+    "tolerance { return Ok(StabilityStatus::Unstable); } } Ok(StabilityStatus::Stable)",
+)
+
+
+def coal_shape(pc, count):
+    if pc > 20:
+        fail(f"player_count must be <= 20 (bitmask limit), got {pc}")
+    if count != 1 << pc:
+        fail(f"values length {count} != 2^{pc} = {1 << pc}")
+
+
+def coal_check(t, pc, vals):
+    coal_shape(pc, len(vals))
+    for i, v in enumerate(vals):
+        v_range_at(v, "values", i, math.isfinite, "finite", t)
+
+
+def coal_shapley(pc, vals):
+    """shapley_value, transcribed: the weights by 1.1.0's ratio, then each player's subsets of the others by its
+    `(s − mask) & mask` walk."""
+    coal_shape(pc, len(vals))
+    n = pc
+    if n == 0:
+        return []
+    weight = [0.0] * n
+    weight[0] = 1.0 / float(n)
+    for size in range(1, n):
+        weight[size] = weight[size - 1] * float(size) / float(n - size)
+    phi = [0.0] * n
+    full = (1 << n) - 1
+    for i in range(n):
+        bit = 1 << i
+        others = full ^ bit
+        s = 0
+        while True:
+            phi[i] = phi[i] + weight[bin(s).count("1")] * (vals[s | bit] - vals[s])
+            if s == others:
+                break
+            s = (s - others) & others
+    return phi
+
+
+def coal_value(pc, vals, members):
+    coal_shape(pc, len(vals))
+    mask = 0
+    for m in members:
+        if m >= pc:
+            fail(f"player index {m} out of bounds for {pc} players")
+        mask |= 1 << m
+    return vals[mask]
+
+
+def coal_core(t, pc, vals, alloc):
+    """is_core_stable: 0 Stable, 1 Unstable."""
+    coal_shape(pc, len(vals))
+    if len(alloc) != pc:
+        fail(f"allocation length {len(alloc)} != player_count {pc}")
+    for i, a in enumerate(alloc):
+        v_range_at(a, "allocation", i, math.isfinite, "finite", t)
+    grand_mask = (1 << pc) - 1
+    grand = vals[grand_mask]
+    abs_sum = rsum([abs(a) for a in alloc])
+    if not math.isfinite(abs_sum):
+        fail("allocation magnitudes overflow when summed")
+    tolerance = 1e-9 * rmax(rmax(abs(grand), abs_sum), 1.0)
+    if abs(rsum(alloc) - grand) > tolerance:
+        return 1
+    sums = [0.0] * (grand_mask + 1)
+    for mask in range(1, grand_mask + 1):
+        lowest = (mask & -mask).bit_length() - 1
+        sums[mask] = sums[mask & (mask - 1)] + alloc[lowest]
+        if sums[mask] < vals[mask] - tolerance:
+            return 1
+    return 0
+
+
+def coal_toks(pc, vals):
+    return [g.i(i64(pc)), g.v(len(vals))] + [g.f(x) for x in vals]
+
+
+def coal_doc(pc, vals):
+    return '{"player_count":' + str(pc) + ',"values":[' + ",".join(json_f64(x) for x in vals) + "]}"
+
+
+def read_coal(t, raw):
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["player_count", "values"])
+    pc = read_usize_node(got["player_count"])
+    if not is_seq(got["values"]):
+        raise Refuse()
+    vals = [read_f64_node(x) for x in got["values"]]
+    coal_check(t, pc, vals)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return pc, vals
+
+
+def gen_coalition():
+    m = g.Module("coalition")
+    t = error_templates()
+    for snippet in COAL_SNIPPETS:
+        rustsrc.require("coalition", snippet)
+    kinds = re.findall(r"\b([A-Z][A-Za-z]+),", COAL_SNIPPETS[5].split("{", 1)[1])
+    S = lambda k: g.e("StabilityStatus", kinds[k])   # noqa: E731
+    rng = Rng(0x636F616C)                     # "coal"
+
+    def row(fn, cls, ins, compute, text):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        m.row(fn, cls, ins, outs, text=f"{text} -> {g.human_list(outs[:12])}")
+
+    def game(n, f):
+        return [float(f(mask)) for mask in range(1 << n)]
+    majority = game(3, lambda s: 1 if bin(s).count("1") >= 2 else 0)
+    glove = [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+    dictator = game(3, lambda s: s & 1)
+    perm5 = [0.0] + [float(bin(s).count("1") ** 2 + (s * 7) % 11) for s in range(1, 32)]
+    bench = game(10, lambda s: bin(s).count("1") ** 2)
+    additive = [0.0, 1.0, 2.0, 3.0, 3.0, 4.0, 5.0, 6.0]
+    games = [(3, majority), (3, glove), (3, dictator), (5, perm5), (10, bench), (3, additive), (1, [0.0, 5.0]),
+             (0, [0.0]), (0, [-3.5]), (2, [0.0] * 4), (3, [0.0] * 8 + []), (2, [0.0, MAX, MAX, MAX]),
+             (2, [0.0, -MAX, MAX, -0.0]), (1, [SUB, -SUB]), (4, game(4, lambda s: 1.0 if s == 15 else 0.0)),
+             (6, game(6, lambda s: bin(s).count("1") ** 3 - 2 * bin(s).count("1"))),
+             (11, game(11, lambda s: (s * 2654435761) % 1000 / 7.0)), (3, [1e300, -1e300, 1e-300, 0.1, 0.2, 0.3, 1e16, 1.0])]
+    for n in range(0, 9):
+        games.append((n, [rng.unit() * 100.0 - 30.0 for _ in range(1 << n)]))
+    for n in (2, 3, 4, 5, 7):
+        games.append((n, [float(rng.int(-5, 20)) for _ in range(1 << n)]))
+    # CoalitionGame::new and validate: each check's edges and their order, values at the special values.
+    bad = [(3, [0.0] * 5), (21, [0.0] * 5), (20, [0.0] * 3), (70, majority), (M64, [0.0]), (1 << 63, [0.0]),
+           (1, [0.0, NAN]), (2, [0.0, INF, NAN, 1.0]), (21, [NAN]), (0, []), (0, [0.0, 0.0]), (3, majority[:7])]
+    for x in SPECIAL:
+        bad.append((2, [0.0, 1.0, x, 2.0]))
+    for pc, vals in games + bad:
+        toks = coal_toks(pc, vals)
+        row("CoalitionGame::new", "A", toks, lambda pc=pc, vals=vals: coal_check(t, pc, vals) or coal_toks(pc, vals),
+            f"CoalitionGame::new({pc}, {len(vals)} values)")
+        row("CoalitionGame::validate", "A", toks, lambda pc=pc, vals=vals: coal_check(t, pc, vals) or [],
+            f"CoalitionGame::validate({pc}, {len(vals)} values)")
+    # shapley_value (B): every game, valid or edited (only the shape is checked, so a NaN value flows through).
+    for pc, vals in games + bad:
+        row("shapley_value", "B", coal_toks(pc, vals),
+            lambda pc=pc, vals=vals: [g.v(pc)] + [g.f(x) for x in coal_shapley(pc, vals)],
+            f"shapley_value({pc}, {len(vals)} values)")
+    # coalition_value (A): member lists, repeats, out of range (as usize::MAX too), empty.
+    lists = [[0, 1], [], [5], [0, 0, 2], [2, 1, 0], [M64], [1 << 63], [0, 70], [1], [0, 1, 2, 3]]
+    for pc, vals in [(3, majority), (3, glove), (5, perm5), (0, [0.0]), (70, majority), (3, majority[:7]),
+                     (4, games[14][1])]:
+        for mem in lists:
+            row("coalition_value", "A", coal_toks(pc, vals) + [g.v(len(mem))] + [g.i(i64(x)) for x in mem],
+                lambda pc=pc, vals=vals, mem=mem: [g.f(coal_value(pc, vals, mem))],
+                f"coalition_value({pc}, {mem})")
+    # is_core_stable (A): 1.1.0's tests' allocations, each game's Shapley value and equal split, the tolerance's edge,
+    # overflowing magnitudes, refusals, seeded allocations.
+    third = 1.0 / 3.0
+    big = 1e8
+    tol_game = [0.0] * 7 + [big]
+    cores = [(3, majority, [third] * 3), (3, additive, [1.0, 2.0, 3.0]), (3, majority, [0.5] * 3),
+             (3, majority, [0.5, 0.5]), (3, glove, [1.0, 0.0, 0.0]), (3, glove, [0.9, 0.05, 0.05]),
+             (3, tol_game, [big / 3.0, big / 3.0, big - 2.0 * (big / 3.0) + 1e-7]), (2, [0.0] * 4, [MAX, -MAX]),
+             (2, [0.0] * 4, [MAX / 4.0, -MAX / 4.0]), (3, majority, [NAN, 0.0, 0.0]), (3, majority, [0.0, 0.0, -INF]),
+             (10, bench, [10.0] * 10), (10, bench, [9.0] * 9 + [19.0]), (0, [0.0], []), (0, [5.0], []),
+             (0, [1e-10], []), (1, [0.0, 1.0], [1.0]), (1, [0.0, 1.0], [1.0 + 2e-9]), (1, [0.0, 1.0], [1.0 + 5e-10]),
+             (3, majority[:7], [0.0] * 3), (70, majority, [0.0] * 3), (3, majority, [MAX, MAX, 0.0]),
+             (2, [0.0, 2.0, NAN, 3.0], [1.0, 2.0]), (2, [0.0, 0.0, 0.0, NAN], [0.0, 0.0])]
+    for pc, vals in games[:18]:
+        if pc <= 11:
+            try:
+                sv = coal_shapley(pc, vals)
+                cores.append((pc, vals, sv))
+                if pc:
+                    cores.append((pc, vals, [vals[(1 << pc) - 1] / pc] * pc))
+            except Fail:
+                pass
+    for _ in range(30):
+        n = rng.int(1, 6)
+        vals = [0.0] + [float(rng.int(0, 9)) for _ in range((1 << n) - 1)]
+        cores.append((n, vals, [rng.unit() * 10.0 for _ in range(n)]))
+    for pc, vals, alloc in cores:
+        row("is_core_stable", "A", coal_toks(pc, vals) + slice_ins(alloc),
+            lambda pc=pc, vals=vals, alloc=alloc: [S(coal_core(t, pc, vals, alloc))],
+            f"is_core_stable({pc}, {len(alloc)} allocations)")
+    # The types: new and the JSON, written and read in every form.
+    for pc, vals in [(3, majority), (0, [0.0]), (1, [-0.0, NAN]), (2, [SUB, MAX, INF, 0.1])]:
+        m.row("CoalitionGame::to_json", "A", coal_toks(pc, vals), [g.s(coal_doc(pc, vals))])
+    docs = ['{"player_count":3,"values":[0.0,0.0,0.0,1.0,0.0,1.0,1.0,1.0]}', ' [1, [0, 2.5]] ',
+            '{"player_count":2,"values":[0.0,1.0]}', '{"player_count":1,"values":[0]} x', '{"player_count":0,"values":[7]} x',
+            '{"player_count":9223372036854775808,"values":[]}', '{"player_count":0,"values":[null]}',
+            '{"player_count":0,"values":[1e400]}', '{"values":[1],"player_count":0}', '{"player_count":0}',
+            '{"player_count":21,"values":[]}', '{"player_count":0,"values":[1],"x":{}}', '[0]', '{}', 'null',
+            '{"player_count":1,"values":{}}']
+    for d in docs:
+        raw = d.encode()
+        try:
+            outs = coal_toks(*read_coal(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("CoalitionGame::from_json", "A", [g.sb(raw)], outs)
+    for vals in ([1.0, 2.0, 3.0], [], [-0.0, SUB, NAN, INF], [0.1, 1e300]):
+        toks = [g.v(len(vals))] + [g.f(x) for x in vals]
+        m.row("ShapleyValues::new", "A", toks, toks, text=f"ShapleyValues::new({len(vals)} values)")
+        m.row("ShapleyValues::to_json", "A", toks, [g.s('{"values":[' + ",".join(json_f64(x) for x in vals) + "]}")])
+    sdocs = ['{"values":[1.0,2.0,3.0]}', '[[1,-0.5e1]]', '{"values":[]}', '{"values":[null]}', '{"values":1}',
+             '{"values":[1e400]}', '{"values":[1]} x', '{}', '[[1],2]', '{"values":[1],"values":[2]}']
+    for d in sdocs:
+        raw = d.encode()
+        try:
+            got = read_struct(serde_parse(raw), ["values"])
+            if not is_seq(got["values"]):
+                raise Refuse()
+            vals = [read_f64_node(x) for x in got["values"]]
+            outs = [g.v(len(vals))] + [g.f(x) for x in vals]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("ShapleyValues::from_json", "A", [g.sb(raw)], outs)
+    for k in range(len(kinds)):
+        m.row("StabilityStatus::to_json", "A", [S(k)], [g.s(json_str(kinds[k]))])
+    stdocs = [json_str(v) for v in kinds] + ['{"%s":null}' % v for v in kinds]
+    stdocs += ['"stable"', '"STABLE"', '"Core"', "0", "null", "[]", "{}", '{"Stable":1}', '{"Stable":null,"Unstable":null}',
+               ' "Unstable" ', '"\\u0053table"', '"Stable', '"Stable"x']
+    for d in stdocs:
+        try:
+            outs = [S(read_unit_variant(serde_parse(d.encode()), kinds))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("StabilityStatus::from_json", "A", [g.s(d)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
               "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective,
-              "coordination": gen_coordination}
+              "coordination": gen_coordination, "coalition": gen_coalition}
 
 
 def render_all():

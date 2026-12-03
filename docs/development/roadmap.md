@@ -75,6 +75,11 @@ decision rather than a bug fix:
   the extractions nearly exhaust the surplus: a margin of −10.9 against E ≈ 361 carries E's rounding error into every
   payoff. Candidate: an exact (or compensated) sum and margin. `repeated_game_discount`, in contrast, is within 1.1
   ulp: its `exp_m1` branch does what 1.1.0's comment says.
+- The accuracy report (M5a part 1) finds `coalition::shapley_value` up to 247 ulp from the exact Σ_S |S|!(n − |S| −
+  1)!/n! · (v(S ∪ {i}) − v(S)), with 95 of 156 outputs correctly rounded. A player's value is a sum of 2ⁿ⁻¹ weighted
+  marginals, and where it is small next to them it carries their rounding: φ = 0.073 from marginals near ±10 at n = 7.
+  The weights' recurrence adds a few ulp of its own (the |S|² game's 10 comes out 10.00000000000002). Candidate: exact
+  accumulation, or the weights as exact rationals.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).
