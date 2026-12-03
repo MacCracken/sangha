@@ -213,3 +213,27 @@ Together, `watts_strogatz_with_seed(1000, 10, 0.1, 42)` went from 493 to about 2
 The table could carry one block holding every list's first block. Lists would leave it as they grow, and `drop` would
 free it once. That changes the adjacency's ownership rules, so it waits for the milestone-end review, measured
 against the M3c functions that read the lists.
+
+## Amendment, 2026-12-03 (M3's milestone-end review): the first-block slab, measured and declined
+
+M3b left one candidate: a slab holding every list's first block, freed once. The review built it as one block holding
+the table and the slab, so a network makes one allocation where it made n + 1. Then it compared builds and drops,
+pinned to one core, three interleaved rounds within 2 %, load 2–3:
+
+| Build and drop | Per-list blocks | One block (table + slab) |
+|---|---|---|
+| Watts-Strogatz(1000, 10, 0.1) | 272 µs | 305 µs (+12 %) |
+| Barabási-Albert(100, 3) | 20.1 µs | 23.8 µs (+18 %) |
+
+The slab is slower. The stdlib freelist has size classes only up to 4 KB. Anything larger is a fresh `mmap` and
+`munmap` each time, whose untouched pages fault on first write (160 KB for the first network). The small blocks it
+replaced came back warm from the freelist's classes. The same boundary already costs every network of more than 170
+nodes about 9.5 µs to map and unmap its table.
+
+So the lists keep their own blocks. The finding joins cyrius's open issue on blocks over 4 KB as a consumer note
+(`docs/development/issues/`). Once the freelist caches large blocks, the slab is worth measuring again; nothing in the
+adjacency's interface would change.
+
+The review also soaked every path query: 10² rounds of clustering, the mean clustering, a shortest path, the mean
+path length and betweenness on a 120-node network with hubs past 64 neighbours. They moved neither the bump heap, the
+freelist's arena, the live blocks nor the pool (`tests/network.tcyr`).

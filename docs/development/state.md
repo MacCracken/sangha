@@ -51,8 +51,9 @@ all"); ADR-004 records them.
 | M3b — network: the seeded generators | ✅ `sng_watts_strogatz_with_seed`, `sng_barabasi_albert_with_seed` and the unseeded forms (seed 42), drawn from the `Lcg` in 1.1.0's order: every seed gives 1.1.0's network, its three recorded Barabási-Albert fingerprints among them (`gen.py` checks its model against them). Sizes as usizes; the stub count's `checked_mul` through `mulh64`; the stubs and targets pool scratch (ADR-005 amended). Golden `network` +397 rows (whole networks to 30 nodes, 40 fingerprints to 10⁴ nodes; both models), ok on four targets. network.rs's 19 generator tests (`tests/network.tcyr`, 315 assertions: refusals, seeds, every allocation refused, a soak). The review: plain allocation counters while single-threaded (−10 %), each lattice list reserved once, the pair push and the `Lcg` step written out: WS(1000, 10) 493 → 291 µs (ADR-008 amended; a first-block slab left for M3's review) |
 | M3c part 1 — network: clustering and paths | ✅ `sng_clustering_coefficient`, `sng_average_clustering_coefficient` (1.1.0's two paths: dedup and pair tests to 16 entries; sorted, a 64-bit mask to k = 64, a sorted list past it), `sng_shortest_path` (the first shortest path in insertion order into a caller buffer, Ok(0) for `None`, a null `out` asking the length), `sng_average_path_length` (u128 sums in two words, `_sng_u128_f64`; ledger L6's note). Neighbours out of bounds refused where 1.1.0 reads them (ADR-005 amended). Golden `network` +434 rows (103 networks four ways, hubs either side of 16 and 64, the benchmarks' and tests' generated networks to 10⁴ nodes; both models, validate.py's clustering as a definition), 0 ulp on four targets. 20 tests and the last 2 integration tests (`tests/network.tcyr`, 419 assertions). The review: a stack buffer and inline pair tests for the small path (213 → 163 ns), inline searches skipping impossible entries (379 → 327 µs), u128 words in locals (75 → 62 µs). A finding: the average clustering's sum of rounded coefficients, up to 91.5 ulp (roadmap). M3c split in two by size |
 | M3c part 2 — network: betweenness | ✅ `sng_betweenness_centrality`: 1.1.0's Brandes accumulation, the predecessors one scratch block sliced by in-bound entries, 1.1.0's refusals in order and its overflow (`got NaN` past 2¹⁰²⁴ paths; ADR-005 amended). Golden `network` +109 rows (both models; validate.py from a stack over levels), 0 ulp on four targets. network.rs's last 8 tests (`tests/network.tcyr`, 470 assertions). The twin at 3.5× Rust; betweenness within 4.5 ulp of exact (roadmap) |
-| **M3 — Social networks** | ✅ **done 2026-12-03**: network.rs whole, its 62 tests and both integration tests; 3,892 golden rows; eight twins 2.5–4.2× Rust. Next: M3's milestone-end review |
-| M4–M7 | ⏳ after M3's milestone-end review: M4a (collective) |
+| **M3 — Social networks** | ✅ **done 2026-12-03**: network.rs whole, its 62 tests and both integration tests; 3,892 golden rows; eight twins 2.5–4.3× Rust |
+| M3's milestone-end review | ✅ the first-block slab built and declined (12–18 % slower: the freelist maps every block over 4 KB; ADR-008 amended, a consumer note on cyrius's open issue drafted); a soak of every path query (heap and pool unmoved); the eight twins re-measured together at load 3.0–3.6, 2.5–4.3× Rust |
+| M4–M7 | ⏳ next: M4a (collective) |
 
 ## Source
 
@@ -86,13 +87,13 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 - Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
-  `tests/network.tcyr` (470), carrying 196 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  `tests/network.tcyr` (475), carrying 196 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a);
   18 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
-  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.2× at load 3.4–4.0,
-  M3c: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.7×, `betweenness_centrality_50` 3.5×,
-  `clustering_coefficient` 4.2×) and 27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
+  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.3× at load 3.0–3.6,
+  M3's review: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.8×, `betweenness_centrality_50` 3.5×,
+  `clustering_coefficient` 4.3×) and 27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
   its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);

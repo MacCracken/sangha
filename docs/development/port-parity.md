@@ -1534,3 +1534,60 @@ The run before it failed the PE step alone, and the same way as part 1's first r
 The PE step rerun alone passed twice, 15 of 15 with the same parity summary, and the full rerun is the one recorded.
 wine drops a successful program's output intermittently. It has now happened in two of four gate runs, so a retry for
 PE's empty-output failures, or a look at the wineserver, is worth deciding on.
+
+## 23. M3's milestone-end review (2026-12-03)
+
+**The first-block slab, declined.** M3b left one candidate. Most of what a generator still costs is an allocation
+and a free per list, so one block could hold the table and every list's first block. The review built it as a
+variant: the table and the slab in one block, lists leaving it as they grow, `drop` freeing the slab's lists not
+at all and the block once. Interleaved against the current code, pinned to one core, three rounds within 2 %, load
+2–3, both building the same networks bit for bit:
+
+| Build and drop | Per-list blocks | One block |
+|---|---|---|
+| Watts-Strogatz(1000, 10, 0.1) | 272 µs | 305 µs (+12 %) |
+| Barabási-Albert(100, 3) | 20.1 µs | 23.8 µs (+18 %) |
+
+The slab lost because of the freelist (`lib/freelist.cyr`), which has size classes only up to 4 KB and maps and
+unmaps every larger block. A block of 8 KB or 160 KB is a fresh mapping whose pages fault on first touch, while the
+small blocks it replaced come back warm from their classes. The same boundary costs every network of more than 170
+nodes about 9.5 µs to map and unmap its table. cyrius already tracks this as an open issue, with notes from pravash,
+selah and pramana, so sangha's measurements are drafted as a fourth consumer note. ADR-008 records the decision: the
+lists keep their own blocks until the freelist caches large ones.
+
+**A soak of the queries.** M3c's functions draw their scratch from the pool, each call of its own size. After a
+warm-up, a new test runs every query 10² times on BA(120, 20, 5), with hubs past 16 and past 64 neighbours:
+- one clustering coefficient and the mean clustering;
+- one shortest path;
+- the mean path length;
+- one betweenness.
+
+The bump heap, the freelist's arena, the live blocks and the pool all end where they started, and the means agree
+each round. 10³ rounds took 10 s natively, too long for qemu and wine, so the test runs 10²; the claims repeat the
+same sizes each round, so more rounds would show nothing new. `tests/network.tcyr` now has 475 assertions.
+
+**The review's read.** A re-read of `src/network.cyr`'s scratch sizing and bounds found nothing:
+- the small clustering path's 16-word stack buffer;
+- the mean's scratch at twice the longest list;
+- betweenness's predecessor slices bounded by in-bound entries;
+- the path buffer written only once the length is known;
+- the JSON writer's 24 bytes reserved per neighbour (`[`, 20 digits, `,` and its f64's room, `]`, `,`).
+
+**The twins, together**, the lowest of three pinned runs at load 3.0–3.6, each within 3 % of its M3c reading:
+
+| Twin | Cyrius | Rust | Ratio |
+|---|---|---|---|
+| `watts_strogatz_1000_10` | 283 µs | 112 µs | 2.5× |
+| `shortest_path_100` | 1.49 µs | 532 ns | 2.8× |
+| `barabasi_albert_100_3` | 20.3 µs | 6.66 µs | 3.0× |
+| `density_100` | 767 ns | 225 ns | 3.4× |
+| `betweenness_centrality_50` | 142 µs | 40.5 µs | 3.5× |
+| `average_clustering_ba_500` | 320 µs | 84.4 µs | 3.8× |
+| `average_path_length_50` | 60.3 µs | 14.5 µs | 4.2× |
+| `clustering_coefficient` | 160 ns | 36.8 ns | 4.3× |
+
+**Gates:** all steps exit 0 in 321 s, at load 3–7, on the first run:
+- the fifteen test files pass on four targets, with one parity summary line on all four (54,186 ok, 12 accepted);
+- coverage is 74 of 74 public functions;
+- surface parity, the ledgers (196 of 425 Rust tests; 12 upstream rows), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

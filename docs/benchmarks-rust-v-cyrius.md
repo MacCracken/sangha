@@ -36,9 +36,12 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   - Lorenz and the equilibria write into one caller buffer, where 1.1.0 allocates a `Vec` on each call.
   - The Cyrius-only `game_theory/ipd_tft_vs_defect_1000` plays 1,000 rounds in 18.7 µs, 19 ns a round for two
     indirect calls and their checks. 1.1.0 has no IPD benchmark.
-  - § The network twins (M3c part 1, 2026-12-03): the lowest of three pinned runs at load 3.4–4.0, within 1 % of each
-    other. M3b had taken its generators at load 7 (`barabasi_albert_100_3` 21.4 µs, `watts_strogatz_1000_10` 291 µs,
-    `density_100` 826 ns), about 8 % high. M3's milestone-end review re-measures them all with betweenness.
+  - § The network twins, all eight together at M3's milestone-end review (2026-12-03): the lowest of three pinned
+    runs at load 3.0–3.6. Each is within 3 % of its M3c reading at load 3.4–4.0, and no code they run changed
+    between. M3b had taken its generators at load 7 (`barabasi_albert_100_3` 21.4 µs, `watts_strogatz_1000_10`
+    291 µs, `density_100` 826 ns), about 8 % high. The review measured a slab for every list's first block and
+    declined it: 12–18 % slower, because the freelist maps every block over 4 KB (ADR-008 amended; a consumer note on
+    cyrius's open issue drafted).
     - M3c part 1's review: the small clustering path takes a stack buffer and tests its pairs inline, with no pool
       claim (213 → 163 ns, interleaved). The large path searches inline, skipping the entries no larger than the
       neighbour, which no later one can be (379 → 327 µs on the 500-node network). The path-length sums keep their
@@ -64,14 +67,14 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `population/sir_step` | 7.84 ns | B | 51 ns | 6.5× |
 | `population/logistic_growth` | 3.46 ns | A | 22 ns | 6.4× |
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | 28 ns | 1.3× |
-| `network/clustering_coefficient` | 36.8 ns | B | 156 ns § | 4.2× |
-| `network/average_clustering_ba_500` | 84.4 µs | A | 310 µs § | 3.7× |
-| `network/density_100` | 225 ns | A | 748 ns § | 3.3× |
-| `network/shortest_path_100` | 532 ns | B | 1.46 µs § | 2.7× |
-| `network/average_path_length_50` | 14.5 µs | A | 59.1 µs § | 4.1× |
-| `network/betweenness_centrality_50` | 40.5 µs | B | 143 µs § | 3.5× |
-| `network/barabasi_albert_100_3` | 6.66 µs | A | 19.8 µs § | 3.0× |
-| `network/watts_strogatz_1000_10` | 112 µs | A | 275 µs § | 2.5× |
+| `network/clustering_coefficient` | 36.8 ns | B | 160 ns § | 4.3× |
+| `network/average_clustering_ba_500` | 84.4 µs | A | 320 µs § | 3.8× |
+| `network/density_100` | 225 ns | A | 767 ns § | 3.4× |
+| `network/shortest_path_100` | 532 ns | B | 1.49 µs § | 2.8× |
+| `network/average_path_length_50` | 14.5 µs | A | 60.3 µs § | 4.2× |
+| `network/betweenness_centrality_50` | 40.5 µs | B | 142 µs § | 3.5× |
+| `network/barabasi_albert_100_3` | 6.66 µs | A | 20.3 µs § | 3.0× |
+| `network/watts_strogatz_1000_10` | 112 µs | A | 283 µs § | 2.5× |
 | `opinion/deffuant_interaction` | 7.28 ns | A | 20 ns | 2.7× |
 | `opinion/echo_chamber_index_100` | 156 ns | A | 739 ns | 4.7× |
 | `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |

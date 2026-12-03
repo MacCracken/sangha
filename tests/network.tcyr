@@ -1842,6 +1842,48 @@ fn test_betweenness_refused_allocation() {
     return 0;
 }
 
+# The port's own (ADR-008, M3's review): after a warm-up, 10^2 rounds of every query on a 120-node network (its
+# clustering, mean clustering, a shortest path, the mean path length, a betweenness) move neither the bump heap, the
+# freelist's arena, the live blocks nor the pool, and give the same answers each time.
+fn test_paths_soak() {
+    test_group("paths_soak");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 120, 20, 5), SNG_ERR_NONE, "made: hubs past 16 and 64");
+    var path[1024];
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var first = 0;
+    var same = 1;
+    while (round < 100) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var at = (round + 1) % 120;
+        var t1, v1 = sng_clustering_coefficient(&net, at);
+        var t2, v2 = sng_average_clustering_coefficient(&net);
+        var t3, v3 = sng_shortest_path(&net, at, 119 - at, &path, 128);
+        var t4, v4 = sng_average_path_length(&net);
+        var t5, v5 = sng_betweenness_centrality(&net, at);
+        var all = is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) + is_ok(t5);
+        var digest = v2 ^ (v4 * 3);
+        if (round == 0 - 1) { first = digest; }
+        if (all != 5 || digest != first) { same = 0; }
+        round = round + 1;
+    }
+    assert(same == 1, "every query answered, the same means each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    sng_network_drop(&net);
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1929,6 +1971,7 @@ fn main() {
     test_betweenness_malformed();
     test_betweenness_overflow();
     test_betweenness_refused_allocation();
+    test_paths_soak();
     return assert_summary();
 }
 

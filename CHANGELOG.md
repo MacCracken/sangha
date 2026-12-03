@@ -262,6 +262,16 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     float accumulation; on the roadmap). The accuracy report covers 66 functions.
   - The last network twin: `betweenness_centrality_50` 143 µs (Rust 40.5) at load 4. Absolute slice addresses
     measured 2.4 % faster, within that load's noise, so the simpler form stays.
+- M3's milestone-end review.
+  - The first-block slab left open at M3b was built and measured: one block holding the table and every list's first
+    block made builds 12–18 % slower (Watts-Strogatz(1000, 10) 272 → 305 µs, Barabási-Albert(100, 3)
+    20.1 → 23.8 µs). The freelist maps and unmaps every block over 4 KB, and a fresh mapping faults on first touch,
+    while small blocks come back warm. So the lists keep their own blocks
+    ([ADR-008](docs/adr/008-adjacency-pool-and-ownership.md) amended), and a consumer note on cyrius's open issue
+    about blocks over 4 KB is drafted.
+  - A soak runs every path query (clustering, the mean, a path, the mean path length, betweenness) 10² times on a
+    120-node network with hubs past 64 neighbours, with the heap and the pool unmoved.
+  - All eight network twins re-measured together at load 3.0–3.6, 2.5–4.3× Rust, each within 3 % of its M3c reading.
 
 ### Changed
 
