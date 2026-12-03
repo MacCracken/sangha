@@ -2425,3 +2425,76 @@ were not kept.
 - coverage is 190 of 190 public functions;
 - surface parity, the ledgers (416 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 35. M6 part 2: the epidemic threshold, completing contagion and M6 (2026-12-03)
+
+This part ports `contagion_threshold`. M6 is now whole (contagion.rs, its 46 tests and its integration test), and
+with it every module, public function and Rust test of 1.1.0. The doc test and the example port at M7.
+
+**The iteration** is 1.1.0's, transcribed:
+- **The checks.** The rows in order: each neighbour (InvalidNetwork, unsigned), then its weight (non-negative and
+  finite); `max_row_sum.max(row_sum)` after each row; then the largest row sum zero (SimulationFailed, `adjacency
+  matrix has zero spectral radius`) or not finite (`adjacency row sums overflow`).
+- **Each step.** Up to 1,000 steps from v = 1/√n. Each step:
+  - w_i = shift·v_i + Σ weight·v_j, the sum from −0 over the row in insertion order;
+  - norm = √Σ w_i², from −0;
+  - a zero norm (a nilpotent matrix) or one that is not finite is refused;
+  - w is divided by norm;
+  - the iteration stops when |norm − λ| ≤ 10⁻¹⁰·norm; otherwise λ = norm and v ↔ w.
+- **The retry.** A periodic matrix never settles: v is refilled and the iteration runs again on A + sI, s the largest
+  row sum, and λ = shifted − s. A retry that doesn't settle in 1,000 steps is refused, as is λ ≤ 0. The result is
+  1/λ.
+
+The two vectors are one pool claim of 2n words (ADR-005 amended), and `mem::swap` swaps their pointers. Σ w_i² is
+folded as each w_i is made, in the same index order as 1.1.0's second pass. That and stepped pointers took the twin
+from 674 to 652 µs, bit for bit the same.
+
+**Golden `contagion`: +97 rows (840 in all)**, class B, both models in agreement:
+- 1.1.0's tests' networks: K4 at three scales, the star and the ring, the periodic pair and 3-cycle, a negative weight,
+  the zero and nilpotent matrices, the disconnected network, a neighbour out of range;
+- the benchmark's `watts_strogatz(200, 6, 0.1)`;
+- each check's order, the special values as weights, usize neighbours;
+- overflowing row sums and iterations, weights whose squares underflow;
+- shapes: self-loops, parallel edges, equal and unequal components, directed cycles of 2 to 6, K2,2, a cycle with a
+  tail, a directed path;
+- two periodic matrices whose retry doesn't converge in 1,000 steps;
+- 36 seeded networks, symmetric and directed.
+
+The two models differ:
+- gen.py transcribes 1.1.0;
+- validate.py iterates over a pair of buffers swapped by index, with the retry's refill and reorder written apart.
+
+Every row replays on four targets, bit for bit, on the first run.
+
+**The accuracy report** measures each threshold against 1/ρ, ρ the Perron root:
+- **The exact model.** The characteristic polynomial is computed in rationals (Faddeev-LeVerrier), scaled by the
+  largest row sum, and its largest real root is isolated by a Sturm sequence to 2⁻²²⁰. The 200-agent benchmark
+  network is symmetric, so there the model uses the Rayleigh quotient at 80 digits.
+- **What it finds.** 1.1.0 stops on a 10⁻¹⁰ change between steps, not a 10⁻¹⁰ error. A symmetric network's threshold
+  is within 7·10⁶ ulp (under 10⁻⁹ relative). A directed network's, through the shifted retry, is within 2.9·10⁹ ulp
+  (3·10⁻⁷ relative): the 4-cycle with weights 1 to 4 gives 0.4518009849 for 24^(−1/4) = 0.4518010018 (roadmap).
+- **The model's own slip.** A first draft bisected ρ on an absolute scale and misjudged K3 at 10⁻¹⁵⁰ by 10⁹⁹ ulp.
+  Scaling by the largest row sum fixed it.
+
+**Tests:** contagion.rs's last 9 tests (`tests/contagion.tcyr`, 715 assertions). All 425 of 1.1.0's unit and
+integration tests are now ported. The port's own tests cover:
+- the refusals' order and kinds;
+- a single isolated node;
+- an overflowing iteration;
+- a retry that doesn't converge;
+- a null adjacency;
+- a self-loop;
+- a 70,000-agent ring's 1.1 MB of vectors refused, with nothing kept, then granted;
+- the threshold in the soak.
+
+**Twin** (♥, load 4, three pinned runs within 6 %): `contagion_threshold_ws_200` takes 659 µs (Rust 96.4 µs,
+6.8×). That is 101 steps over 1,200 entries, about 6.5 µs a step against Rust's vectorised 0.95. All 39 Rust twins
+now have their Cyrius readings.
+
+**Surface.** contagion.rs's 20 public items are all mapped: every module of 1.1.0 is ported.
+
+**Gates:** all steps exit 0 in 425 s, at load 5, on the first run:
+- the twenty test files pass on four targets, with one parity summary line on all four (61,346 ok, 25 accepted);
+- coverage is 191 of 191 public functions;
+- surface parity (14 of 14 modules), the ledgers (425 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the
+  fuzz harness under `--poison --bounds` and the probes pass.

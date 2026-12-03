@@ -976,7 +976,8 @@ fn bench_coordination(): i64 {
 
 # contagion/hatfield_100: the Hatfield step on Rust's 100-agent ring (states i/100 at susceptibility 0.8, links to both
 # neighbours at 1, config (0.5, 0), dt 0.01), 10^5 times; contagion/sis_step: sis_step(0.9, 0.1, 0.5, 0.2, 0.01), 10^6
-# times; contagion/mood_propagation_100: the moods i/100 on the same ring, decay 0.1, dt 0.01, 10^5 times (Rust's
+# times; contagion/mood_propagation_100: the moods i/100 on the same ring, decay 0.1, dt 0.01, 10^5 times;
+# contagion/contagion_threshold_ws_200: the threshold of watts_strogatz(200, 6, 0.1) (seed 42), 10^3 times (Rust's
 # twins).
 fn bench_contagion(): i64 {
     var st = alloc(100 * 16);
@@ -1030,6 +1031,19 @@ fn bench_contagion(): i64 {
     bench_batch_stop(mb, 100000);
     bench_report(mb);
     sng_adjacency_drop(&ring);
+    var ws: SngSocialNetwork;
+    _bn_sink = _bn_sink + sng_watts_strogatz(&ws, 200, 6, 0.1);
+    var tb = bench_new("contagion/contagion_threshold_ws_200");
+    bench_batch_start(tb);
+    i = 0;
+    while (i < 1000) {
+        var tt, vt = sng_contagion_threshold(sng_network_edges(&ws));
+        _bn_sink = _bn_sink + tt + vt;
+        i = i + 1;
+    }
+    bench_batch_stop(tb, 1000);
+    bench_report(tb);
+    sng_network_drop(&ws);
     return 0;
 }
 

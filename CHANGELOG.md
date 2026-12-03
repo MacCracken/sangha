@@ -496,6 +496,29 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     three new readers.
   - The Rust twins at load 3.5: `hatfield_100` 6.9 µs (Rust 788 ns), `sis_step` 46 ns (9.23 ns) and
     `mood_propagation_100` 3.67 µs (439 ns).
+- M6 part 2, completing `contagion` and the port's functions: `sng_contagion_threshold`, 1.1.0's power iteration,
+  transcribed.
+  - It runs up to 1,000 steps on A from the unit vector. Each row's Σ weight·v_j and Σ w_i² are folded from −0, and it
+    stops when |norm − λ| ≤ 10⁻¹⁰·norm. A periodic matrix's estimate never settles, so it retries on A + sI, s the
+    largest row sum.
+  - The checks and their error kinds are 1.1.0's, in order. The two vectors are one pool claim (ADR-005 amended).
+  - Golden `contagion` gains 97 rows (840 in all), agreed by both models, and replays on four targets bit for bit.
+    They cover:
+    - 1.1.0's tests' networks and the benchmark's `watts_strogatz(200, 6, 0.1)`;
+    - each check's order, the special values as weights, usize neighbours;
+    - known spectra, directed cycles of 2 to 6, the periodic pair and 3-cycle (the retry), two retries that don't
+      converge;
+    - nilpotent and zero matrices, overflowing and underflowing weights;
+    - 36 seeded networks.
+
+    The accuracy report measures each threshold against 1/ρ, the Perron root isolated from the characteristic
+    polynomial in rationals. 1.1.0 stops on a small change between steps, not a small error, so a symmetric network's
+    threshold is within 7·10⁶ ulp (under 10⁻⁹ relative) and a directed network's retry within 3·10⁻⁷ (roadmap).
+  - contagion.rs's last 9 tests are ported: all 425 of 1.1.0's unit and integration tests now are. The port's own
+    cover the messages, the refusals' order and kinds, the retry that doesn't converge, a refused scratch and the
+    soak.
+  - The last Rust twin, `contagion_threshold_ws_200`, takes 659 µs (Rust 96.4 µs) at load 4: 101 steps over 1,200
+    entries.
 
 ### Changed
 
@@ -513,6 +536,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M6 part 2: the power iteration folds Σ w_i² as it makes each w_i, in the same index order, and steps its
+  pointers: `contagion_threshold_ws_200` went from 674 to 652 µs interleaved and pinned, three runs each, every golden
+  row unchanged.
 - M5's milestone-end review: `sng_is_core_stable` takes its masks in pairs. An odd mask's lowest member is player 0
   and its base is the even mask just summed, so half the masks need neither the lowest-member scan nor a load. The
   additions are 1.1.0's, in its order, and every golden row is unchanged. `is_core_stable_10p` went from 18.3 to

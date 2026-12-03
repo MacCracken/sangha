@@ -106,6 +106,13 @@ decision rather than a bug fix:
   - `contagion::mood_propagation` is up to 17 ulp off: m + dt·Σ w(m_j − m) − dt·decay·(m − ½) cancels. Candidate:
     exact accumulation, as for `mean`.
   - `contagion::sis_step` is up to 5.6 ulp off: the flow βSI − γI cancels (0.42 − 1.05), as `sir_step`'s does.
+- The accuracy report (M6 part 2) measures `contagion::contagion_threshold` against 1/ρ, ρ the Perron root isolated
+  from the characteristic polynomial in rationals. The power iteration stops when successive norms differ by 10⁻¹⁰
+  of the norm, which bounds the change, not the error: where the estimate converges slowly the error is that change
+  over (1 − r), r the convergence ratio. A symmetric network's threshold is within 7·10⁶ ulp (under 10⁻⁹ relative);
+  a directed network's, through the shifted retry, within 2.9·10⁹ ulp (3·10⁻⁷ relative; the 4-cycle 1, 2, 3, 4
+  gives 0.4518009849 for 24^(−1/4) = 0.4518010018). Candidate: stop on the residual ‖Av − λv‖, extrapolate (Aitken),
+  or, for a directed network, an eigenvalue solver; the threshold is a spreading-rate estimate, so 10⁻⁷ rarely matters.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

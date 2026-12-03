@@ -121,6 +121,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       4. Stepped pointers and an inline clamp measured −5 % on the Hatfield step and nothing on mood, inside the noise,
       and were not kept.
     - `sis_step` is 5.0× Rust, as `sir_step` is 6.5×.
+  - ♥ The threshold twin (M6 part 2, 2026-12-03): the lowest of three pinned runs at load 4. On
+    `watts_strogatz(200, 6, 0.1)` the iteration takes 101 steps over 1,200 entries, about 6.5 µs a step against Rust's
+    0.95. Folding Σ w_i² into the row pass, in the same order, and stepping pointers took it from 674 to 652 µs
+    interleaved, bit for bit the same.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -159,7 +163,7 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `contagion/hatfield_100` | 788 ns | A | 6.91 µs ♠ | 8.8× |
 | `contagion/sis_step` | 9.23 ns | A | 46 ns ♠ | 5.0× |
 | `contagion/mood_propagation_100` | 439 ns | A | 3.67 µs ♠ | 8.4× |
-| `contagion/contagion_threshold_ws_200` | 96.4 µs | A | — | — |
+| `contagion/contagion_threshold_ws_200` | 96.4 µs | A | 659 µs ♥ | 6.8× |
 | `trust/propagation_100_chain` | 890 ns | A | 3.13 µs ※ | 3.5× |
 | `trust/propagation_signed_50` | 1.17 µs | A | 5.67 µs ※ | 4.8× |
 | `trust/reputation_aggregate_100` | 108 ns | A | 530 ns ※ | 4.9× |

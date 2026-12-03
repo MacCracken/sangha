@@ -5372,8 +5372,177 @@ def gen_contagion():
         n = rng.int(2, 9)
         base = rng.unit()
         conv([(base + rng.unit() * 0.02, rng.unit()) for _ in range(n)], rng.choice([0.01, 0.02, 0.05]))
+    gen_threshold(m, t, row)
     return m
 
+
+# contagion_threshold (M6 part 2), pinned whole but its comments: the checks, the retry, the power iteration.
+THRESHOLD_SNIPPETS = (
+    'let n = adjacency.len(); if n == 0 { return Err(SanghaError::ComputationError("empty network".into())); } let mut '
+    'max_row_sum = 0.0_f64; for (i, neighbors) in adjacency.iter().enumerate() { let mut row_sum = 0.0; for &(j, w) in '
+    'neighbors { if j >= n { return Err(neighbor_out_of_bounds(j, n)); } validate_non_negative_at(w, "adjacency weight '
+    'of agent", i)?; row_sum += w; } max_row_sum = max_row_sum.max(row_sum); } if max_row_sum == 0.0 { return '
+    'Err(zero_spectral_radius()); } if !max_row_sum.is_finite() { return Err(SanghaError::SimulationFailed( "adjacency '
+    'row sums overflow".into(), )); }',
+    'let mut v = vec![1.0 / sqrt(n as f64); n]; let mut w = vec![0.0; n]; let lambda = match '
+    'power_iteration(adjacency, 0.0, &mut v, &mut w)? { Some(lambda) => lambda, None => { v.fill(1.0 / sqrt(n as '
+    'f64)); let shifted = power_iteration(adjacency, max_row_sum, &mut v, &mut w)?.ok_or_else(|| { '
+    'SanghaError::SimulationFailed( "power iteration did not converge after 1000 iterations".into(), ) })?; shifted - '
+    'max_row_sum } }; if lambda <= 0.0 { return Err(zero_spectral_radius()); } Ok(1.0 / lambda)',
+    'SanghaError::SimulationFailed("adjacency matrix has zero spectral radius".into())',
+    'const MAX_ITER: usize = 1000; const TOL: f64 = 1e-10; let mut lambda = 0.0; for _ in 0..MAX_ITER { for ((wi, '
+    'neighbors), &vi) in w.iter_mut().zip(adjacency).zip(v.iter()) { *wi = shift * vi + neighbors .iter() '
+    '.map(|&(j, weight)| weight * v[j]) .sum::<f64>(); } let norm = sqrt(w.iter().map(|&x| x * x).sum::<f64>()); if '
+    'norm == 0.0 { return Err(zero_spectral_radius()); } if !norm.is_finite() { return '
+    'Err(SanghaError::SimulationFailed( "power iteration overflowed".into(), )); } for x in w.iter_mut() { *x /= norm; '
+    '} if (norm - lambda).abs() <= TOL * norm { return Ok(Some(norm)); } lambda = norm; core::mem::swap(v, w); } '
+    'Ok(None)',
+)
+ZERO_RADIUS = "adjacency matrix has zero spectral radius"
+
+
+def ct_power(adj, shift, v, w, tol, max_iter):
+    """power_iteration, transcribed: (the converged norm or None, v, w), v and w swapped as 1.1.0 swaps them."""
+    lam = 0.0
+    for _ in range(max_iter):
+        for i, links in enumerate(adj):
+            w[i] = shift * v[i] + rsum([weight * v[j] for j, weight in links])
+        norm = ieee_sqrt(rsum([x * x for x in w]))
+        if norm == 0.0:
+            fail(ZERO_RADIUS, "SimulationFailed")
+        if not math.isfinite(norm):
+            fail("power iteration overflowed", "SimulationFailed")
+        for i in range(len(w)):
+            w[i] = w[i] / norm
+        if abs(norm - lam) <= tol * norm:
+            return norm, v, w
+        lam = norm
+        v, w = w, v
+    return None, v, w
+
+
+def ct_threshold(t, adj, tol, max_iter):
+    """contagion_threshold, transcribed: the row checks, the plain iteration, then the shifted retry."""
+    n = len(adj)
+    if n == 0:
+        fail("empty network")
+    top = 0.0
+    for i, links in enumerate(adj):
+        row = 0.0
+        for j, w in links:
+            if j >= n:
+                ct_oob(j, n)
+            v_range_at(w, "adjacency weight of agent", i, lambda x: 0.0 <= x < INF, "non-negative", t)
+            row = row + w
+        top = rmax(top, row)
+    if top == 0.0:
+        fail(ZERO_RADIUS, "SimulationFailed")
+    if not math.isfinite(top):
+        fail("adjacency row sums overflow", "SimulationFailed")
+    unit = 1.0 / ieee_sqrt(float(n))
+    v, w = [unit] * n, [0.0] * n
+    lam, v, w = ct_power(adj, 0.0, v, w, tol, max_iter)
+    if lam is None:
+        for i in range(n):
+            v[i] = unit
+        shifted, v, w = ct_power(adj, top, v, w, tol, max_iter)
+        if shifted is None:
+            fail("power iteration did not converge after 1000 iterations", "SimulationFailed")
+        lam = shifted - top
+    if lam <= 0.0:
+        fail(ZERO_RADIUS, "SimulationFailed")
+    return 1.0 / lam
+
+
+def gen_threshold(m, t, row):
+    """contagion_threshold's rows (M6 part 2), class B: 1.1.0's tests' and benchmark's networks, each check's order,
+    known spectra, periodic and nilpotent matrices, the scale's extremes, slow and overflowing iterations, seeded
+    networks. A row is the adjacency's tokens."""
+    for snippet in THRESHOLD_SNIPPETS:
+        rustsrc.require("contagion", snippet)
+    tol = rustsrc.pinned("contagion", "const TOL: f64 = 1e-10;", "1e-10")
+    max_iter = 1000
+    rustsrc.require("contagion", f"const MAX_ITER: usize = {max_iter};")
+    rng = Rng(0x7468726573)                   # "thres"
+
+    def thr(adj, label):
+        row("contagion_threshold", "B", ct_adj_toks(adj), lambda: [g.f(ct_threshold(t, adj, tol, max_iter))],
+            f"contagion_threshold({label})")
+
+    def full(n, w=1.0):
+        return [[(j, w) for j in range(n) if j != i] for i in range(n)]
+
+    def ring(n, w=1.0):
+        return [[((i + 1) % n, w), ((i + n - 1) % n, w)] for i in range(n)]
+
+    def star(leaves, w=1.0):
+        adj = [[] for _ in range(leaves + 1)]
+        for leaf in range(1, leaves + 1):
+            adj[0].append((leaf, w))
+            adj[leaf].append((0, w))
+        return adj
+    # 1.1.0's tests: the complete graph, empty, disconnected, out of range, the star and the ring, the three scales,
+    # the periodic pair and 3-cycle, a negative weight, the zero matrix and a nilpotent one.
+    thr(full(4), "the complete graph K4")
+    thr([], "the empty network")
+    thr([[(1, 1.0)], [(0, 1.0)], []], "an edge and an isolated node")
+    thr([[(5, 1.0)]], "a neighbour out of range")
+    thr(star(4), "the star with 4 leaves")
+    thr(ring(6), "the ring of 6")
+    for scale in (1e-12, 1.0, 1e9):
+        thr(full(4, scale), f"K4 at weight {scale!r}")
+    thr([[(1, 1.0)], [(0, 0.25)]], "the periodic pair [[0, 1], [0.25, 0]]")
+    thr([[(1, 2.0)], [(2, 3.0)], [(0, 0.5)]], "the directed 3-cycle 2, 3, 0.5")
+    thr([[(1, -1.0)], [(0, 1.0)]], "a negative weight")
+    thr([[(1, 0.0)], [(0, 0.0)]], "the zero matrix")
+    thr([[(1, 1.0)], []], "a nilpotent pair")
+    # The benchmark's network: watts_strogatz(200, 6, 0.1), seed 42.
+    thr(gen_ws(t, 200, 6, 0.1, 42).edges, "watts_strogatz(200, 6, 0.1)")
+    # Each check's order: a neighbour out of range before a later row's weight, a weight before a later neighbour, the
+    # special values as weights, usize neighbours.
+    thr([[(1, 1.0), (7, 1.0)], [(0, -1.0)]], "a neighbour out of range before a later row's weight")
+    thr([[(1, -1.0), (7, 1.0)], [(0, 1.0)]], "a weight before a later neighbour")
+    thr([[(M64, 1.0)], []], "neighbour usize::MAX")
+    thr([[(1 << 63, 1.0)], []], "neighbour 2⁶³")
+    for x in SPECIAL:
+        thr([[(1, 1.0)], [(0, x)]], f"weight {x!r} on a pair")
+    # Overflow, underflow and the scale's extremes.
+    thr([[(1, MAX), (1, MAX)], [(0, 1.0)]], "row sums that overflow")
+    thr([[(1, 1e200)], [(0, 1e200)]], "an iteration that overflows")
+    thr([[(1, 1e-300)], [(0, 1e-300)]], "weights whose squares underflow")
+    thr([[(1, SUB)], [(0, SUB)]], "subnormal weights")
+    thr(full(4, 1e150), "K4 at 1e150")
+    thr(full(3, 1e-150), "K3 at 1e-150")
+    # Shapes: self-loops, parallel edges, zero weights beside positive ones, a single node, components with equal
+    # radii, directed cycles of 2 to 6 nodes, bipartite graphs, a slow shifted retry.
+    thr([[(0, 2.0)]], "one node with a self-loop of 2")
+    thr([[]], "one node, no links")
+    thr([[(0, 0.5), (0, 0.25)]], "parallel self-loops")
+    thr([[(1, 1.0), (1, 2.0)], [(0, 3.0), (0, 0.0)]], "parallel edges and a zero weight")
+    thr([[(1, 1.0)], [(0, 1.0)], [(3, 1.0)], [(2, 1.0)]], "two equal components")
+    thr([[(1, 1.0)], [(0, 1.0)], [(3, 2.0)], [(2, 2.0)]], "two components, the second dominant")
+    for k in range(2, 7):
+        thr([[((i + 1) % k, 1.0)] for i in range(k)], f"the directed {k}-cycle")
+    thr([[((i + 1) % 4, float(i + 1))] for i in range(4)], "the directed 4-cycle 1, 2, 3, 4")
+    thr([[(1, 1e6)], [(0, 1e-6)]], "the periodic pair 1e6, 1e-6 (a slow retry)")
+    thr([[(1, 1000.0)], [(2, 0.001)], [(0, 1.0)]], "a 3-cycle with a dominant row")
+    thr([[(2, 1.0), (3, 1.0)], [(2, 1.0), (3, 1.0)], [(0, 1.0), (1, 1.0)], [(0, 1.0), (1, 1.0)]], "K2,2")
+    thr(star(9, 0.5), "the star with 9 leaves at 0.5")
+    thr(ring(7, 0.3), "the ring of 7 at 0.3")
+    thr([[(1, 1.0)], [(2, 1.0)], [(0, 1.0), (3, 1.0)], []], "a 3-cycle with a tail")
+    thr([[(1, 1.0)], [(2, 1.0)], [(3, 1.0)], []], "a directed path (nilpotent)")
+    for _ in range(36):
+        n = rng.int(1, 12)
+        sym = rng.int(0, 2) == 0
+        adj = [[] for _ in range(n)]
+        for a in range(n):
+            for b in range(n):
+                if (b > a or not sym) and rng.int(0, 2) == 0:
+                    w = rng.choice([1.0, 0.5, 2.0, 0.0, rng.unit() * 3.0])
+                    adj[a].append((b, w))
+                    if sym and b != a:
+                        adj[b].append((a, w))
+        thr(adj, f"seeded {'symmetric' if sym else 'directed'} network of {n}")
 
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,

@@ -2535,6 +2535,18 @@ fn _par_contagion(fp, fl): i64 {
         _par_got_result(tq, vq, &e);
         return 1;
     }
+    if (_par_eq(fp, fl, "contagion_threshold") == 1) {
+        var ta: SngAdjacency;
+        if (_par_in_adj(0, &ta) < 0) {
+            sng_adjacency_drop(&ta);
+            return 0 - 1;
+        }
+        var tt, vt = sng_contagion_threshold(&ta, &e);
+        _par_got_result(tt, vt, &e);
+        sng_adjacency_drop(&ta);
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
     var n = 0;
     if (_par_eq(fp, fl, "emotional_convergence") == 1) {
         var at0 = _par_in_states(0, &n);

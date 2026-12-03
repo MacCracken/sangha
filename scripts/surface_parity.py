@@ -70,10 +70,7 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {
-    # contagion (M6 part 1 ported the types and the steps): the epidemic threshold in part 2.
-    "contagion::contagion_threshold": "M6 part 2",
-}
+WAITING = {}
 
 
 def snake(camel):

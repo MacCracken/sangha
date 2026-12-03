@@ -1121,6 +1121,122 @@ def c_mood(toks):
     return out
 
 
+# contagion_threshold (M6 part 2): 1/ρ, ρ the Perron root of the weighted adjacency matrix, the largest real root of its
+# characteristic polynomial (Faddeev-LeVerrier in rationals, scaled by the largest row sum, the root isolated by a Sturm
+# sequence to 2^-220 of that sum); a symmetric matrix past 16 agents by the Rayleigh quotient at 80 digits.
+
+def c_poly_rem(a, b):
+    """The remainder of a by b, coefficient lists low to high."""
+    a = list(a)
+    while len(a) >= len(b) and any(a):
+        if a[-1] == 0:
+            a.pop()
+            continue
+        q = a[-1] / b[-1]
+        shift = len(a) - len(b)
+        for k, c in enumerate(b):
+            a[shift + k] -= q * c
+        a.pop()
+    while a and a[-1] == 0:
+        a.pop()
+    return a
+
+
+def c_primitive(p):
+    """p scaled by a positive rational to coprime integers (the signs kept)."""
+    from math import gcd, lcm
+    den = 1
+    for c in p:
+        den = lcm(den, c.denominator)
+    ints = [int(c * den) for c in p]
+    g = 0
+    for c in ints:
+        g = gcd(g, c)
+    return [Fraction(c, g or 1) for c in ints]
+
+
+def c_sturm(p):
+    chain = [c_primitive(p), c_primitive([k * p[k] for k in range(1, len(p))])]
+    while len(chain[-1]) > 1:
+        r = c_poly_rem(chain[-2], chain[-1])
+        if not r:
+            break
+        chain.append(c_primitive([-c for c in r]))
+    return chain
+
+
+def c_changes(chain, x):
+    signs = []
+    for poly in chain:
+        acc = Fraction(0)
+        for c in reversed(poly):
+            acc = acc * x + c
+        if acc:
+            signs.append(acc > 0)
+    return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+
+
+def c_perron(matrix, top):
+    """The largest real root of det(xI − A): of A/top, in [0, 1], to 2^-220, times top (so relative to top)."""
+    n = len(matrix)
+    matrix = [[x / top for x in r] for r in matrix]
+    m = [[Fraction(0)] * n for _ in range(n)]
+    coeffs = [Fraction(0)] * (n + 1)
+    coeffs[n] = Fraction(1)
+    for k in range(1, n + 1):
+        am = [[sum((matrix[i][t] * m[t][j] for t in range(n)), Fraction(0)) for j in range(n)] for i in range(n)]
+        for i in range(n):
+            am[i][i] += coeffs[n - k + 1]
+        m = am
+        trace = sum((sum((matrix[i][t] * m[t][i] for t in range(n)), Fraction(0)) for i in range(n)), Fraction(0))
+        coeffs[n - k] = -trace / k
+    chain = c_sturm(coeffs)
+    nudge = Fraction(1, 2 ** 400)
+    lo, hi = Fraction(0), Fraction(1) + nudge
+    for _ in range(220):
+        mid = (lo + hi) / 2
+        if c_changes(chain, mid + nudge) - c_changes(chain, hi + nudge) >= 1:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2 * top
+
+
+def c_rayleigh(matrix):
+    """The largest eigenvalue of a symmetric matrix by power iteration's Rayleigh quotient at 80 digits."""
+    ctx = decimal.Context(prec=80)
+    n = len(matrix)
+    a = [[decimal.Decimal(x.numerator) / decimal.Decimal(x.denominator) for x in r] for r in matrix]
+    v = [decimal.Decimal(1)] * n
+    prev = decimal.Decimal(0)
+    for _ in range(20000):
+        w = [ctx.add(sum((a[i][j] * v[j] for j in range(n) if a[i][j]), decimal.Decimal(0)), 0) for i in range(n)]
+        lam = sum(v[i] * w[i] for i in range(n)) / sum(x * x for x in v)
+        norm = ctx.sqrt(sum(x * x for x in w))
+        v = [x / norm for x in w]
+        if abs(lam - prev) <= abs(lam) * decimal.Decimal(10) ** -70:
+            return Fraction(lam)
+        prev = lam
+    raise SystemExit("exact: the Rayleigh quotient did not settle")
+
+
+def c_threshold(toks):
+    adj = CToks(toks).adjacency()
+    n = len(adj)
+    matrix = [[Fraction(0)] * n for _ in range(n)]
+    for i, links in enumerate(adj):
+        for j, w in links:
+            matrix[i][j] += Fraction(w)
+    top = max(sum(r, Fraction(0)) for r in matrix)
+    if n <= 16:
+        rho = c_perron(matrix, top)
+    elif all(matrix[i][j] == matrix[j][i] for i in range(n) for j in range(i)):
+        with decimal.localcontext(decimal.Context(prec=80)):
+            rho = c_rayleigh(matrix)
+    else:
+        raise SystemExit("exact: contagion_threshold's directed networks past 16 agents have no model")
+    return [1 / rho]
+
 def c_doc(toks, k0, k1):
     return e_doc_fields(unquote(toks[0][2:]), [k0, k1])
 
@@ -1257,6 +1373,7 @@ def models(root):
     table["sis_endemic_equilibrium"] = ("1 − γ/β when β > γ, else 0, exact",
                                         lambda a: [1 - fr(t_f(a[1])) / fr(t_f(a[0])) if t_f(a[0]) > t_f(a[1])
                                                    else Fraction(0)])
+    table["contagion_threshold"] = ("1/ρ, ρ the Perron root (characteristic polynomial, Sturm; 2^-220)", c_threshold)
     table["mood_propagation"] = ("clamp(m + dt·Σw(m_j − m) − dt·decay·(m − ½), 0, 1), exact", c_mood)
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",

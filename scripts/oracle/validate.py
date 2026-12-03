@@ -2895,6 +2895,70 @@ def vq_doc(text, k0, k1, check):
         return ["E:Deserialize"]
 
 
+def vq_sim(text):
+    raise VFail(["E:SimulationFailed", s_tok(vq_text(text))])
+
+
+def vq_threshold(adj):
+    """contagion_threshold, written apart from gen.py: the row checks, then one iteration routine whose state is a pair
+    of lists swapped by index, the retry on A + sI."""
+    n = len(adj)
+    if not n:
+        vq_fail(vq_text("empty network"))
+    tops = []
+    for i, links in enumerate(adj):
+        acc = 0.0
+        for j, w in links:
+            vq_neighbour(j, n)
+            vo_at(w, "adjacency weight of agent", i, "validate_non_negative")
+            acc += w
+        tops.append(acc)
+    top = 0.0
+    for x in tops:
+        top = r_max(top, x)
+    if top == 0.0:
+        vq_sim("adjacency matrix has zero spectral radius")
+    if top in (math.inf, -math.inf):
+        vq_sim("adjacency row sums overflow")
+    unit = 1.0 / math.sqrt(float(n))
+    bufs = [[unit] * n, [0.0] * n]
+
+    def iterate(shift):
+        cur, prev = 0, 0.0
+        for _ in range(1000):
+            src, dst = bufs[cur], bufs[1 - cur]
+            for i in range(n):
+                part = -0.0
+                for j, w in adj[i]:
+                    part = part + w * src[j]
+                dst[i] = shift * src[i] + part
+            sq = -0.0
+            for x in dst:
+                sq = sq + x * x
+            norm = math.sqrt(sq)
+            if norm == 0.0:
+                vq_sim("adjacency matrix has zero spectral radius")
+            if not math.isfinite(norm):
+                vq_sim("power iteration overflowed")
+            for i in range(n):
+                dst[i] = dst[i] / norm
+            if abs(norm - prev) <= 1e-10 * norm:
+                return norm, cur
+            prev = norm
+            cur = 1 - cur
+        return None, cur
+    lam, cur = iterate(0.0)
+    if lam is None:
+        bufs[cur][:] = [unit] * n
+        bufs[0], bufs[1] = (bufs[cur], bufs[1 - cur]) if cur == 0 else (bufs[1], bufs[0])
+        shifted, _ = iterate(top)
+        if shifted is None:
+            vq_sim("power iteration did not converge after 1000 iterations")
+        lam = shifted - top
+    if lam <= 0.0:
+        vq_sim("adjacency matrix has zero spectral radius")
+    return 1.0 / lam
+
 def contagion_model(fn, ins):
     pairs = {"EmotionalState": (vq_state, "valence", "susceptibility"), "SisState": (vq_sis, "s", "i"),
              "HatfieldConfig": (vq_config, "mimicry_rate", "feedback_strength")}
@@ -2929,6 +2993,8 @@ def contagion_model(fn, ins):
         if fn == "emotional_convergence":
             states = c.states()
             return [f"i:{vq_converged(states, c.f())}"]
+        if fn == "contagion_threshold":
+            return [f_tok(vq_threshold(c.adjacency()))]
         return None
     except VFail as f:
         return f.toks

@@ -6,13 +6,13 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 416 ported; 9 at M6 part 2.
+**425 Rust tests:** 425 ported; none left.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
 | `src/coalition.rs` | 32 | 32 | 0 | — |
 | `src/collective.rs` | 45 | 45 | 0 | — |
-| `src/contagion.rs` | 46 | 37 | 0 | 9 (M6 part 2) |
+| `src/contagion.rs` | 46 | 46 | 0 | — |
 | `src/coordination.rs` | 60 | 60 | 0 | — |
 | `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 16 | 0 | — |
@@ -25,7 +25,7 @@
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 39 | 0 | — |
 | `tests/integration.rs` | 14 | 14 | 0 | — |
-| **Total** | **425** | **416** | **0** | |
+| **Total** | **425** | **425** | **0** | |
 
 ## Where each is ported
 
@@ -108,6 +108,15 @@
 | `src/collective.rs` `test_wisdom_single_estimate` | `tests/collective.tcyr` `test_wisdom_single_estimate` |
 | `src/collective.rs` `test_wisdom_trimmed_mean` | `tests/collective.tcyr` `test_wisdom_trimmed_mean` |
 | `src/collective.rs` `test_wisdom_trimmed_mean_small_input` | `tests/collective.tcyr` `test_wisdom_trimmed_mean_small_input` |
+| `src/contagion.rs` `test_contagion_threshold_complete_graph` | `tests/contagion.tcyr` `test_contagion_threshold_complete_graph` |
+| `src/contagion.rs` `test_contagion_threshold_directed_periodic` | `tests/contagion.tcyr` `test_contagion_threshold_directed_periodic` |
+| `src/contagion.rs` `test_contagion_threshold_disconnected` | `tests/contagion.tcyr` `test_contagion_threshold_disconnected` |
+| `src/contagion.rs` `test_contagion_threshold_empty_error` | `tests/contagion.tcyr` `test_contagion_threshold_empty_error` |
+| `src/contagion.rs` `test_contagion_threshold_known_spectra` | `tests/contagion.tcyr` `test_contagion_threshold_known_spectra` |
+| `src/contagion.rs` `test_contagion_threshold_negative_weight_error` | `tests/contagion.tcyr` `test_contagion_threshold_negative_weight_error` |
+| `src/contagion.rs` `test_contagion_threshold_oob_error` | `tests/contagion.tcyr` `test_contagion_threshold_oob_error` |
+| `src/contagion.rs` `test_contagion_threshold_scale_invariant_tolerance` | `tests/contagion.tcyr` `test_contagion_threshold_scale_invariant_tolerance` |
+| `src/contagion.rs` `test_contagion_threshold_zero_matrix_error` | `tests/contagion.tcyr` `test_contagion_threshold_zero_matrix_error` |
 | `src/contagion.rs` `test_emotional_convergence_false` | `tests/contagion.tcyr` `test_emotional_convergence_false` |
 | `src/contagion.rs` `test_emotional_convergence_invalid_epsilon` | `tests/contagion.tcyr` `test_emotional_convergence_invalid_epsilon` |
 | `src/contagion.rs` `test_emotional_convergence_single` | `tests/contagion.tcyr` `test_emotional_convergence_single` |

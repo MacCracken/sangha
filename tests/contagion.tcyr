@@ -1,8 +1,8 @@
-# contagion.tcyr — rust-old/src/contagion.rs's unit tests for what M6 part 1 ports (the emotional state, the SIS state,
-# the Hatfield config, the Hatfield and SIS steps, the endemic equilibrium, mood propagation and convergence) and
-# tests/integration.rs's Hatfield run, each naming the Rust test it carries; the threshold's tests port in part 2. Then
-# the port's own: the messages and their order, the caller buffer (too small, overlapping, partly written on a later
-# failure), null pointers, the JSON forms, and a soak.
+# contagion.tcyr — rust-old/src/contagion.rs's unit tests (the emotional state, the SIS state, the Hatfield config, the
+# Hatfield and SIS steps, the endemic equilibrium, mood propagation and convergence: M6 part 1; the epidemic threshold:
+# part 2) and tests/integration.rs's Hatfield run, each naming the Rust test it carries. Then the port's own: the
+# messages and their order, the caller buffer (too small, overlapping, partly written on a later failure), the
+# threshold's retry and its refusals, null pointers, the JSON forms, and a soak.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -684,6 +684,261 @@ fn test_hatfield_emotions_converge() {
     return 0;
 }
 
+# The threshold of the adjacency at a, asserting it is Ok.
+fn tc_thr(a: *SngAdjacency): f64 {
+    var t, v = sng_contagion_threshold(a);
+    return tc_f(t, v);
+}
+
+# K_n at weight w, built into a.
+fn tc_full(a: *SngAdjacency, n, w: f64): i64 {
+    tc_adj(a, n);
+    var i = 0;
+    while (i < n) {
+        var j = 0;
+        while (j < n) {
+            if (i != j) { tc_link(a, i, j, w); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_complete_graph
+fn test_contagion_threshold_complete_graph() {
+    test_group("contagion_threshold_complete_graph");
+    var a: SngAdjacency;
+    tc_full(&a, 4, 1.0);
+    var third: f64 = 1.0 / 3.0;
+    assert(tc_near(tc_thr(&a), third, 0.000001) == 1, "1/(n - 1)");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_empty_error
+fn test_contagion_threshold_empty_error() {
+    test_group("contagion_threshold_empty_error");
+    var a: SngAdjacency;
+    tc_adj(&a, 0);
+    var t, v = sng_contagion_threshold(&a);
+    assert(is_err_result(t) == 1, "empty");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_disconnected
+fn test_contagion_threshold_disconnected() {
+    test_group("contagion_threshold_disconnected");
+    var a: SngAdjacency;
+    tc_adj(&a, 3);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 1, 0, 1.0);
+    var t: f64 = tc_thr(&a);
+    assert(t > 0.0, "the connected component's radius");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_oob_error
+fn test_contagion_threshold_oob_error() {
+    test_group("contagion_threshold_oob_error");
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    tc_link(&a, 0, 5, 1.0);
+    var t, v = sng_contagion_threshold(&a);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "neighbour 5 of 1");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_known_spectra
+fn test_contagion_threshold_known_spectra() {
+    test_group("contagion_threshold_known_spectra");
+    var star: SngAdjacency;
+    tc_adj(&star, 5);
+    var leaf = 1;
+    while (leaf < 5) {
+        tc_link(&star, 0, leaf, 1.0);
+        tc_link(&star, leaf, 0, 1.0);
+        leaf = leaf + 1;
+    }
+    assert(tc_near(tc_thr(&star), 0.5, 0.00000001) == 1, "the 4-leaf star: λ = 2");
+    sng_adjacency_drop(&star);
+    var ring: SngAdjacency;
+    tc_adj(&ring, 6);
+    var i = 0;
+    while (i < 6) {
+        tc_link(&ring, i, (i + 1) % 6, 1.0);
+        tc_link(&ring, i, (i + 5) % 6, 1.0);
+        i = i + 1;
+    }
+    assert(tc_near(tc_thr(&ring), 0.5, 0.0000000001) == 1, "the 6-ring: λ = 2");
+    sng_adjacency_drop(&ring);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_scale_invariant_tolerance
+fn test_contagion_threshold_scale_invariant_tolerance() {
+    test_group("contagion_threshold_scale_invariant_tolerance");
+    var scales[24];
+    store64(&scales, 0x3D719799812DEA11);
+    store64(&scales + 8, 0x3FF0000000000000);
+    store64(&scales + 16, 0x41CDCD6500000000);
+    var ok = 1;
+    var k = 0;
+    while (k < 3) {
+        var scale: f64 = load64(&scales + k * 8);
+        var a: SngAdjacency;
+        tc_full(&a, 4, scale);
+        var t: f64 = tc_thr(&a);
+        var t3: f64 = t * 3.0;
+        var ts: f64 = t3 * scale;
+        if (tc_near(ts, 1.0, 0.00000001) == 0) { ok = 0; }
+        sng_adjacency_drop(&a);
+        k = k + 1;
+    }
+    assert(ok == 1, "1/(3·scale) at 1e-12, 1 and 1e9");
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_directed_periodic
+fn test_contagion_threshold_directed_periodic() {
+    test_group("contagion_threshold_directed_periodic");
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 1, 0, 0.25);
+    assert(tc_near(tc_thr(&a), 2.0, 0.000001) == 1, "[[0, 1], [0.25, 0]]: λ = 0.5, by the shifted retry");
+    sng_adjacency_drop(&a);
+    var cyc: SngAdjacency;
+    tc_adj(&cyc, 3);
+    tc_link(&cyc, 0, 1, 2.0);
+    tc_link(&cyc, 1, 2, 3.0);
+    tc_link(&cyc, 2, 0, 0.5);
+    # λ = 3^(1/3): 1/λ = 0.69336127435063470484…
+    assert(tc_near(tc_thr(&cyc), 0.6933612743506347, 0.000001) == 1, "the directed 3-cycle 2, 3, 0.5");
+    sng_adjacency_drop(&cyc);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_negative_weight_error
+fn test_contagion_threshold_negative_weight_error() {
+    test_group("contagion_threshold_negative_weight_error");
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, -1.0);
+    tc_link(&a, 1, 0, 1.0);
+    var t, v = sng_contagion_threshold(&a);
+    assert(is_err_result(t) == 1, "a negative weight");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_contagion_threshold_zero_matrix_error
+fn test_contagion_threshold_zero_matrix_error() {
+    test_group("contagion_threshold_zero_matrix_error");
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, 0.0);
+    tc_link(&a, 1, 0, 0.0);
+    var t, v = sng_contagion_threshold(&a);
+    assert(is_err_result(t) == 1, "the zero matrix");
+    sng_adjacency_drop(&a);
+    var dag: SngAdjacency;
+    tc_adj(&dag, 2);
+    tc_link(&dag, 0, 1, 1.0);
+    t, v = sng_contagion_threshold(&dag);
+    assert(is_err_result(t) == 1, "a nilpotent matrix");
+    sng_adjacency_drop(&dag);
+    return 0;
+}
+
+# The port's own: the threshold's messages in 1.1.0's order and kinds, the retry's refusal, a refused scratch.
+fn test_threshold_own() {
+    test_group("threshold_own");
+    var e: SngError;
+    var nan: f64 = 0x7FF8000000000000;
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 0, 7, nan);
+    tc_link(&a, 1, 0, -1.0);
+    var t, v = sng_contagion_threshold(&a, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "invalid network: neighbor index 7 out of bounds for 2 agents") == 1, "row 0's neighbour first");
+    sng_adjacency_drop(&a);
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, nan);
+    tc_link(&a, 1, 9, 1.0);
+    t, v = sng_contagion_threshold(&a, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: adjacency weight of agent[0] must be finite, got NaN") == 1,
+      "a weight before a later row's neighbour");
+    sng_adjacency_drop(&a);
+    tc_adj(&a, 1);
+    t, v = sng_contagion_threshold(&a, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_SIMULATION_FAILED &&
+      tc_msg(&e, "simulation failed: adjacency matrix has zero spectral radius") == 1, "one node, no links");
+    sng_adjacency_drop(&a);
+    var big: f64 = 1.0;
+    var k = 0;
+    while (k < 200) {
+        big = big * 10.0;
+        k = k + 1;
+    }
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, big);
+    tc_link(&a, 1, 0, big);
+    t, v = sng_contagion_threshold(&a, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "simulation failed: power iteration overflowed") == 1, "1e200 squared");
+    sng_adjacency_drop(&a);
+    var million: f64 = 1000000.0;
+    var micro: f64 = 0.000001;
+    tc_adj(&a, 2);
+    tc_link(&a, 0, 1, million);
+    tc_link(&a, 1, 0, micro);
+    t, v = sng_contagion_threshold(&a, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "simulation failed: power iteration did not converge after 1000 iterations") == 1,
+      "a periodic pair whose shifted retry converges too slowly");
+    sng_adjacency_drop(&a);
+    t, v = sng_contagion_threshold(0, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: sng_contagion_threshold needs an adjacency") == 1,
+      "a null adjacency");
+    tc_adj(&a, 1);
+    tc_link(&a, 0, 0, 2.0);
+    assert(tc_thr(&a) == 0.5, "one node with a self-loop of 2");
+    sng_adjacency_drop(&a);
+    var wide: SngAdjacency;
+    tc_adj(&wide, 70000);
+    var built = 0;
+    var i = 0;
+    while (i < 70000) {
+        built = built + sng_adjacency_push(&wide, i, (i + 1) % 70000, 1.0);
+        i = i + 1;
+    }
+    assert_eq(built, SNG_ERR_NONE, "a 70,000-agent ring");
+    var refused = 0;
+    var granted = 0;
+    var j = 0;
+    while (j < 3 && granted == 0) {
+        var live = _sng_alloc_live_blocks();
+        _sng_alloc_fail_after(j);
+        var tw, vw = sng_contagion_threshold(&wide, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (is_err_result(tw) == 1 && vw == SNG_ERR_OUT_OF_MEMORY && _sng_alloc_live_blocks() == live) {
+            refused = refused + 1;
+        }
+        if (is_ok(tw) == 1) { granted = 1; }
+        if (_sng_scratch_claimed() != 0) { refused = 0 - 9; }
+        j = j + 1;
+    }
+    assert(refused == 1 && granted == 1, "its 1.1 MB of vectors refused, nothing kept, then granted");
+    sng_adjacency_drop(&wide);
+    return 0;
+}
+
 # The port's own: the messages and their order, the caller buffer, null pointers.
 fn test_messages_and_buffers() {
     test_group("messages_and_buffers");
@@ -841,12 +1096,15 @@ fn test_json_and_soak() {
         var code = sng_sis_step(0.9, 0.1, 0.5, 0.2, 0.01, &sis);
         var t3, v3 = sng_sis_endemic_equilibrium(0.5, 0.2);
         var t4, v4 = sng_emotional_convergence(&nx, 100, 0.01);
+        var t5, v5 = sng_contagion_threshold(&a);
         store64(sb + 8, 0);
         code = code + sng_emotional_state_to_json(&nx, sb);
         code = code + sng_emotional_state_from_json(load64(sb), load64(sb + 8), &s);
-        var check = load64(&nx + 800) ^ load64(&mo + 400) ^ v3 ^ v4;
+        var check = load64(&nx + 800) ^ load64(&mo + 400) ^ v3 ^ v4 ^ v5;
         if (round <= 0) { first = check; }
-        if (is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) != 4 || code != 0 || check != first) { same = 0; }
+        if (is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) + is_ok(t5) != 5 || code != 0 || check != first) {
+            same = 0;
+        }
         round = round + 1;
     }
     assert(same == 1, "the same answers each round");
@@ -897,6 +1155,16 @@ fn main() {
     test_mood_propagation_non_finite_weight_error();
     test_sis_step_overflow_error();
     test_hatfield_emotions_converge();
+    test_contagion_threshold_complete_graph();
+    test_contagion_threshold_empty_error();
+    test_contagion_threshold_disconnected();
+    test_contagion_threshold_oob_error();
+    test_contagion_threshold_known_spectra();
+    test_contagion_threshold_scale_invariant_tolerance();
+    test_contagion_threshold_directed_periodic();
+    test_contagion_threshold_negative_weight_error();
+    test_contagion_threshold_zero_matrix_error();
+    test_threshold_own();
     test_messages_and_buffers();
     test_json_and_soak();
     return assert_summary();

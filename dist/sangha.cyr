@@ -11794,7 +11794,7 @@ fn sng_trust_propagation(net: *SngTrustNetwork, source, target, max_hops, decay:
 # contagion.cyr — sangha 1.1.0's src/contagion.rs: emotional and behavioral contagion. M6 part 1 ports the types and
 # the steps: `EmotionalState`, `SisState` and `HatfieldConfig` (validated, each with its validating serde JSON), the
 # Hatfield step, the SIS step and its endemic equilibrium, mood propagation and emotional convergence; part 2 the
-# epidemic threshold (power iteration).
+# epidemic threshold, 1.1.0's power iteration with its shifted retry.
 #
 # 1.1.0's adjacency `&[Vec<(usize, f64)>]` is an SngAdjacency: a network's (`sng_network_edges`) or one built with
 # `sng_adjacency_*`, a neighbour a usize's bits. A slice of states is n SngEmotionalStates, 16 bytes each, and a step's
@@ -12347,4 +12347,173 @@ fn sng_emotional_convergence(states, n, epsilon: f64, err: *SngError = 0): Resul
         p = p + 16;
     }
     return Ok(1);
+}
+
+# ── contagion_threshold (M6 part 2) ─────────────────────────────────────────────────────
+# 1.1.0's power iteration, transcribed: up to 1,000 steps on A + shift·I from the unit vector, each row's Σ weight·v_j
+# and Σ w_i² folded from −0 (`.sum::<f64>()`), convergence at |norm − λ| ≤ 10⁻¹⁰·norm; then, for a periodic matrix whose
+# estimate never settles, the same on A + sI, s the largest row sum (Perron-Frobenius). The two n-vectors are one pool
+# block, and 1.1.0's `mem::swap(v, w)` swaps their pointers.
+
+# 1.1.0's `power_iteration(adjacency, shift, v, w)` on the n f64s whose addresses are in the words at vp and wp (swapped
+# there as it goes). SNG_ERR_NONE with *done 1 and the converged norm at *lambda, or *done 0 after 1,000 steps;
+# SimulationFailed for a zero norm (`adjacency matrix has zero spectral radius`, a nilpotent matrix) or one that is not
+# finite (`power iteration overflowed`). The caller has checked every neighbour.
+#must_use
+fn _sng_power_iteration(adj: *SngAdjacency, shift: f64, vp, wp, lambda_out, done, err: *SngError = 0): i64 {
+    var n = adj.n;
+    var v = load64(vp);
+    var w = load64(wp);
+    var lambda: f64 = 0.0;
+    var it = 0;
+    while (it < _SNG_POWER_ITERATION_MAX_ITER) {
+        # w = (A + shift·I)·v, row by row; Σ w_i² folds in the same index order as each w_i is made.
+        var rec = adj.table;
+        var squares: f64 = -0.0;
+        var vk = v;
+        var wk = w;
+        var w_end = w + n * 8;
+        while (wk < w_end) {
+            var sum: f64 = -0.0;
+            var q = load64(rec);
+            var q_end = q + load64(rec + 8) * 16;
+            while (q < q_end) {
+                var weight: f64 = load64(q + 8);
+                var vj: f64 = load64(v + load64(q) * 8);
+                var t: f64 = weight * vj;
+                sum = sum + t;
+                q = q + 16;
+            }
+            var vi: f64 = load64(vk);
+            var sv: f64 = shift * vi;
+            var wi: f64 = sv + sum;
+            store64(wk, load64(&wi));
+            var xx: f64 = wi * wi;
+            squares = squares + xx;
+            rec = rec + 24;
+            vk = vk + 8;
+            wk = wk + 8;
+        }
+        var norm: f64 = _sng_sqrt(squares);
+        if (norm == 0.0) {
+            store64(vp, v);
+            store64(wp, w);
+            return _sng_fail_text(err, SNG_ERR_SIMULATION_FAILED, "adjacency matrix has zero spectral radius");
+        }
+        if (!(norm - norm == 0.0)) {
+            store64(vp, v);
+            store64(wp, w);
+            return _sng_fail_text(err, SNG_ERR_SIMULATION_FAILED, "power iteration overflowed");
+        }
+        var yk = w;
+        while (yk < w_end) {
+            var y: f64 = load64(yk);
+            var yn: f64 = y / norm;
+            store64(yk, load64(&yn));
+            yk = yk + 8;
+        }
+        var diff: f64 = norm - lambda;
+        var ad: f64 = f64_abs(diff);
+        var tol: f64 = _SNG_POWER_ITERATION_TOL * norm;
+        if (ad <= tol) {
+            store64(vp, v);
+            store64(wp, w);
+            store64(lambda_out, load64(&norm));
+            store64(done, 1);
+            return SNG_ERR_NONE;
+        }
+        lambda = norm;
+        var swap = v;
+        v = w;
+        w = swap;
+        it = it + 1;
+    }
+    store64(vp, v);
+    store64(wp, w);
+    store64(done, 0);
+    return SNG_ERR_NONE;
+}
+
+# `contagion_threshold(adjacency)`: 1/λ_max, λ_max the spectral radius of the non-negative weighted adjacency matrix,
+# by 1.1.0's power iteration (a shifted retry for a periodic matrix). Ok(its bits), or Err, in 1.1.0's order:
+# ComputationError `empty network`; each row in turn, its neighbours InvalidNetwork (`neighbor index {} out of bounds
+# for {} agents`, unsigned) and its weights ComputationError (`adjacency weight of agent[{i}]` negative or not
+# finite); SimulationFailed for a zero largest row sum or a zero spectral radius (`adjacency matrix has zero spectral
+# radius`), row sums that overflow, an iteration that overflows, or `power iteration did not converge after 1000
+# iterations`; SNG_ERR_OUT_OF_MEMORY when its two n-vectors (pool scratch) can't be had; ComputationError for a null
+# adjacency.
+#must_use
+fn sng_contagion_threshold(adjacency: *SngAdjacency, err: *SngError = 0): Result {
+    if (adjacency == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_contagion_threshold needs an adjacency"));
+    }
+    var n = adjacency.n;
+    if (n == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "empty network")); }
+    var max_row: f64 = 0.0;
+    var rec = adjacency.table;
+    var i = 0;
+    while (i < n) {
+        var row: f64 = 0.0;
+        var q = load64(rec);
+        var q_end = q + load64(rec + 8) * 16;
+        while (q < q_end) {
+            var j = load64(q);
+            if (j < 0 || j >= n) {
+                return Err(_sng_fail_ufmt(err, SNG_ERR_INVALID_NETWORK, "neighbor index {} out of bounds for {} agents",
+                    j, n));
+            }
+            var w: f64 = load64(q + 8);
+            if (!(w >= 0.0 && w < _SNG_F64_INF)) {
+                return Err(_sng_validate_non_negative_at(w, "adjacency weight of agent", i, err));
+            }
+            row = row + w;
+            q = q + 16;
+        }
+        max_row = _sng_max(max_row, row);
+        rec = rec + 24;
+        i = i + 1;
+    }
+    if (max_row == 0.0) {
+        return Err(_sng_fail_text(err, SNG_ERR_SIMULATION_FAILED, "adjacency matrix has zero spectral radius"));
+    }
+    if (!(max_row - max_row == 0.0)) {
+        return Err(_sng_fail_text(err, SNG_ERR_SIMULATION_FAILED, "adjacency row sums overflow"));
+    }
+    var p, slot = _sng_scratch_take(_sng_sz_mul(n, 16));
+    if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
+    var v = p;
+    var w2 = p + n * 8;
+    var nf: f64 = f64_from(n);
+    var root: f64 = _sng_sqrt(nf);
+    var unit: f64 = 1.0 / root;
+    var k = 0;
+    while (k < n) {
+        store64(v + k * 8, load64(&unit));
+        k = k + 1;
+    }
+    var lambda: f64 = 0.0;
+    var done = 0;
+    var c = _sng_power_iteration(adjacency, 0.0, &v, &w2, &lambda, &done, err);
+    if (c == SNG_ERR_NONE && done == 0) {
+        # A periodic matrix: shift so the Perron root strictly dominates.
+        k = 0;
+        while (k < n) {
+            store64(v + k * 8, load64(&unit));
+            k = k + 1;
+        }
+        var shifted: f64 = 0.0;
+        c = _sng_power_iteration(adjacency, max_row, &v, &w2, &shifted, &done, err);
+        if (c == SNG_ERR_NONE && done == 0) {
+            c = _sng_fail_text(err, SNG_ERR_SIMULATION_FAILED,
+              "power iteration did not converge after 1000 iterations");
+        }
+        lambda = shifted - max_row;
+    }
+    _sng_scratch_give(p, slot);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (lambda <= 0.0) {
+        return Err(_sng_fail_text(err, SNG_ERR_SIMULATION_FAILED, "adjacency matrix has zero spectral radius"));
+    }
+    var r: f64 = 1.0 / lambda;
+    return Ok(load64(&r));
 }

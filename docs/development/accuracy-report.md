@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**116 functions, 43,840 rows, 171,954 float outputs; 145,569 correctly rounded, 26,385 not.**
+**117 functions, 43,897 rows, 172,011 float outputs; 145,589 correctly rounded, 26,422 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -133,13 +133,14 @@ validate.py checks each of them against the Rust text.
 | `contagion` | `sis_step` | B | one Euler step, clamped at 0, S + I scaled to 1, exact | 111 | 222 | 185 | 0 | 5.640 | contagion.tsv:500 [1] |
 | `contagion` | `sis_endemic_equilibrium` | B | 1 − γ/β when β > γ, else 0, exact | 51 | 51 | 46 | 0 | 6.719 | contagion.tsv:616 |
 | `contagion` | `mood_propagation` | B | clamp(m + dt·Σw(m_j − m) − dt·decay·(m − ½), 0, 1), exact | 49 | 377 | 343 | 0 | 17.053 | contagion.tsv:675 [5] |
+| `contagion` | `contagion_threshold` | B | 1/ρ, ρ the Perron root (characteristic polynomial, Sturm; 2^-220) | 57 | 57 | 20 | 0 | 2.941e+09 | contagion.tsv:834 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-26,353 outputs, the 40 farthest first.
+26,390 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
@@ -174,12 +175,12 @@ golden value unless it is listed below with distance ∞.
 | 1.801e+15 | opinion.tsv:564 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.25) -> 0.1, 0.9 |
 | 1.801e+15 | opinion.tsv:565 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.25) -> 0.9, 0.1 |
 | 3.603e+14 | contagion.tsv:338 [0] | hatfield_contagion_step(2 agents, 2 links, (0.5, 0.5), 0.1) -> [2], 0.24000000000000002... |
-| 5.858e+05 | collective.tsv:1620 | jury_theorem(0.5000000000000001, 5000) -> 0.49435838628478573 |
-| 9.192e+04 | collective.tsv:1623 | jury_theorem(0.51, 2001) -> 0.8145669094575622 |
-| 3.005e+04 | collective.tsv:1387 | jury_theorem(0.6, 1000) -> 0.9999999999018562 |
-| 2.929e+04 | collective.tsv:1388 | jury_theorem(0.6, 1001) -> 0.9999999999224543 |
-| 2.363e+04 | collective.tsv:1622 | jury_theorem(0.999, 5000) -> 0.9999999999973764 |
-| 2.277e+04 | collective.tsv:1254 | jury_theorem(0.5000000000000001, 500) -> 0.4821676772245917 |
-| 2.216e+04 | collective.tsv:1353 | jury_theorem(0.55, 500) -> 0.9860275353483025 |
-| 2.077e+04 | collective.tsv:1386 | jury_theorem(0.6, 500) -> 0.9999961839538974 |
-| 1.518e+04 | collective.tsv:1320 | jury_theorem(0.51, 500) -> 0.6564399889615888 |
+| 2.941e+09 | contagion.tsv:834 | contagion_threshold(seeded directed network of 9) -> 0.27478649640420405 |
+| 3.043e+08 | contagion.tsv:802 | contagion_threshold(the directed 4-cycle 1, 2, 3, 4) -> 0.4518009849133955 |
+| 4.876e+07 | contagion.tsv:827 | contagion_threshold(seeded directed network of 7) -> 0.5407418789739934 |
+| 1.411e+07 | contagion.tsv:837 | contagion_threshold(seeded directed network of 6) -> 0.47213595421646337 |
+| 8.657e+06 | contagion.tsv:819 | contagion_threshold(seeded directed network of 7) -> 0.515143659190776 |
+| 7.035e+06 | contagion.tsv:824 | contagion_threshold(seeded directed network of 5) -> 0.44685345676150984 |
+| 6.991e+06 | contagion.tsv:844 | contagion_threshold(seeded symmetric network of 12) -> 0.24557155769229988 |
+| 4.584e+06 | contagion.tsv:841 | contagion_threshold(seeded directed network of 10) -> 0.45490175101520836 |
+| 4.439e+06 | contagion.tsv:817 | contagion_threshold(seeded symmetric network of 6) -> 0.31062326604365254 |

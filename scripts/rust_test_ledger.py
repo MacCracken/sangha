@@ -35,18 +35,7 @@ MILESTONE = {
     "contagion": "M6",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
-WAITING = {
-    # contagion (M6 part 1 ported the types and the steps): the epidemic threshold's tests in part 2.
-    ("src/contagion.rs", "test_contagion_threshold_complete_graph"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_empty_error"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_disconnected"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_oob_error"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_known_spectra"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_scale_invariant_tolerance"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_directed_periodic"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_negative_weight_error"): "M6 part 2",
-    ("src/contagion.rs", "test_contagion_threshold_zero_matrix_error"): "M6 part 2",
-}
+WAITING = {}
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
 

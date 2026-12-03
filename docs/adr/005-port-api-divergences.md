@@ -373,3 +373,11 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   vector. An out overlapping the input is refused (ADR-008: an output is never its own input).
 - **Row 4.** `EmotionalState`, `SisState` and `HatfieldConfig` hold no vector: plain structs in the caller's storage,
   filled by validated constructors, compared field by field. A slice of states is n `SngEmotionalState`s.
+
+**Amended 2026-12-03 (M6 part 2): the epidemic threshold.**
+- **Row 6.** `contagion_threshold`'s two n-vectors (1.1.0's `vec!`s, which panic when allocation fails) are one pool
+  claim of 2n words. Where the claim can't be had, the port returns `SNG_ERR_OUT_OF_MEMORY`. 1.1.0's `mem::swap(v,
+  w)` swaps their pointers.
+- **Kinds.** The refusals keep 1.1.0's variants: `empty network` and a weight are ComputationError, a neighbour out of
+  range InvalidNetwork, and the iteration's failures (a zero spectral radius, row sums or an iteration that overflow,
+  no convergence after 1,000 steps) SimulationFailed.
