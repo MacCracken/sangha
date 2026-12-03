@@ -66,8 +66,9 @@ all"); ADR-004 records them.
 | M5b part 1 — trust: the types and the scalar models | ✅ `src/trust.cyr`: `SngTrustRelation` (validated, its validating JSON), `SngTrustNetwork` (the network's layout, directed: `_new`, `_add_trust` setting an existing relation in place, `_get_trust` with a found flag, `_validate`, `_relations`, `_drop`, `_clone`, `_eq`, its validating JSON), `SngReputationScore` (JSON), `sng_trust_decay` (class C, its correctly rounded `exp`), `sng_betrayal_impact`, `sng_reputation_aggregate` (a stepped walk, 750 → 540 ns) (ADR-005, ADR-007 amended); the adjacency's JSON writer and reader to `src/adjacency.cyr`, shared with the network. Golden `trust` 1,131 rows (A, B, C gated at 0 ulp; both models), ok on four targets, 4 accepted (row 5). 27 of trust.rs's tests (`tests/trust.tcyr`, 139 assertions). Findings: `trust_decay` 49.8 ulp from its rounded exponent, `betrayal_impact` 6.1 ulp from its cancellation, `reputation_aggregate` 0 for an edited network holding a NaN level (roadmap). M5b split in two: `trust_propagation` is part 2 |
 | M5b part 2 — trust: propagation | ✅ `sng_trust_propagation`: 1.1.0's layered signed search, transcribed: the (max, min) per node per layer, its checks in order, an out-of-range target refused when reached; one pool block of 10n words, `touched` listing a node once per layer (1.1.0's repeats after NaN-only visits change nothing; ADR-005, ADR-008 amended). Golden `trust` +336 rows (B; both models, 256 also against a brute-force walk maximum), ok on four targets; within 1.6 ulp of the exact best walk. trust.rs's last 12 tests and the integration test (`tests/trust.tcyr`, 4,510 assertions). A lazy setup measured and declined (−6 % on the chain, +2 % on the signed network) |
 | **M5b — Trust** | ✅ **done 2026-12-03**: trust.rs whole, its 39 tests and its integration test; 1,467 golden rows; four twins, 3.5–8.6× Rust |
-| **M5 — Coalitions & trust** | ✅ **done 2026-12-03** (its milestone-end review next): coalition.rs and trust.rs whole, their 71 tests and 2 integration tests; 3,099 golden rows; six twins, 3.0–8.9× Rust |
-| M5's review–M7 | ⏳ next: M5's milestone-end review, then M6 (contagion) |
+| **M5 — Coalitions & trust** | ✅ **done 2026-12-03**: coalition.rs and trust.rs whole, their 71 tests and 2 integration tests; 3,099 golden rows; six twins, 3.0–8.2× Rust at its review |
+| M5's milestone-end review | ✅ an independent read of coalition.cyr and trust.cyr against 1.1.0 found no parity bug and one hazard: a clone, merge or split into its own input emptied or leaked it. Every clone, merge and split now refuses `out == input` (ADR-008 amended; collective's and coordination's clones too), with tests; three doc comments corrected. The core check takes its masks in pairs (18.3 → 14.1 µs interleaved, the same additions in 1.1.0's order); the same pairing in the Shapley walk (−5 %) declined. The six twins together at load 4.2–4.5: 3.0–8.2× Rust |
+| M6–M7 | ⏳ next: M6 (contagion) |
 
 ## Source
 
@@ -117,9 +118,9 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   4.6×, `wisdom_median_1001` 4.9×, `wisdom_trimmed_mean_1001` 7.9×, `jury_theorem_101` 3.3× with its log-factorial
   table; `public_goods_100` 4.5×, `auction_100` 2.9×, `tragedy_100` 2.0×,
   `folk_theorem` 2.2×, `repeated_discount` 15× and `repeated_discount_near_one` 9.7× with their correctly rounded
-  `powi`, `ln_1p` and `exp_m1`; M5a part 1 at load 4: `shapley_value_10p` 3.0×, `is_core_stable_10p` 8.9×; M5b part 1 at load 5: `reputation_aggregate_100` 5.2×,
-  `trust_decay` 8.6× with its correctly rounded `exp`; M5b part 2 at load 4: `propagation_100_chain` 3.5×,
-  `propagation_signed_50` 4.9×) and
+  `powi`, `ln_1p` and `exp_m1`; M5a part 1 at load 4: M5's six at its review, load 4.2–4.5: `shapley_value_10p` 3.0×, `is_core_stable_10p` 6.7× with its paired masks,
+  `reputation_aggregate_100` 4.9×, `trust_decay` 8.2× with its correctly rounded `exp`, `propagation_100_chain` 3.5×,
+  `propagation_signed_50` 4.8×) and
   28 Cyrius-only benchmarks (the 20-player Shapley value from M5a part 1, (the IPD from M2b part 2; a network built, written and read as JSON, and
   its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as

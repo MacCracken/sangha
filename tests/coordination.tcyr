@@ -1095,6 +1095,10 @@ fn test_buffers_and_edges() {
     assert_eq(sng_public_goods_outcome_new(&o, &pay, 2, 3.0), SNG_ERR_NONE, "made");
     var cl: SngPublicGoodsOutcome;
     assert_eq(sng_public_goods_outcome_clone(&cl, &o), SNG_ERR_NONE, "cloned");
+    var live = _sng_alloc_live_blocks();
+    assert(sng_public_goods_outcome_clone(&o, &o, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_public_goods_outcome_clone needs two distinct outcomes") == 1 &&
+      o.count == 2 && _sng_alloc_live_blocks() == live, "into itself: refused, intact (M5's review)");
     assert_eq(sng_public_goods_outcome_eq(&cl, &o), 0, "a NaN payoff equals nothing");
     store64(cl.payoffs + 8, 0);
     store64(o.payoffs + 8, 0x8000000000000000);

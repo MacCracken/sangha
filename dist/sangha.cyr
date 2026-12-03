@@ -8639,11 +8639,13 @@ fn sng_ranked_ballot_eq(a: *SngRankedBallot, b: *SngRankedBallot): i64 {
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of b (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null ballot.
+# `Clone` (derived): fills out with a copy of b (out overwritten, not dropped, and not b). SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = b.
 #must_use
 fn sng_ranked_ballot_clone(out: *SngRankedBallot, b: *SngRankedBallot, err: *SngError = 0): i64 {
-    if (b == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_clone needs a ballot"); }
+    if (out == 0 || b == 0 || out == b) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_clone needs two distinct ballots");
+    }
     return sng_ranked_ballot_new(out, b.ranking, b.len, err);
 }
 
@@ -8762,11 +8764,13 @@ fn sng_vote_result_eq(a: *SngVoteResult, b: *SngVoteResult): i64 {
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of r (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null result.
+# `Clone` (derived): fills out with a copy of r (out overwritten, not dropped, and not r). SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = r.
 #must_use
 fn sng_vote_result_clone(out: *SngVoteResult, r: *SngVoteResult, err: *SngError = 0): i64 {
-    if (r == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_clone needs a result"); }
+    if (out == 0 || r == 0 || out == r) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_clone needs two distinct results");
+    }
     return sng_vote_result_new(out, r.winner, r.scores, r.count, err);
 }
 
@@ -9532,12 +9536,13 @@ fn sng_public_goods_outcome_eq(a: *SngPublicGoodsOutcome, b: *SngPublicGoodsOutc
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of o. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null argument.
+# `Clone` (derived): fills out with a copy of o (out overwritten, not dropped, and not o). SNG_ERR_NONE, or (out
+# empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = o.
 #must_use
 fn sng_public_goods_outcome_clone(out: *SngPublicGoodsOutcome, o: *SngPublicGoodsOutcome, err: *SngError = 0): i64 {
-    if (o == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_outcome_clone needs an outcome");
+    if (out == 0 || o == 0 || out == o) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_outcome_clone needs two distinct outcomes");
     }
     return sng_public_goods_outcome_new(out, o.payoffs, o.count, o.total_contribution, err);
 }
@@ -10303,7 +10308,8 @@ fn sng_coalition_game_new(out: *SngCoalitionGame, player_count, values, count, e
 }
 
 # `CoalitionGame::validate()`: the constructor's checks on a game whose fields may have been edited. SNG_ERR_NONE, or
-# SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null game included).
+# SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null game included). It reads the count values at the
+# values pointer: a pointer edited to null or to too small a block is not caught (no record's pointers are).
 #must_use
 fn sng_coalition_game_validate(game: *SngCoalitionGame, err: *SngError = 0): i64 {
     if (game == 0) {
@@ -10343,12 +10349,13 @@ fn sng_coalition_game_eq(a: *SngCoalitionGame, b: *SngCoalitionGame): i64 {
     return _sng_coal_same(a.values, b.values, a.count);
 }
 
-# `Clone` (derived): fills out with a copy of g, as it stands (an edited game is copied, not checked). SNG_ERR_NONE,
-# or (out empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument.
+# `Clone` (derived): fills out with a copy of g, as it stands (an edited game is copied, not checked). out is
+# overwritten, not dropped, and must not be g. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument or out = g.
 #must_use
 fn sng_coalition_game_clone(out: *SngCoalitionGame, g: *SngCoalitionGame, err: *SngError = 0): i64 {
-    if (out == 0 || g == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_clone needs two games");
+    if (out == 0 || g == 0 || out == g) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_clone needs two distinct games");
     }
     out.player_count = 0;
     out.values = 0;
@@ -10508,11 +10515,13 @@ fn sng_shapley_values_eq(a: *SngShapleyValues, b: *SngShapleyValues): i64 {
     return _sng_coal_same(a.values, b.values, a.count);
 }
 
-# `Clone` (derived): fills out with a copy of s. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null argument.
+# `Clone` (derived): fills out with a copy of s (out overwritten, not dropped, and not s). SNG_ERR_NONE, or (out empty)
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument, out = s or an edited negative count.
 #must_use
 fn sng_shapley_values_clone(out: *SngShapleyValues, s: *SngShapleyValues, err: *SngError = 0): i64 {
-    if (s == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shapley_values_clone needs a result"); }
+    if (out == 0 || s == 0 || out == s) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shapley_values_clone needs two distinct results");
+    }
     return sng_shapley_values_new(out, s.values, s.count, err);
 }
 
@@ -10688,8 +10697,8 @@ fn sng_shapley_value(game: *SngCoalitionGame, out: *SngShapleyValues, err: *SngE
 }
 
 # `coalition_value(game, members)`: v of the coalition of the n players at members (a repeated index counts once).
-# Ok(its bits), or Err(ComputationError): the game's shape check (a null game too), a malformed slice, then the first
-# member out of range, `player index {} out of bounds for {} players` (both usizes).
+# Ok(its bits), or Err(ComputationError): a null game, a malformed slice, the game's shape check, then the first member
+# out of range, `player index {} out of bounds for {} players` (both usizes).
 #must_use
 fn sng_coalition_value(game: *SngCoalitionGame, members, n, err: *SngError = 0): Result {
     if (game == 0) {
@@ -10714,8 +10723,8 @@ fn sng_coalition_value(game: *SngCoalitionGame, members, n, err: *SngError = 0):
 
 # `is_core_stable(game, allocation)`: Ok(SNG_STABILITY_STATUS_STABLE) when the n f64s at allocation are in the core:
 # Σ aᵢ within the tolerance of v(N), and every coalition's Σ_{i∈S} aᵢ at least v(S) − tolerance, the tolerance
-# 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|); else Ok(SNG_STABILITY_STATUS_UNSTABLE). Err(ComputationError), in 1.1.0's order: the
-# game's shape check (a null game too), a malformed slice, `allocation length {} != player_count {}`, the first
+# 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|); else Ok(SNG_STABILITY_STATUS_UNSTABLE). Err(ComputationError): a null game, a
+# malformed slice, then in 1.1.0's order the game's shape check, `allocation length {} != player_count {}`, the first
 # allocation that is not finite, `allocation magnitudes overflow when summed`; SNG_ERR_OUT_OF_MEMORY when the 2ⁿ
 # coalition sums (pool scratch) can't be had.
 #must_use
@@ -10769,27 +10778,47 @@ fn sng_is_core_stable(game: *SngCoalitionGame, allocation, n, err: *SngError = 0
     if (sums == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
     store64(sums, 0);
     var status = SNG_STABILITY_STATUS_STABLE;
-    var mask = 1;
-    var vp = game.values + 8;
-    var sp = sums + 8;
-    while (mask <= grand_mask && status == SNG_STABILITY_STATUS_STABLE) {
-        # The lowest member, `trailing_zeros` by a scan: half the masks are odd, so it averages one step.
-        var lowest = 0;
-        var mm = mask;
-        while ((mm & 1) == 0) {
-            mm = mm >> 1;
-            lowest = lowest + 1;
+    if (grand_mask > 0) {
+        # The masks in pairs. An odd mask's lowest member is player 0 and its base the even mask before it, whose sum
+        # is still in hand (+0 for mask 1, as sums[0]); an even mask's lowest member is found by a scan from bit 1.
+        # The same additions as 1.1.0's, in its order.
+        var a0: f64 = load64(allocation);
+        var prev: f64 = 0.0;
+        var mask = 1;
+        var vp = game.values + 8;
+        var sp = sums + 8;
+        while (mask <= grand_mask) {
+            var sum: f64 = prev + a0;
+            store64(sp, load64(&sum));
+            var vm: f64 = load64(vp);
+            var floor: f64 = vm - tolerance;
+            if (sum < floor) {
+                status = SNG_STABILITY_STATUS_UNSTABLE;
+                mask = grand_mask;
+            } elif (mask < grand_mask) {
+                var em = mask + 1;
+                var lowest = 1;
+                var mm = em >> 1;
+                while ((mm & 1) == 0) {
+                    mm = mm >> 1;
+                    lowest = lowest + 1;
+                }
+                var base: f64 = load64(sums + (em & (em - 1)) * 8);
+                var al: f64 = load64(allocation + lowest * 8);
+                var s2: f64 = base + al;
+                store64(sp + 8, load64(&s2));
+                var vm2: f64 = load64(vp + 8);
+                var floor2: f64 = vm2 - tolerance;
+                if (s2 < floor2) {
+                    status = SNG_STABILITY_STATUS_UNSTABLE;
+                    mask = grand_mask;
+                }
+                prev = s2;
+            }
+            mask = mask + 2;
+            vp = vp + 16;
+            sp = sp + 16;
         }
-        var base: f64 = load64(sums + (mask & (mask - 1)) * 8);
-        var al: f64 = load64(allocation + lowest * 8);
-        var sum: f64 = base + al;
-        store64(sp, load64(&sum));
-        var vm: f64 = load64(vp);
-        var floor: f64 = vm - tolerance;
-        if (sum < floor) { status = SNG_STABILITY_STATUS_UNSTABLE; }
-        mask = mask + 1;
-        vp = vp + 8;
-        sp = sp + 8;
     }
     _sng_scratch_give(sums, slot);
     return Ok(status);
@@ -10914,12 +10943,13 @@ fn sng_coalition_structure_eq(a: *SngCoalitionStructure, b: *SngCoalitionStructu
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of s. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null argument.
+# `Clone` (derived): fills out with a copy of s. out is overwritten, not dropped, and must not be s. SNG_ERR_NONE, or
+# (out empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument or out = s.
 #must_use
 fn sng_coalition_structure_clone(out: *SngCoalitionStructure, s: *SngCoalitionStructure, err: *SngError = 0): i64 {
-    if (out == 0 || s == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_structure_clone needs two structures");
+    if (out == 0 || s == 0 || out == s) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_coalition_structure_clone needs two distinct structures");
     }
     out.block = 0;
     out.count = 0;
@@ -11028,11 +11058,12 @@ fn sng_coalition_structure_from_json(text, n, out: *SngCoalitionStructure, err: 
 # `merge_coalitions(structure, i, j)`: a new structure, coalition min(i, j) extended by coalition max(i, j)'s members,
 # which is removed (the others keep their order). Fills out (drop it). SNG_ERR_NONE, or (out empty)
 # ComputationError, in 1.1.0's order: `coalition index out of bounds` (i or j, as usizes), `cannot merge a coalition
-# with itself`; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null structure or out.
+# with itself`; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null structure or out, or
+# out = s: 1.1.0's `s = merge_coalitions(&s, i, j)` is a merge into a second structure, then a drop of s.
 #must_use
 fn sng_merge_coalitions(s: *SngCoalitionStructure, i, j, out: *SngCoalitionStructure, err: *SngError = 0): i64 {
-    if (s == 0 || out == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_merge_coalitions needs two structures");
+    if (s == 0 || out == 0 || out == s) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_merge_coalitions needs two distinct structures");
     }
     out.block = 0;
     out.count = 0;
@@ -11080,12 +11111,13 @@ fn sng_merge_coalitions(s: *SngCoalitionStructure, i, j, out: *SngCoalitionStruc
 # `split_coalition(structure, coalition_idx, split_point)`: a new structure, coalition coalition_idx keeping its first
 # split_point members and the rest appended as a new last coalition. Fills out (drop it). SNG_ERR_NONE, or (out empty)
 # ComputationError, in 1.1.0's order: `coalition index out of bounds`, `split_point must be in (0, coalition.len())`
-# (both usizes); SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null structure or out.
+# (both usizes); SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null structure or out, or
+# out = s.
 #must_use
 fn sng_split_coalition(s: *SngCoalitionStructure, coalition_idx, split_point, out: *SngCoalitionStructure,
   err: *SngError = 0): i64 {
-    if (s == 0 || out == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_split_coalition needs two structures");
+    if (s == 0 || out == 0 || out == s) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_split_coalition needs two distinct structures");
     }
     out.block = 0;
     out.count = 0;

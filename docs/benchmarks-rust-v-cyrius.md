@@ -104,6 +104,17 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
     - `propagation_signed_50` visits about 280 relations over its 4 layers, about 20 ns each against Rust's 4.
     - A lazy setup (a state word per node, so the slots are written at first visit and only n words are filled up
       front) measured −6 % on the chain and +2 % on the signed network, interleaved at load 4.5. It was declined.
+  - ※ The M5 twins, all six together at M5's milestone-end review (2026-12-03): the lowest of three pinned runs at load
+    4.2–4.5, all three within 1 %.
+    - The core check now takes its masks in pairs. An odd mask's lowest member is player 0 and its base the even
+      mask just summed, so half the masks need neither the scan nor a load; the additions are 1.1.0's, in its order.
+      Interleaved against the old loop at load 12, it went from 18.3 to 14.1 µs (−23 %); together here, 8.77 →
+      6.59 µs.
+    - The same pairing in the Shapley value's subset walk (each subset without the lowest free bit is followed by
+      the one with it, its count one more) measured −5 % with the same bits, and was declined for the duplicated
+      term.
+    - The other four are within 2 % of their parts' readings, but for M5b part 1's two (taken at load 5), 5 % lower
+      here; no code they run changed in between.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -131,8 +142,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `collective/condorcet_50v_10c` | 2.17 µs | B | 10.0 µs ◊ | 4.6× |
 | `collective/wisdom_median_1001` | 2.47 µs | B | 12.2 µs ◊ | 4.9× |
 | `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | 35.7 µs ◊ | 7.9× |
-| `coalition/shapley_value_10p` | 15.8 µs | B | 48.1 µs ⁂ | 3.0× |
-| `coalition/is_core_stable_10p` | 988 ns | B | 8.77 µs ⁂ | 8.9× |
+| `coalition/shapley_value_10p` | 15.8 µs | B | 47.3 µs ※ | 3.0× |
+| `coalition/is_core_stable_10p` | 988 ns | B | 6.59 µs ※ | 6.7× |
 | `coordination/public_goods_100` | 172 ns | B | 775 ns ◊ | 4.5× |
 | `coordination/auction_100` | 179 ns | B | 526 ns ◊ | 2.9× |
 | `coordination/tragedy_100` | 385 ns | B | 769 ns ◊ | 2.0× |
@@ -143,10 +154,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `contagion/sis_step` | 9.23 ns | A | — | — |
 | `contagion/mood_propagation_100` | 439 ns | A | — | — |
 | `contagion/contagion_threshold_ws_200` | 96.4 µs | A | — | — |
-| `trust/propagation_100_chain` | 890 ns | A | 3.15 µs ‡ | 3.5× |
-| `trust/propagation_signed_50` | 1.17 µs | A | 5.79 µs ‡ | 4.9× |
-| `trust/reputation_aggregate_100` | 108 ns | A | 559 ns † | 5.2× |
-| `trust/trust_decay` | 7.77 ns | A | 67 ns † | 8.6× |
+| `trust/propagation_100_chain` | 890 ns | A | 3.13 µs ※ | 3.5× |
+| `trust/propagation_signed_50` | 1.17 µs | A | 5.67 µs ※ | 4.8× |
+| `trust/reputation_aggregate_100` | 108 ns | A | 530 ns ※ | 4.9× |
+| `trust/trust_decay` | 7.77 ns | A | 64 ns ※ | 8.2× |
 
 ### Cyrius only
 

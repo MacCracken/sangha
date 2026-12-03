@@ -472,8 +472,23 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 - The Rust crate, its scripts, benchmark record, CI and Rust-era guides moved to `rust-old/`.
 
+### Fixed
+
+- M5's milestone-end review: a clone, merge or split whose output is its own input is refused
+  (`SNG_ERR_COMPUTATION_ERROR`, "… needs two distinct …"), the input untouched (ADR-008 amended). Before, the
+  coalition game's and the structure's clones, `sng_merge_coalitions` and `sng_split_coalition` emptied their input
+  and leaked its block. The ballot's, vote result's, outcome's and Shapley values' clones leaked it. The network's
+  and the trust network's clones already refused it.
+- The doc comments of `sng_is_core_stable` and `sng_coalition_value` now give the order the code checks in: a null
+  game, the slice, then the game's shape. `sng_coalition_game_validate`'s says it doesn't check the values pointer.
+
 ### Performance
 
+- M5's milestone-end review: `sng_is_core_stable` takes its masks in pairs. An odd mask's lowest member is player 0
+  and its base is the even mask just summed, so half the masks need neither the lowest-member scan nor a load. The
+  additions are 1.1.0's, in its order, and every golden row is unchanged. `is_core_stable_10p` went from 18.3 to
+  14.1 µs interleaved at load 12, and the six M5 twins measured together at load 4 give 6.59 µs (8.77 before; Rust
+  988 ns).
 - M5b part 1: `reputation_aggregate` steps a pointer through the lists' records instead of indexing them, as the
   network's `edge_count` does: 750 → 540 ns on Rust's 100-agent twin, interleaved and pinned, three runs each, every
   golden row unchanged.

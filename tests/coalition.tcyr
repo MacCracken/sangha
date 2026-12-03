@@ -1182,6 +1182,62 @@ fn test_soak() {
     return 0;
 }
 
+# The port's own (M5's review): a copy, merge or split into its own input is refused, the input intact; 1.1.0 returns
+# new values, so `s = merge_coalitions(&s, …)` is a merge into a second structure, then a drop.
+fn test_aliasing_refused() {
+    test_group("aliasing_refused");
+    var e: SngError;
+    var g: SngCoalitionGame;
+    tc_majority(&g);
+    var keep: SngCoalitionGame;
+    assert_eq(sng_coalition_game_clone(&keep, &g), SNG_ERR_NONE, "a copy");
+    assert(sng_coalition_game_clone(&g, &g, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_coalition_game_clone needs two distinct games") == 1, "a game into itself");
+    assert(sng_coalition_game_eq(&g, &keep) == 1, "the game intact");
+    sng_coalition_game_drop(&keep);
+    sng_coalition_game_drop(&g);
+    var sv: SngShapleyValues;
+    assert(sng_shapley_values_clone(0, &sv, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_shapley_values_clone needs two distinct results") == 1, "a null out, named");
+    var w[24];
+    tc_zero(&w, 3);
+    tc_put(&w, 1, 0.5);
+    assert_eq(sng_shapley_values_new(&sv, &w, 3), SNG_ERR_NONE, "three values");
+    var blocks = _sng_alloc_live_blocks();
+    assert(sng_shapley_values_clone(&sv, &sv, &e) == SNG_ERR_COMPUTATION_ERROR && sv.count == 3 &&
+      _sng_alloc_live_blocks() == blocks, "Shapley values into themselves: refused, nothing leaked");
+    sng_shapley_values_drop(&sv);
+    var ms[40];
+    var k = 0;
+    while (k < 5) {
+        store64(&ms + k * 8, k);
+        k = k + 1;
+    }
+    var ls[24];
+    store64(&ls, 2);
+    store64(&ls + 8, 2);
+    store64(&ls + 16, 1);
+    var cs: SngCoalitionStructure;
+    tc_cs(&cs, &ms, &ls, 3);
+    var copy: SngCoalitionStructure;
+    assert_eq(sng_coalition_structure_clone(&copy, &cs), SNG_ERR_NONE, "a copy");
+    assert(sng_coalition_structure_clone(&cs, &cs, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_coalition_structure_clone needs two distinct structures") == 1,
+      "a structure into itself");
+    assert(sng_merge_coalitions(&cs, 0, 2, &cs, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_merge_coalitions needs two distinct structures") == 1, "merge into s");
+    assert(sng_split_coalition(&cs, 0, 1, &cs, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: sng_split_coalition needs two distinct structures") == 1, "split into s");
+    assert(sng_coalition_structure_eq(&cs, &copy) == 1, "the structure intact after all three");
+    var m: SngCoalitionStructure;
+    assert_eq(sng_merge_coalitions(&cs, 0, 2, &m), SNG_ERR_NONE, "merged into a second");
+    sng_coalition_structure_drop(&cs);
+    assert_eq(tc_is(&m, 0, 3, 0, 1, 4, 0), 1, "then s dropped: [0, 1, 4]");
+    sng_coalition_structure_drop(&m);
+    sng_coalition_structure_drop(&copy);
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1223,6 +1279,7 @@ fn main() {
     test_fourteen_players();
     test_refused_allocations();
     test_soak();
+    test_aliasing_refused();
     test_structures();
     test_structure_allocations_and_soak();
     return assert_summary();

@@ -255,3 +255,16 @@ was NaN (max and min ignore NaN). The commit empties the slot at the node's firs
 it unseen and changes nothing. So the frontier is the same in the same order, and every floating-point operation is
 1.1.0's. gen.py keeps 1.1.0's repeated entries, validate.py lists each node once, and the two agree on every row,
 the networks that reach a node by NaN first among them.
+
+## Amendment, 2026-12-03 (M5's milestone-end review): an output is never its own input
+
+1.1.0's clones, merges and splits return new values, so Rust can't hand one of them its own input to fill. The port's
+versions write into a record the caller passes, and that record can be the input. The network's and the trust
+network's clones refused this from the start; M5's review found the others did not:
+- the coalition game's clone, the structure's clone, `merge_coalitions` and `split_coalition` emptied `out` before
+  reading it, which destroyed the input and leaked its block;
+- the clones that delegate to their constructor (the ballot's, the vote result's, the outcome's, the Shapley values')
+  copied correctly, but overwrote `out` without dropping it, which leaked the input's old block.
+
+Every one now refuses `out == input` with `SNG_ERR_COMPUTATION_ERROR` ("… needs two distinct …") and leaves the input
+untouched. 1.1.0's `s = merge_coalitions(&s, i, j)` becomes a merge into a second structure, then a drop of s.

@@ -99,11 +99,13 @@ fn sng_ranked_ballot_eq(a: *SngRankedBallot, b: *SngRankedBallot): i64 {
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of b (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null ballot.
+# `Clone` (derived): fills out with a copy of b (out overwritten, not dropped, and not b). SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = b.
 #must_use
 fn sng_ranked_ballot_clone(out: *SngRankedBallot, b: *SngRankedBallot, err: *SngError = 0): i64 {
-    if (b == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_clone needs a ballot"); }
+    if (out == 0 || b == 0 || out == b) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_clone needs two distinct ballots");
+    }
     return sng_ranked_ballot_new(out, b.ranking, b.len, err);
 }
 
@@ -222,11 +224,13 @@ fn sng_vote_result_eq(a: *SngVoteResult, b: *SngVoteResult): i64 {
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of r (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null result.
+# `Clone` (derived): fills out with a copy of r (out overwritten, not dropped, and not r). SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = r.
 #must_use
 fn sng_vote_result_clone(out: *SngVoteResult, r: *SngVoteResult, err: *SngError = 0): i64 {
-    if (r == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_clone needs a result"); }
+    if (out == 0 || r == 0 || out == r) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_clone needs two distinct results");
+    }
     return sng_vote_result_new(out, r.winner, r.scores, r.count, err);
 }
 

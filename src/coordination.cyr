@@ -212,12 +212,13 @@ fn sng_public_goods_outcome_eq(a: *SngPublicGoodsOutcome, b: *SngPublicGoodsOutc
     return 1;
 }
 
-# `Clone` (derived): fills out with a copy of o. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null argument.
+# `Clone` (derived): fills out with a copy of o (out overwritten, not dropped, and not o). SNG_ERR_NONE, or (out
+# empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument or out = o.
 #must_use
 fn sng_public_goods_outcome_clone(out: *SngPublicGoodsOutcome, o: *SngPublicGoodsOutcome, err: *SngError = 0): i64 {
-    if (o == 0) {
-        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_public_goods_outcome_clone needs an outcome");
+    if (out == 0 || o == 0 || out == o) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_public_goods_outcome_clone needs two distinct outcomes");
     }
     return sng_public_goods_outcome_new(out, o.payoffs, o.count, o.total_contribution, err);
 }

@@ -2285,3 +2285,61 @@ A lazy setup was measured and declined: −6 % on the chain, +2 % on the signed 
 - coverage is 174 of 174 public functions;
 - surface parity, the ledgers (378 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 33. M5's milestone-end review (2026-12-03)
+
+**An independent read.** A fresh agent read `src/coalition.cyr` and `src/trust.cyr` against 1.1.0's text, with the
+project's rules, and was not shown the earlier reviews' conclusions. It found no parity bug. The check order, the
+messages, the float order, NaN and ±0, the unsigned usizes, the scratch released on every path, the checked sizes,
+the divisions and the aborts all hold. It also confirmed the argument behind propagation's once-per-layer `touched`.
+It reported three things, each confirmed before acting:
+- **A clone, merge or split into its own input.** The coalition game's and the structure's clones,
+  `merge_coalitions` and `split_coalition` emptied `out` before reading their input. When the two are the same
+  record, the input was destroyed and its block leaked; a merge or split also failed with "out of bounds". The clones
+  that delegate to their constructor (the ballot's, vote result's, outcome's and Shapley values') leaked the input's
+  old block instead. 1.1.0 returns new values, so it can't express this. Every clone, merge and split now refuses
+  `out == input`, as the network's and the trust network's clones did from the start (ADR-008 amended). Each refusal
+  is tested with its message, the input intact and no block leaked (`tests/coalition.tcyr`, `tests/collective.tcyr`,
+  `tests/coordination.tcyr`).
+- **Two doc comments listed the checks out of order.** `sng_is_core_stable` and `sng_coalition_value` check a null
+  game, the slice, then the shape; the docs said shape first. The docs are corrected.
+- **Pointer fields edited to null.** A record whose values pointer is edited to null makes its readers dereference
+  address 0. That holds for every record in the port, and 1.1.0's safe Rust can't express it, so it stays the
+  caller's responsibility. `sng_coalition_game_validate`'s doc now says it doesn't check the pointer.
+
+A grep of both files found no aborting construct (`+?`, `vec_*`, `assert_fatal`, `alloc_reset`), and only f64
+divisions.
+
+**Performance.**
+- `is_core_stable` takes its masks in pairs. An odd mask's lowest member is player 0 and its base is the even mask
+  just summed, still in hand. So half the masks need neither the lowest-member scan nor a load, and the additions are
+  1.1.0's, in its order. Interleaved against the old loop at load 12: 18.3 → 14.1 µs (−23 %). A probe returned the
+  same status as the old loop on games of 1 to 12 players, with every coalition's floor raised in turn, and all 88
+  golden rows are unchanged.
+- The same pairing in `shapley_value`'s subset walk, where each subset without the lowest free bit is followed by the
+  one with it, gave the same bits on 1 to 14 players but only −5 % (100.0 → 95.2 µs at a steady load of 14.5).
+  It was declined for the duplicated term.
+- Trust propagation's lazy setup had been declined in M5b part 2 (−6 % chain, +2 % signed).
+
+**The six twins together** (※; load 4.2–4.5, three pinned runs within 1 %):
+
+| Twin | Cyrius | Rust 1.1.0 | Cyrius / Rust |
+|---|---:|---:|---:|
+| `coalition/shapley_value_10p` | 47.3 µs | 15.8 µs | 3.0× |
+| `coalition/is_core_stable_10p` | 6.59 µs | 988 ns | 6.7× |
+| `trust/reputation_aggregate_100` | 530 ns | 108 ns | 4.9× |
+| `trust/trust_decay` | 64 ns | 7.77 ns | 8.2× |
+| `trust/propagation_100_chain` | 3.13 µs | 890 ns | 3.5× |
+| `trust/propagation_signed_50` | 5.67 µs | 1.17 µs | 4.8× |
+
+The Cyrius-only 20-player Shapley value takes 99.9 ms. The four twins whose code didn't change are within 2 % of their
+parts' readings, but for M5b part 1's two, taken at load 5, which read 5 % lower here.
+
+**Soaks.** The coalition game, the structure and trust each already soak every function for 10³ rounds with the heap
+and the pool unmoved, propagation among them since M5b part 2.
+
+**Gates:** all steps exit 0 in 414 s, at load 4–5, on the first run:
+- the nineteen test files pass on four targets, with one parity summary line on all four (60,506 ok, 25 accepted);
+- coverage is 174 of 174 public functions;
+- surface parity, the ledgers (378 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

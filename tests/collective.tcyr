@@ -955,6 +955,13 @@ fn test_slices_and_nulls() {
     var c: SngRankedBallot;
     assert_eq(sng_ranked_ballot_clone(&c, &b), SNG_ERR_NONE, "cloned");
     assert_eq(sng_ranked_ballot_eq(&c, &b), 1, "equal");
+    var ae: SngError;
+    var live = _sng_alloc_live_blocks();
+    assert(sng_ranked_ballot_clone(&b, &b, &ae) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&ae, "computation error: sng_ranked_ballot_clone needs two distinct ballots") == 1 &&
+      sng_ranked_ballot_eq(&c, &b) == 1 && _sng_alloc_live_blocks() == live,
+      "into itself: refused, intact (M5's review)");
+    assert_eq(sng_ranked_ballot_clone(0, &b), SNG_ERR_COMPUTATION_ERROR, "a null out");
     store64(c.ranking + 8, 1);
     assert_eq(sng_ranked_ballot_eq(&c, &b), 0, "differ");
     assert_eq(sng_ranked_ballot_eq(0, &b), 0, "null equals nothing");
@@ -969,6 +976,10 @@ fn test_slices_and_nulls() {
     assert_eq(sng_vote_result_new(&r, 0, &sc, 2), SNG_ERR_NONE, "made");
     var q: SngVoteResult;
     assert_eq(sng_vote_result_clone(&q, &r), SNG_ERR_NONE, "cloned");
+    var live2 = _sng_alloc_live_blocks();
+    assert(sng_vote_result_clone(&r, &r, &ae) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&ae, "computation error: sng_vote_result_clone needs two distinct results") == 1 &&
+      r.count == 2 && _sng_alloc_live_blocks() == live2, "into itself: refused, intact");
     assert_eq(sng_vote_result_eq(&q, &r), 0, "a NaN score equals nothing");
     store64(q.scores + 8, 0);
     store64(r.scores + 8, 0x8000000000000000);
