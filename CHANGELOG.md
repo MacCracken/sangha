@@ -35,16 +35,28 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 - M0 part 3b: `src/fmtf.cyr` (impetus's shortest-digit printer, vendored by `scripts/vendor_fmtf.py`); probes 6
   (strategies), 8 (error messages; the optional `err` record, ADR-005 amended), 9 (result shapes, ADR-005 amended), 10
   (f64 hygiene) and 11 (names and the bundle).
-- M1 part 1: `src/error.cyr` (the `SNG_ERR_*` codes, the `SngError` record, 1.1.0's validators and messages,
-  `sng_error_name`, `sng_error_message`); the golden `error` module (1,603 rows); `tests/error.tcyr`; `[lib]` and
-  `dist/sangha.cyr`; the Rust-test ledger, surface parity and coverage gates.
 - M0 part 3c, completing M0: probe 7 (serde_json's bytes for all 26 serde types and reading them back, with a pre-pass
   for bayan's integer gaps; ADR-007 amended); the upstream drafts (`docs/development/issues/`) and the port plan's §8
   ledger.
+- M1 part 1: `src/error.cyr` (the `SNG_ERR_*` codes, the `SngError` record, 1.1.0's validators and messages,
+  `sng_error_name`, `sng_error_message`); the golden `error` module (1,603 rows); `tests/error.tcyr`; `[lib]` and
+  `dist/sangha.cyr`; the Rust-test ledger, surface parity and coverage gates.
+- M1 part 2a: `src/math.cyr`, with Rust's f64 semantics where the stdlib's differ (`_sng_max`, `_sng_min`,
+  `_sng_clamp`, `_sng_total_cmp`, `_sng_midpoint`, the −0.0-seeded `_sng_sum`, `_sng_is_nan`, `_sng_is_finite`),
+  1.1.0's `clamp01` and `mean`, and the seeded `SngLcg`. The `lcg` module and the `math` A/B rows replay with 0
+  failures, plus 122 new golden rows for `clamp01` and `mean`. `tests/math.tcyr` ports 4 of `math.rs`'s 7 tests.
+  `scripts/upstream_ledger.py` joins the gates and CI. The first Cyrius benchmarks: the `Lcg` draws, `mean` and
+  `clamp01`.
 
 ### Changed
 
 - The Rust crate, its scripts, benchmark record, CI and Rust-era guides moved to `rust-old/`.
+
+### Performance
+
+- M1 part 2a: `_sng_max` and `_sng_min` test a NaN with the IEEE comparison `x != x` rather than a bit-test call:
+  `clamp01` went from 24 ns to 13 ns (three pinned runs each, x86_64), with every `max`, `min`, `clamp01` and `mean`
+  row still bit-identical.
 
 ## [1.1.0] - 2026-12-01
 

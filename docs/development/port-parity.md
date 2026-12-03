@@ -394,3 +394,57 @@ checks of the record and the buffer. `test_error_serde_roundtrip` waits for the 
 
 All are in the gates, which ran green in 147 s.
 
+## 8. M1 part 2a: math's helpers, the `Lcg`, `mean` (2026-12-02)
+
+**`src/math.cyr`** ports `rust-old/src/math.rs`, all of it crate-private as in 1.1.0. The correctly rounded shims
+are part 2b. It holds:
+- the Rust-semantics helpers probe 1 checked: `_sng_max` and `_sng_min` (a NaN operand gives the other, in either
+  position; IEEE 754-2019 zeros), `_sng_clamp` (two comparisons), `_sng_total_cmp`, `_sng_midpoint` (Rust 1.100's
+  overflow branch), `_sng_sum` (folded from −0.0), and `_sng_is_nan` / `_sng_is_finite` (bit tests);
+- `_sng_clamp01` (`x.max(0.0).min(1.0)`) and `_sng_mean`, with its Σ(x / n) branch for a sum that overflows;
+- `SngLcg` with `_sng_lcg_new`, `_next_u64`, `_next_f64` and `_next_index`. The constants come from
+  `src/constants.cyr`, generated from the Rust text. `next_index(n ≤ 0)` gives 0 instead of SIGFPE, and still steps.
+
+**Golden rows.** The `lcg` module (262) and the `math` A/B rows replay for the first time. Two functions were added
+to `math`, each read from a pinned snippet of `math.rs` in both models:
+- `math::clamp01`, 45 rows, class A: the pool, the unit interval's edges, ±0 and the smallest subnormals;
+- `math::mean`, 77 rows, class B: 1.1.0's test sequences, signed zeros, sequences whose sum overflows (`[MAX, MAX]`,
+  seven `MAX`, mixed-sign giants), and 40 seeded ones.
+
+Both models agree on all 26,523 rows. The replay, on x86_64 ELF, `--bounds`, aarch64 and PE, one identical line:
+
+| Module | Rows | Result |
+|---|---:|---|
+| `constants` | 18 | 18 ok |
+| `error` | 1,603 | 1,603 ok |
+| `lcg` | 262 | 262 ok (40 × 256 raw words, 40 × 32 `next_f64`, 176 × 32 `next_index`, 6 digests of 10⁶ words) |
+| `math` | 24,640 | 7,805 ok at 0 ulp (`midpoint`, `sum`, `mean` included); 16,835 class-C rows pending for part 2b |
+| **Total** | **26,523** | **9,688 ok, 0 failed, 16,835 pending** |
+
+**The harness catches a wrong helper.** Flipping `_sng_max`'s zero rule and seeding the sum at +0 failed 8 rows: 2
+`max`, 3 `sum`, 1 `clamp01` and 2 `mean`, each in the zero-sign bucket. Every signed-zero mistake surfaces, even where
+it reaches `clamp01` and `mean` second-hand.
+
+**Tests:** `tests/math.tcyr` ports 4 of `math.rs`'s 7 tests (`clamp01_sanitizes`, `mean_avoids_overflow`,
+`lcg_is_deterministic_and_in_range`, `lcg_uniform_spans_unit_interval`), plus the port's own checks of the helpers'
+NaN and zero rules and of `next_index`'s guard: 36 assertions, warning-free. The other three (`matches_reference_values`,
+`std_and_libm_paths_agree`, `special_values_propagate`) call the primitives; the ledger lists them as waiting for
+part 2b.
+
+**Benchmarks** (Cyrius only; 1.1.0 has none of these):
+- `Lcg` draws: 5 ns raw, 8 ns `f64`, 8 ns index;
+- `mean_1000`: 2.64 µs;
+- `clamp01`: 13 ns. It was 24 ns before `_sng_max` / `_sng_min` tested a NaN with `x != x` instead of calling
+  `_sng_is_nan`; every row stayed bit-identical on four targets.
+
+**Upstream ledger:**
+- `scripts/upstream_ledger.py --check` joins the gates and CI with the first note: L2's, on `src/math.cyr`.
+- It checks:
+  - every note names an open row and that row's issue;
+  - every existing stand-in file is marked;
+  - every request has its draft in `docs/development/issues/`;
+  - every addendum's original exists in the sibling repository (unverified where it isn't checked out).
+- A self-test with a wrong row, an unmarked stand-in, a note naming no issue and a missing draft failed on all four.
+
+**Gates:** all steps exit 0 in 105 s.
+

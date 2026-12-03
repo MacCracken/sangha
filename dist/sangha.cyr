@@ -832,3 +832,187 @@ fn sng_error_message(err: *SngError, buf, cap): Result {
     if (n < cap) { store8(buf + n, 0); }
     return Ok(n);
 }
+
+# --- math.cyr ---
+
+# math.cyr — sangha 1.1.0's src/math.rs (M1 part 2a): Rust's f64 semantics where the stdlib's differ, `clamp01`,
+# `mean` and the seeded `Lcg`. All crate-private, as in 1.1.0 (`pub(crate)`). The correctly rounded `exp`, `ln`,
+# `exp_m1`, `ln_1p` and `powi` shims are src/crmath.cyr's `_sng_cr_*` (M1 part 2b; ADR-006); `sqrt` is the builtin
+# `f64_sqrt`, which IEEE 754 rounds correctly.
+#
+# The helpers carry Rust 1.100's semantics (core/src/num/f64.rs and iter/traits/accum.rs, read as text; probe 1):
+# - `_sng_max` / `_sng_min` are `f64::max` / `f64::min`: maximumNumber / minimumNumber, so a NaN operand gives the
+#   other, in either position, and on ±0 the IEEE 754-2019 zero, max(−0, +0) = +0 and min(−0, +0) = −0 (ADR-005 row
+#   10). `clamp01` relies on max(NaN, 0.0) = 0.0;
+# - `_sng_clamp` is `f64::clamp` for lo ≤ hi: two comparisons, so a NaN stays NaN and a zero keeps its sign;
+# - `_sng_total_cmp` is `f64::total_cmp` (the sign-folded bits), as −1, 0 or 1;
+# - `_sng_midpoint` is `f64::midpoint`, with its overflow branch;
+# - `_sng_sum` is `Iterator::sum` for f64: a left fold from −0.0, so an empty or all-−0 sum is −0.0.
+# UPSTREAM(L2): cyrius 2026-11-11-f64-min-max-drop-nan-only-as-first-operand (addendum drafted in
+#   docs/development/issues/). The stdlib's f64_max / f64_min drop a NaN only as the first operand and return the
+#   second of ±0; convert to a stdlib maximumNumber / minimumNumber with IEEE 754-2019 zeros once there is one, and
+#   re-run the `math` max, min and clamp rows.
+
+# 1 when x is a NaN (exponent all ones, fraction non-zero), by its bits.
+#must_use
+fn _sng_is_nan(x: f64): i64 {
+    var w = load64(&x);
+    if ((w & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# `f64::is_finite`: 1 when x is neither NaN nor ±inf, by its bits.
+#must_use
+fn _sng_is_finite(x: f64): i64 {
+    var w = load64(&x);
+    if ((w & 0x7FF0000000000000) != 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# `a.max(b)`: the larger; a NaN operand gives the other; max(−0, +0) = max(+0, −0) = +0. (A typed f64 comparison is
+# IEEE's, so `x != x` holds for a NaN alone.)
+#must_use
+fn _sng_max(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a != a) { return b; }
+    if (a > b) { return a; }
+    if (b > a) { return b; }
+    if (load64(&a) == 0) { return a; }
+    return b;
+}
+
+# `a.min(b)`: the smaller; a NaN operand gives the other; min(−0, +0) = min(+0, −0) = −0.
+#must_use
+fn _sng_min(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a != a) { return b; }
+    if (a < b) { return a; }
+    if (b < a) { return b; }
+    if (load64(&a) != 0) { return a; }
+    return b;
+}
+
+# `x.clamp(lo, hi)` for lo ≤ hi, neither NaN (Rust asserts both; every 1.1.0 call passes literals): x below lo gives
+# lo, above hi gives hi; a NaN x stays NaN and a zero x keeps its sign.
+#must_use
+fn _sng_clamp(x: f64, lo: f64, hi: f64): f64 {
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# `x.total_cmp(&y)` as −1 (Less), 0 (Equal) or 1 (Greater): the IEEE 754 totalOrder, −NaN < −inf < … < −0 < +0 < … <
+# +inf < +NaN, by comparing the bits with every bit but the sign flipped for a negative.
+#must_use
+fn _sng_total_cmp(a: f64, b: f64): i64 {
+    var wa = load64(&a);
+    var wb = load64(&b);
+    var ka = wa ^ ((wa >>> 63) >> 1);
+    var kb = wb ^ ((wb >>> 63) >> 1);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# `a.midpoint(b)` (Rust 1.100): (a + b) / 2 when both magnitudes are at most f64::MAX / 2, so the sum can't overflow;
+# else a / 2 + b / 2. Halving is exact (or the same rounding as / 2), so both forms are written `* 0.5`.
+#must_use
+fn _sng_midpoint(a: f64, b: f64): f64 {
+    var hi: f64 = 0x7FDFFFFFFFFFFFFF;               # f64::MAX / 2
+    var abs_a: f64 = f64_abs(a);
+    var abs_b: f64 = f64_abs(b);
+    if (abs_a <= hi && abs_b <= hi) {
+        var s: f64 = a + b;
+        var m: f64 = s * 0.5;
+        return m;
+    }
+    var ha: f64 = a * 0.5;
+    var hb: f64 = b * 0.5;
+    var t: f64 = ha + hb;
+    return t;
+}
+
+# `clamp01(x)`: `x.max(0.0).min(1.0)`, so NaN gives 0.0, −inf 0.0, +inf 1.0, and −0 gives +0 (max(−0, +0) = +0).
+#must_use
+fn _sng_clamp01(x: f64): f64 {
+    var lo: f64 = _sng_max(x, 0.0);
+    var r: f64 = _sng_min(lo, 1.0);
+    return r;
+}
+
+# `xs.iter().sum::<f64>()` over n f64 words at xs: a left fold from −0.0, in index order.
+#must_use
+fn _sng_sum(xs, n): f64 {
+    var s: f64 = -0.0;
+    var k = 0;
+    while (k < n) {
+        var x: f64 = load64(xs + k * 8);
+        s = s + x;
+        k = k + 1;
+    }
+    return s;
+}
+
+# `mean(values)`: the arithmetic mean of n ≥ 1 finite f64 words at xs, without overflow. The plain sum over n when it
+# is finite (one pass); when it overflows, Σ (x / n), whose terms are each at most max |x|. (n = 0 gives NaN, −0 / 0,
+# as 1.1.0 does; no caller passes it.)
+#must_use
+fn _sng_mean(xs, n): f64 {
+    var nf: f64 = f64_from(n);
+    var sum: f64 = _sng_sum(xs, n);
+    if (_sng_is_finite(sum) == 1) {
+        var m: f64 = sum / nf;
+        return m;
+    }
+    var s: f64 = -0.0;
+    var k = 0;
+    while (k < n) {
+        var x: f64 = load64(xs + k * 8);
+        var q: f64 = x / nf;
+        s = s + q;
+        k = k + 1;
+    }
+    return s;
+}
+
+# ── the Lcg ──────────────────────────────────────────────────────────────────────────────
+
+# 1.1.0's `Lcg(u64)`: a seeded 64-bit linear congruential generator (Knuth's MMIX constants), deterministic across
+# targets, for seeded network generation (P10). `state` is the u64 as an i64 bit pattern; `*` and `+` wrap, as Rust's
+# `wrapping_mul` / `wrapping_add` do, and `>>` is the logical shift Rust's u64 shift is. Only the high bits are used.
+# It is not a general-purpose or cryptographic generator.
+struct SngLcg {
+    state;
+}
+
+# `Lcg::new(seed)`: fills out with the seed (any u64, as its i64 bits).
+fn _sng_lcg_new(out: *SngLcg, seed) {
+    out.state = seed;
+    return 0;
+}
+
+# `Lcg::next_u64`: advance one step, s ← s · 6364136223846793005 + 1442695040888963407 (mod 2⁶⁴), and return s.
+fn _sng_lcg_next_u64(r: *SngLcg): i64 {
+    var s = r.state * _SNG_LCG_MULTIPLIER + _SNG_LCG_INCREMENT;
+    r.state = s;
+    return s;
+}
+
+# `Lcg::next_f64`: a uniform f64 in [0, 1) from the top 53 bits, (s >> 11) · 2⁻⁵³, which is exact.
+fn _sng_lcg_next_f64(r: *SngLcg): f64 {
+    var w = _sng_lcg_next_u64(r);
+    var m: f64 = f64_from(w >> 11);
+    var scale: f64 = _SNG_NEXT_F64_SCALE;
+    var u: f64 = m * scale;
+    return u;
+}
+
+# `Lcg::next_index(n)`: an index in [0, n) from the top 31 bits, (s >> 33) mod n, kept so seeded Barabási-Albert
+# networks are 1.0's. n > 0, as every 1.1.0 caller guarantees (Rust panics on 0); n ≤ 0 gives 0 rather than SIGFPE,
+# and still advances the state.
+fn _sng_lcg_next_index(r: *SngLcg, n): i64 {
+    var w = _sng_lcg_next_u64(r);
+    if (n <= 0) { return 0; }
+    return (w >> 33) % n;
+}

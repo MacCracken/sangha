@@ -72,7 +72,7 @@ A zero must carry the reference's sign in every class.
 |---|---|---|
 | `constants` | 18 | every `const` item of `rust-old/src` (8 `const` rows) and the inline literals the port needs by name (10 `literal` rows, each read from a pinned snippet), class A. Two completeness proofs: every `const` item and every exponent-notation float literal of the library code has a row, in gen.py and again in validate.py |
 | `lcg` | 262 | the `Lcg` of `src/math.rs` (P10): 40 seeds × 256 raw words, 40 × 32 `next_f64`, 16 seeds × 11 moduli × 32 `next_index`, and FNV-1a digests of 10⁶ words for 6 seeds. A u64 word is an `i:` token of its i64 bits |
-| `math` | 24,518 | `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C) at special values, sangha's argument ranges (the jury's log-factorials and terms, conformity's `exp(−0.5 n)`, the discount's `expm1(n · log1p(δ − 1))`, δⁿ on both sides of 0.5) and seeded grids; `sqrt`, `abs`, `max`, `min`, `clamp`, `total_cmp` (A); `midpoint` and the −0.0-seeded `sum` (B) |
+| `math` | 24,640 | `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C) at special values, sangha's argument ranges (the jury's log-factorials and terms, conformity's `exp(−0.5 n)`, the discount's `expm1(n · log1p(δ − 1))`, δⁿ on both sides of 0.5) and seeded grids; `sqrt`, `abs`, `max`, `min`, `clamp`, `total_cmp` (A); `midpoint` and the −0.0-seeded `sum` (B); math.rs's own `clamp01` (A, 45 rows) and `mean` (B, 77, the overflow branch included), each read from a pinned snippet (M1 part 2a) |
 
 Seeded grids use rasayan's xorshift64* generator (`gen.Rng`), with the seed recorded beside each use. The `Lcg` under
 test never draws a grid.

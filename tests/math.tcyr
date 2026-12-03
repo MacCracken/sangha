@@ -1,0 +1,188 @@
+# math.tcyr — rust-old/src/math.rs's unit tests, ported (M1 part 2a). Each test function names the Rust tests it
+# carries (`# rust <file>: <test>`, read by scripts/rust_test_ledger.py). Three wait for the correctly rounded
+# primitives (M1 part 2b): matches_reference_values, std_and_libm_paths_agree and special_values_propagate.
+#
+# The golden corpus (tests/golden/math.tsv, lcg.tsv) checks every helper and stream bit for bit on its grid; these are
+# 1.1.0's own assertions, plus the port's checks of the Rust semantics the helpers carry.
+
+include "src/constants.cyr"
+include "src/math.cyr"
+
+# The f64 with these bits.
+fn tm_f(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# The bits of an f64.
+fn tm_bits(x: f64): i64 {
+    return load64(&x);
+}
+
+# rust src/math.rs: clamp01_sanitizes
+fn test_clamp01_sanitizes() {
+    test_group("clamp01_sanitizes");
+    var nan: f64 = tm_f(0x7FF8000000000000);
+    var r: f64 = _sng_clamp01(nan);
+    assert(r == 0.0, "NaN -> 0.0");
+    var m1: f64 = -1.0;
+    r = _sng_clamp01(m1);
+    assert(r == 0.0, "-1 -> 0.0");
+    r = _sng_clamp01(2.0);
+    assert(r == 1.0, "2 -> 1.0");
+    r = _sng_clamp01(tm_f(0x7FF0000000000000));
+    assert(r == 1.0, "inf -> 1.0");
+    r = _sng_clamp01(tm_f(0xFFF0000000000000));
+    assert(r == 0.0, "-inf -> 0.0");
+    r = _sng_clamp01(0.25);
+    assert(r == 0.25, "0.25 stays");
+    return 0;
+}
+
+# rust src/math.rs: mean_avoids_overflow
+fn test_mean_avoids_overflow() {
+    test_group("mean_avoids_overflow");
+    var a: f64[3];
+    a[0] = 1.0;
+    a[1] = 2.0;
+    a[2] = 3.0;
+    var m: f64 = _sng_mean(&a, 3);
+    assert(m == 2.0, "mean(1, 2, 3) = 2");
+    var big: f64 = tm_f(0x7FE1CCF385EBC8A0);    # 1e308
+    a[0] = big;
+    a[1] = big;
+    m = _sng_mean(&a, 2);
+    assert(tm_bits(m) == tm_bits(big), "mean(1e308, 1e308) = 1e308, not inf");
+    var mx: f64 = tm_f(0x7FEFFFFFFFFFFFFF);
+    a[0] = mx;
+    a[1] = -mx;
+    a[2] = mx;
+    m = _sng_mean(&a, 3);
+    var third: f64 = mx / 3.0;
+    assert(tm_bits(m) == tm_bits(third), "mean(MAX, -MAX, MAX) = MAX / 3");
+    return 0;
+}
+
+# rust src/math.rs: lcg_is_deterministic_and_in_range
+fn test_lcg_is_deterministic_and_in_range() {
+    test_group("lcg_is_deterministic_and_in_range");
+    var a: SngLcg;
+    var b: SngLcg;
+    _sng_lcg_new(&a, 7);
+    _sng_lcg_new(&b, 7);
+    var same = 1;
+    var in_range = 1;
+    var k = 0;
+    while (k < 1000) {
+        var x: f64 = _sng_lcg_next_f64(&a);
+        var y: f64 = _sng_lcg_next_f64(&b);
+        if (tm_bits(x) != tm_bits(y)) { same = 0; }
+        if (x < 0.0 || x >= 1.0) { in_range = 0; }
+        var i = _sng_lcg_next_index(&a, 13);
+        if (i < 0 || i >= 13) { in_range = 0; }
+        var j = _sng_lcg_next_index(&b, 13);
+        if (i != j) { same = 0; }
+        k = k + 1;
+    }
+    assert(same == 1, "two generators from seed 7 give the same 1000 draws");
+    assert(in_range == 1, "next_f64 in [0, 1) and next_index(13) in [0, 13)");
+    return 0;
+}
+
+# rust src/math.rs: lcg_uniform_spans_unit_interval
+fn test_lcg_uniform_spans_unit_interval() {
+    test_group("lcg_uniform_spans_unit_interval");
+    # Regression (1.0 divided a 31-bit value by u32::MAX, so its "uniform" never exceeded 0.5).
+    var rng: SngLcg;
+    _sng_lcg_new(&rng, 42);
+    var above = 0;
+    var k = 0;
+    while (k < 10000) {
+        var u: f64 = _sng_lcg_next_f64(&rng);
+        if (u >= 0.5) { above = above + 1; }
+        k = k + 1;
+    }
+    assert(above >= 4500 && above <= 5500, "about half of 10,000 draws are >= 0.5");
+    return 0;
+}
+
+# The port's own: Rust's NaN and signed-zero rules, where the stdlib's f64_max / f64_min differ (probe 1, ADR-005 row
+# 10), and the other helpers' edges.
+fn test_rust_semantics_helpers() {
+    test_group("rust_semantics_helpers");
+    var nan: f64 = tm_f(0x7FF8000000000000);
+    var pz: f64 = 0.0;
+    var nz: f64 = tm_f(0x8000000000000000);
+    var one: f64 = 1.0;
+    var r: f64 = _sng_max(nan, one);
+    assert(r == 1.0, "max(NaN, 1) = 1");
+    r = _sng_max(one, nan);
+    assert(r == 1.0, "max(1, NaN) = 1");
+    r = _sng_min(nan, one);
+    assert(r == 1.0, "min(NaN, 1) = 1");
+    r = _sng_min(one, nan);
+    assert(r == 1.0, "min(1, NaN) = 1");
+    r = _sng_max(nan, nan);
+    assert(_sng_is_nan(r) == 1, "max(NaN, NaN) is NaN");
+    r = _sng_max(nz, pz);
+    assert(tm_bits(r) == 0, "max(-0, +0) = +0");
+    r = _sng_max(pz, nz);
+    assert(tm_bits(r) == 0, "max(+0, -0) = +0");
+    r = _sng_min(pz, nz);
+    assert(tm_bits(r) == tm_bits(nz), "min(+0, -0) = -0");
+    r = _sng_min(nz, pz);
+    assert(tm_bits(r) == tm_bits(nz), "min(-0, +0) = -0");
+    r = _sng_clamp(nan, 0.0, 1.0);
+    assert(_sng_is_nan(r) == 1, "clamp(NaN, 0, 1) stays NaN");
+    r = _sng_clamp(nz, 0.0, 1.0);
+    assert(tm_bits(r) == tm_bits(nz), "clamp(-0, 0, 1) keeps -0");
+    assert_eq(_sng_total_cmp(nz, pz), 0 - 1, "total_cmp: -0 < +0");
+    assert_eq(_sng_total_cmp(tm_f(0xFFF8000000000000), tm_f(0xFFF0000000000000)), 0 - 1, "-NaN < -inf");
+    assert_eq(_sng_total_cmp(nan, tm_f(0x7FF0000000000000)), 1, "+NaN > +inf");
+    assert_eq(_sng_total_cmp(nan, nan), 0, "NaN == NaN by total order");
+    var mx: f64 = tm_f(0x7FEFFFFFFFFFFFFF);
+    r = _sng_midpoint(mx, mx);
+    assert(tm_bits(r) == tm_bits(mx), "midpoint(MAX, MAX) = MAX (the overflow branch)");
+    var mmx: f64 = -mx;
+    r = _sng_midpoint(mx, mmx);
+    assert(tm_bits(r) == 0, "midpoint(MAX, -MAX) = +0");
+    assert(_sng_is_finite(mx) == 1 && _sng_is_finite(nan) == 0, "is_finite");
+    assert(_sng_is_finite(tm_f(0xFFF0000000000000)) == 0, "-inf is not finite");
+    var empty: f64[1];
+    r = _sng_sum(&empty, 0);
+    assert(tm_bits(r) == tm_bits(nz), "the empty sum is -0.0, Rust's");
+    return 0;
+}
+
+# The port's own: next_index(n ≤ 0) gives 0 rather than SIGFPE, and still advances the state.
+fn test_lcg_next_index_guard() {
+    test_group("lcg_next_index_guard");
+    var a: SngLcg;
+    var b: SngLcg;
+    _sng_lcg_new(&a, 42);
+    _sng_lcg_new(&b, 42);
+    assert_eq(_sng_lcg_next_index(&a, 0), 0, "n = 0 gives 0");
+    var w = _sng_lcg_next_u64(&b);
+    assert_eq(a.state, w, "and advances the state one step");
+    assert_eq(_sng_lcg_next_index(&a, 0 - 5), 0, "n < 0 gives 0");
+    _sng_lcg_new(&a, 0 - 1);
+    assert_eq(_sng_lcg_next_u64(&a), 0 - 1 * 6364136223846793005 + 1442695040888963407, "seed 2^64 - 1 wraps");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_clamp01_sanitizes();
+    test_mean_avoids_overflow();
+    test_lcg_is_deterministic_and_in_range();
+    test_lcg_uniform_spans_unit_interval();
+    test_rust_semantics_helpers();
+    test_lcg_next_index_guard();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

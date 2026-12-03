@@ -25,4 +25,5 @@ modules = [
     "src/constants.cyr",
     "src/fmtf.cyr",
     "src/error.cyr",
+    "src/math.cyr",
 ]

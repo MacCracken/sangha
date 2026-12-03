@@ -1,23 +1,129 @@
-# sangha benchmarks
-# Stdlib auto-included via cyrius.cyml
+# sangha benchmarks (`cyrius bench`). Speed is measured, not gated (CLAUDE.md); the record is
+# docs/benchmarks-rust-v-cyrius.md.
 #
 # Pattern: bench_new -> bench_batch_start -> tight loop -> bench_batch_stop -> bench_report.
 # For sub-1us ops use batch_size >= 1000 to amortize clock_gettime overhead
 # (~240 ns per start/stop pair on x86_64 Linux). See lib/bench.cyr header for
 # the full overhead-vs-batching guidance.
+#
+# Each Rust benchmark (39, rust-old/benches/benchmarks.rs) gets its twin here in the milestone that ports its
+# function. Until then, the Cyrius-only rows time the foundation the twins build on (M1 part 2a): the Lcg draws that
+# seed the network generators (M3), `mean`, and `clamp01`. 1.1.0 has no benchmark of these.
 
-# A no-op, timing the bench harness itself.
-fn bench_noop(): i64 { return 0; }
+include "src/constants.cyr"
+include "src/math.cyr"
 
-# Runs the scaffold benchmark; the twins of the 39 Rust benchmarks replace it from M1.
-fn main(): i64 {
-    alloc_init();
-    var b = bench_new("noop");
+# Every result is folded into this word, so no loop is dead code.
+var _bn_sink = 0;
+
+# 10^6 raw Lcg words.
+fn bench_lcg_next_u64(): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, 42);
+    var b = bench_new("math/lcg_next_u64");
     bench_batch_start(b);
     var i = 0;
-    while (i < 1000000) { bench_noop(); i = i + 1; }
+    while (i < 1000000) {
+        _bn_sink = _bn_sink ^ _sng_lcg_next_u64(&r);
+        i = i + 1;
+    }
     bench_batch_stop(b, 1000000);
     bench_report(b);
+    return 0;
+}
+
+# 10^6 uniform draws in [0, 1).
+fn bench_lcg_next_f64(): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, 42);
+    var b = bench_new("math/lcg_next_f64");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var u: f64 = _sng_lcg_next_f64(&r);
+        _bn_sink = _bn_sink ^ load64(&u);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# 10^6 indices in [0, 1000) (Barabási-Albert's stub draw).
+fn bench_lcg_next_index(): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, 42);
+    var b = bench_new("math/lcg_next_index_1000");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        _bn_sink = _bn_sink + _sng_lcg_next_index(&r, 1000);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+var _bn_xs: f64[1000];
+
+# The mean of 1,000 values in [0, 1) (the plain-sum branch), 10^4 times.
+fn bench_mean_1000(): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, 7);
+    var k = 0;
+    while (k < 1000) {
+        _bn_xs[k] = _sng_lcg_next_f64(&r);
+        k = k + 1;
+    }
+    var b = bench_new("math/mean_1000");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 10000) {
+        var m: f64 = _sng_mean(&_bn_xs, 1000);
+        _bn_sink = _bn_sink ^ load64(&m);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 10000);
+    bench_report(b);
+    return 0;
+}
+
+# clamp01 over 1,000 values spread over [-0.5, 1.5), 10^3 times.
+fn bench_clamp01(): i64 {
+    var k = 0;
+    while (k < 1000) {
+        var x: f64 = _bn_xs[k];
+        var y: f64 = x * 2.0;
+        _bn_xs[k] = y - 0.5;
+        k = k + 1;
+    }
+    var b = bench_new("math/clamp01");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        k = 0;
+        while (k < 1000) {
+            var c: f64 = _sng_clamp01(_bn_xs[k]);
+            _bn_sink = _bn_sink ^ load64(&c);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# Runs every benchmark.
+fn main(): i64 {
+    alloc_init();
+    bench_lcg_next_u64();
+    bench_lcg_next_f64();
+    bench_lcg_next_index();
+    bench_mean_1000();
+    bench_clamp01();
+    if (_bn_sink == 1) { print("", 0); }
     return 0;
 }
 

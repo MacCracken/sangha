@@ -15,19 +15,23 @@
 #
 # The exit code is the number of modules with a failure.
 #
-# What is wired up at M0 part 2b:
-# - `const` and `literal` rows (module `constants`): src/constants.cyr, by Rust name. An unknown name is a defect
-#   (-1, so the row fails), never a pending row: every constant is generated;
-# - `math` rows of the IEEE builtins: `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), class A on every target;
+# What is wired up:
+# - `const` and `literal` rows (module `constants`, M0 part 2b): src/constants.cyr, by Rust name. An unknown name is
+#   a defect (-1, so the row fails), never a pending row: every constant is generated;
 # - `error` rows (M1 part 1): src/error.cyr's validators, finite_result, node_out_of_bounds, allocation_failed and
-#   SanghaError's Display, class A: the code, and the message text byte for byte.
-# Pending until M1 (port plan §6): the `lcg` module (src/math.cyr's Lcg) and the other `math` rows (the correctly
-# rounded primitives of ADR-006 and the Rust-semantics helpers, probe 1's in waiting).
+#   SanghaError's Display, class A: the code, and the message text byte for byte;
+# - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
+# - `math` rows (M1 part 2a): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
+#   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`) and math.rs's own
+#   `clamp01` and `mean`.
+# Pending until M1 part 2b: the class-C `math` rows (`exp`, `ln`, `exp_m1`, `ln_1p`, `powi`), which go to the
+# vendored correctly rounded primitives of ADR-006.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
+include "src/math.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -181,21 +185,137 @@ fn _par_const(): i64 {
 
 # ── math rows ───────────────────────────────────────────────────────────────────────
 
-# One `math` row: the IEEE builtins now; the rest pending until M1.
+# Room for a row's f64 sequence (the longest `math` sequence has 64 elements).
+var _par_fseq: f64[1024];
+
+# The f64 with these bits.
+fn _par_fb(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# One `math` row: 1 handled, 0 pending (the class-C primitives, until M1 part 2b), -1 unusable.
 fn _par_math(fp, fl): i64 {
-    if (_par_in_n < 1 || load64(_par_in_k) != 102) { return 0; }
-    var x: f64 = _par_in(0);
-    if (_par_eq(fp, fl, "f64::sqrt") == 1) {
-        var r: f64 = f64_sqrt(x);
-        _par_got_f(r);
+    if (_par_in_n < 1) { return 0 - 1; }
+    if (_par_eq(fp, fl, "iter::sum") == 1 || _par_eq(fp, fl, "math::mean") == 1) {
+        if (load64(_par_in_k) != 118) { return 0 - 1; }
+        var n = _par_in(0);
+        if (n < 0 || n > 1024 || n + 1 != _par_in_n) { return 0 - 1; }
+        _par_in_f64s(0, &_par_fseq);
+        if (_par_eq(fp, fl, "iter::sum") == 1) {
+            var s: f64 = _sng_sum(&_par_fseq, n);
+            _par_got_f(load64(&s));
+            return 1;
+        }
+        var m: f64 = _sng_mean(&_par_fseq, n);
+        _par_got_f(load64(&m));
         return 1;
     }
-    if (_par_eq(fp, fl, "f64::abs") == 1) {
-        var a: f64 = f64_abs(x);
-        _par_got_f(a);
+    if (load64(_par_in_k) != 102) { return 0 - 1; }
+    var x: f64 = _par_fb(_par_in(0));
+    if (_par_in_n == 1) {
+        if (_par_eq(fp, fl, "f64::sqrt") == 1) {
+            var r: f64 = f64_sqrt(x);
+            _par_got_f(load64(&r));
+            return 1;
+        }
+        if (_par_eq(fp, fl, "f64::abs") == 1) {
+            var a: f64 = f64_abs(x);
+            _par_got_f(load64(&a));
+            return 1;
+        }
+        if (_par_eq(fp, fl, "math::clamp01") == 1) {
+            var c: f64 = _sng_clamp01(x);
+            _par_got_f(load64(&c));
+            return 1;
+        }
+        return 0;
+    }
+    if (load64(_par_in_k + 8) != 102) { return 0; }    # powi's `i:` exponent: pending until part 2b
+    var y: f64 = _par_fb(_par_in(1));
+    if (_par_in_n == 3) {
+        if (_par_eq(fp, fl, "f64::clamp") == 1 && load64(_par_in_k + 16) == 102) {
+            var hi: f64 = _par_fb(_par_in(2));
+            var cl: f64 = _sng_clamp(x, y, hi);
+            _par_got_f(load64(&cl));
+            return 1;
+        }
+        return 0 - 1;
+    }
+    if (_par_eq(fp, fl, "f64::max") == 1) {
+        var mx: f64 = _sng_max(x, y);
+        _par_got_f(load64(&mx));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::min") == 1) {
+        var mn: f64 = _sng_min(x, y);
+        _par_got_f(load64(&mn));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::total_cmp") == 1) {
+        _par_got_i(_sng_total_cmp(x, y));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::midpoint") == 1) {
+        var md: f64 = _sng_midpoint(x, y);
+        _par_got_f(load64(&md));
         return 1;
     }
     return 0;
+}
+
+# ── lcg rows ────────────────────────────────────────────────────────────────────────
+
+# One `lcg` row: a seed, then the stream's parameters (`next_index`'s modulus, then the count), all `i:`.
+fn _par_lcg(fp, fl): i64 {
+    if (_par_in_n < 2) { return 0 - 1; }
+    var r: SngLcg;
+    _sng_lcg_new(&r, _par_in(0));
+    var count = _par_in(_par_in_n - 1);
+    if (count < 0) { return 0 - 1; }
+    var k = 0;
+    if (_par_eq(fp, fl, "lcg::fnv1a_digest") == 1) {
+        var h = 0xCBF29CE484222325;
+        while (k < count) {
+            var w = _sng_lcg_next_u64(&r);
+            var b = 0;
+            while (b < 8) {
+                h = (h ^ (w & 255)) * 1099511628211;
+                w = w >> 8;
+                b = b + 1;
+            }
+            k = k + 1;
+        }
+        _par_got_i(h);
+        return 1;
+    }
+    if (count > _PAR_MAX - 1) { return 0 - 1; }
+    _par_got_seq(count);
+    if (_par_eq(fp, fl, "Lcg::next_u64") == 1) {
+        while (k < count) {
+            _par_got_i(_sng_lcg_next_u64(&r));
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Lcg::next_f64") == 1) {
+        while (k < count) {
+            var u: f64 = _sng_lcg_next_f64(&r);
+            _par_got_f(load64(&u));
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Lcg::next_index") == 1 && _par_in_n == 3) {
+        var n = _par_in(1);
+        while (k < count) {
+            _par_got_i(_sng_lcg_next_index(&r, n));
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0 - 1;
 }
 
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
@@ -205,6 +325,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
     if (_par_eq(fp, fl, "const") == 1 || _par_eq(fp, fl, "literal") == 1) { return _par_const(); }
     if (_par_eq(mp, ml, "math") == 1) { return _par_math(fp, fl); }
+    if (_par_eq(mp, ml, "lcg") == 1) { return _par_lcg(fp, fl); }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     return 0;
 }

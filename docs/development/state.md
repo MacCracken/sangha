@@ -33,19 +33,20 @@ all"); ADR-004 records them.
 | M0 step 10 — upstream drafts | ✅ part 3c: `docs/development/issues/` (2 new, 7 addenda; none filed: the maintainer files them); the port plan's §8 ledger, L1–L9 |
 | **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end |
 | M1 part 1 — the error layer | ✅ `src/error.cyr`; golden `error` 1,603 rows (both Python models agree; 1,603 ok on four targets); `tests/error.tcyr` (9 of error.rs's 11 tests); `[lib]`, `dist/sangha.cyr`; `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` and coverage in the gates |
-| M1 parts 2–4 | ⏳ next: part 2 (math: the Lcg, mean, the Rust-semantics helpers, the vendored correctly rounded primitives, `cr_verify.py`, `exact.py`); part 3 (JSON); part 4 (adjacency, pool, sort) |
+| M1 part 2a — math: helpers, `Lcg`, `mean` | ✅ `src/math.cyr` (Rust's `max`, `min`, `clamp`, `total_cmp`, `midpoint`, the −0.0-seeded sum; `clamp01`, `mean`, `SngLcg`); the `lcg` module and the `math` A/B rows replay with 0 failures (9,688 ok); `math::clamp01` and `math::mean` rows added (both models agree); `tests/math.tcyr` (4 of math.rs's 7 tests); `scripts/upstream_ledger.py` in the gates; the first Cyrius benchmarks |
+| M1 parts 2b–4 | ⏳ next: part 2b (the vendored correctly rounded `exp`, `ln`, `expm1`, `log1p`, `pow`; their MPFR tables; `cr_verify.py`; `exact.py`; the class-C `math` rows; math.rs's other 3 tests); part 3 (JSON); part 4 (adjacency, pool, sort) |
 | M1–M7 | ⏳ |
 
 ## Source
 
-`src/error.cyr` is ported (M1 part 1); `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` is vendored
-(M0 part 3b). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the `tests/sangha.{tcyr,bcyr,fcyr}` stubs
-are the scaffold's.
+`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 part 2a) are ported; `src/constants.cyr` is generated (M0 part
+2b); `src/fmtf.cyr` is vendored (M0 part 3b). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+`tests/sangha.{tcyr,fcyr}` stubs are the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
 |---|---|---|---|---|---|
 | `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 part 1 (9 tests; 2 waiting) |
-| `math.rs` | 93 | — | 7 | `src/math.cyr` | M1 |
+| `math.rs` | 93 | — | 7 | `src/math.cyr` | 🟡 M1 part 2a (4 tests; 3 wait for part 2b's primitives) |
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | M2a |
 | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | M2a |
 | `group.rs` | 47 | 3 | 16 | `src/group.cyr` | M2a |
@@ -64,10 +65,13 @@ are the scaffold's.
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: the scaffold's smoke test (2 asserts) and no-op bench; probes 1–11 on three targets
-  (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 24,798 rows in 3 modules (`constants`, `lcg`, `math`). The parity harness (`tests/parity.tcyr`)
-  replays them: 1,087 ok (every constant, `sqrt` and `abs`), 0 failed, 23,711 pending until M1.
+- Cyrius: `tests/error.tcyr` (49 asserts) and `tests/math.tcyr` (36), carrying 13 of the 425 Rust tests
+  (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; 5 Cyrius-only benchmarks (`tests/sangha.bcyr`:
+  the `Lcg` draws, `mean`, `clamp01`); probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh`
+  runs everything.
+- Golden corpus: 26,523 rows in 4 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640). The parity
+  harness (`tests/parity.tcyr`) replays them: 9,688 ok, 0 failed, 16,835 pending (the class-C `math` rows, for M1
+  part 2b), the same on x86_64 ELF, `--bounds`, aarch64 and PE.
 
 ## Consumers
 
@@ -80,4 +84,6 @@ are the scaffold's.
 
 ## Upstream
 
-Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8.
+Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8, checked against the
+`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a: 9 rows open, 1 note, L2's in
+`src/math.cyr`).

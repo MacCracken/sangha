@@ -59,3 +59,16 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `trust/propagation_signed_50` | 1.17 µs | A | — | — |
 | `trust/reputation_aggregate_100` | 108 ns | A | — | — |
 | `trust/trust_decay` | 7.77 ns | A | — | — |
+
+### Cyrius only
+
+The foundation the twins build on; 1.1.0 benchmarks none of it. `taskset -c 3 cyrius bench`, three runs, the lower
+of each (M1 part 2a, 2026-12-02, load 4.7):
+
+| Benchmark | Cyrius 2.0.0 | Notes |
+|---|---|---|
+| `math/lcg_next_u64` | 5 ns | one MMIX step |
+| `math/lcg_next_f64` | 8 ns | the step, `>> 11`, `f64_from`, one multiply |
+| `math/lcg_next_index_1000` | 8 ns | Barabási-Albert's stub draw |
+| `math/mean_1000` | 2.64 µs | the plain-sum branch, 2.6 ns an element |
+| `math/clamp01` | 13 ns | was 24 ns with `_sng_is_nan` calls in `max` / `min` (CHANGELOG, Performance) |

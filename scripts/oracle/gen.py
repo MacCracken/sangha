@@ -19,7 +19,8 @@ Modules (in tests/golden/modules.txt order):
   digests of 10^6 words, class A;
 - math: the primitives sangha calls through Rust std at special values, its call sites' argument ranges and seeded
   grids: `exp`, `ln`, `exp_m1`, `ln_1p`, `powi` (class C, correctly rounded; ADR-006), `sqrt`, `max`, `min`, `clamp`,
-  `total_cmp`, `abs` (class A), `midpoint` and the −0.0-seeded `sum` (class B).
+  `total_cmp`, `abs` (class A), `midpoint` and the −0.0-seeded `sum` (class B); and math.rs's own `clamp01` (A) and
+  `mean` (B), each read from a pinned snippet.
 """
 import decimal
 import math
@@ -127,6 +128,15 @@ def rsum(xs):
     for x in xs:
         s = s + x
     return s
+
+
+def mean(xs):
+    """math.rs `mean`: the -0.0-seeded sum over n when finite, else the sum of x / n (n >= 1)."""
+    n = float(len(xs))
+    s = rsum(xs)
+    if math.isfinite(s):
+        return s / n
+    return rsum([x / n for x in xs])
 
 
 # ── the grids' generator (xorshift64*, rasayan's; not the Lcg under test) ──
@@ -481,6 +491,25 @@ def gen_math():
         seqs.append([rng.binade(-30, 30) * (1 if rng.next() & 1 else -1) for _ in range(n)])
     for s in seqs:
         m.row("iter::sum", "B", [g.v(len(s))] + [g.f(x) for x in s], [g.f(rsum(s))])
+
+    # math.rs's own: clamp01 over the pool and the unit interval's edges; mean over non-empty sequences, the
+    # overflowing ones taking its Σ(x / n) branch.
+    rustsrc.require("math", "pub(crate) fn clamp01(x: f64) -> f64 { x.max(0.0).min(1.0) }")
+    for x in pool + [0.25, 1.0 - 2.0 ** -53, 1.0 + 2.0 ** -52, -2.0 ** -1074, 2.0 ** -1074]:
+        m.row("math::clamp01", "A", [g.f(x)], [g.f(rmin(rmax(x, 0.0), 1.0))])
+    rustsrc.require("math", "let sum: f64 = values.iter().sum(); if sum.is_finite() { sum / n } else "
+                            "{ values.iter().map(|&x| x / n).sum() }")
+    means = [[1.0, 2.0, 3.0], [1e308, 1e308], [MAX, -MAX, MAX], [MAX, MAX], [MAX] * 7, [-MAX, -MAX, 1.0],
+             [HI, HI, HI], [MAX, 1.0, -MAX], [0.1, 0.2, 0.3], [-0.0], [0.0], [-0.0, -0.0], [-0.0, 0.0], [SUB, SUB],
+             [TINY, -TINY], [5.0], [1e16, 1.0, -1e16]]
+    for _ in range(40):
+        n = rng.int(1, 64)
+        means.append([rng.binade(-30, 30) * (1 if rng.next() & 1 else -1) for _ in range(n)])
+    for _ in range(20):
+        n = rng.int(2, 16)
+        means.append([rng.binade(1020, 1023) * (1 if rng.next() & 3 else -1) for _ in range(n)])
+    for s in means:
+        m.row("math::mean", "B", [g.v(len(s))] + [g.f(x) for x in s], [g.f(mean(s))])
     return m
 
 
@@ -524,8 +553,8 @@ def gen_error():
     m = g.Module("error")
     t = error_templates()
     rng = Rng(0x6572726F)   # "erro"
-    xs = list(SPECIAL) + [0.1, -0.1, 1.5, 2.0, -2.0, 1e-7, 1e21, 1e22, 2.0 ** -25, 1.0000000000000002, 0.30000000000000004,
-                          123456.789, -0.0, 5e-324, 1e-5, 1e15, 1e16, 3.0, 0.75]
+    xs = list(SPECIAL) + [0.1, -0.1, 1.5, 2.0, -2.0, 1e-7, 1e21, 1e22, 2.0 ** -25, 1.0000000000000002,
+                          0.30000000000000004, 123456.789, -0.0, 5e-324, 1e-5, 1e15, 1e16, 3.0, 0.75]
     xs += [from_bits(rng.next()) for _ in range(150)]
     names = ["x", "p", "weight", "discount_factor"]
     checks = {
@@ -560,7 +589,8 @@ def gen_error():
         m.row("node_out_of_bounds", "A", [g.i(index), g.i(count)],
               [g.err("InvalidNetwork"), g.s(error_message(t, "node_bounds", index=index, count=count))])
     for n in (0, 1, 1048576, (1 << 63) - 1):
-        m.row("allocation_failed", "A", [g.i(n)], [g.err("ComputationError"), g.s(error_message(t, "allocation", index=n))])
+        m.row("allocation_failed", "A", [g.i(n)],
+              [g.err("ComputationError"), g.s(error_message(t, "allocation", index=n))])
     for variant, prefix in ERROR_PREFIX.items():
         for payload in ("test", "", "x must be finite, got NaN", "node index 9 out of bounds for 3 nodes"):
             m.row("SanghaError::fmt", "A", [g.e("SanghaError", variant), g.s(payload)],

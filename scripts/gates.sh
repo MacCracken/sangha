@@ -102,7 +102,8 @@ for t in '' --bounds --win --aarch64; do
     echo "sangha warning lines: $warns"
     [ "$rc" -eq 0 ] || FAILED+=("cyrius test $t (exit $rc)")
     grep -qE 'parity summary: .* 0 failing' "$log" || FAILED+=("cyrius test $t (no clean parity summary)")
-    tr -d '\r' < "$log" | grep -qE '^[1-9][0-9]* passed, 0 failed$' || FAILED+=("cyrius test $t (no clean file summary)")
+    tr -d '\r' < "$log" | grep -qE '^[1-9][0-9]* passed, 0 failed$' \
+        || FAILED+=("cyrius test $t (no clean file summary)")
     [ "$warns" -eq 0 ] || FAILED+=("cyrius test $t ($warns sangha warning lines)")
 done
 echo "=== three targets: parity summaries and per-function lines"
@@ -154,7 +155,8 @@ PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit
 # ── 5. The probes (M0 steps 4 and 9): every one builds warning-free on three targets and passes ──────────────────
 PAT='probe|differ|own checks|FAIL' TAILN=30 run bash scripts/probes/run.sh
 
-# ── 6. Parity bookkeeping (from M1: every Rust public item has its Cyrius name; every Rust test is carried) ───────
+# ── 6. Parity and upstream bookkeeping (from M1: every Rust public item has its Cyrius name; every Rust test is
+# carried; every stand-in is marked and its request drafted) ───
 if [ -f scripts/surface_parity.py ]; then
     PAT='MISSING|STALE|UNKNOWN|surface parity' run python3 -I -B scripts/surface_parity.py .
 else
@@ -165,6 +167,8 @@ if [ -f scripts/rust_test_ledger.py ]; then
 else
     skip "scripts/rust_test_ledger.py (M1)"
 fi
+# The upstream ledger (port plan §8), from the first UPSTREAM(Ln) note in src/ (M1 part 2a).
+PAT='LEDGER|UNVERIFIED|upstream ledger' run python3 -I -B scripts/upstream_ledger.py --check
 
 echo "=== staged (must be empty: the maintainer does all git)"
 git diff --cached --name-only

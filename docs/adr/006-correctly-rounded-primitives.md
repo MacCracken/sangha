@@ -33,6 +33,12 @@ for bit.
 - **If a shared upstream correctly rounded module exists** when M1 vendors these, sangha depends on it instead. Until
   one does, the gap is ledger row L1 (plan §8).
 
+**Amended 2026-12-02 (M1 part 2a): where the helpers live.** The Rust-semantics helpers are in `src/math.cyr`, the
+port of `math.rs`, not in the vendored file. `src/crmath.cyr` stays a generated copy that its vendoring script can
+check byte for byte. `_sng_max` and `_sng_min` test a NaN with the IEEE comparison `x != x`, which a typed f64
+comparison gives on every target; `_sng_is_nan` and `_sng_is_finite` remain bit tests. `_sng_midpoint` and the
+−0.0-seeded `_sng_sum` (Rust's `Iterator::sum`) join them, and L2's `UPSTREAM` note is on the file.
+
 ## Consequences
 
 **Positive**:

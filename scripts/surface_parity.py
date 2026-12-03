@@ -27,9 +27,9 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 
-PORTED = ["error"]
+PORTED = ["error", "math"]
 SCHEDULED = {
-    "math": "M1", "population": "M2a", "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
+    "population": "M2a", "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
     "game_theory": "M2b", "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
@@ -160,10 +160,10 @@ for f in files:
     if f not in PORTED and f not in SCHEDULED and f not in WIRING:
         problems += 1
         print(f"UNACCOUNTED  rust-old/src/{f}.rs is neither PORTED, SCHEDULED nor WIRING")
-waiting = 0
 for module in PORTED:
     items = rust_items(module)
     found = 0
+    waiting = 0
     for label, kind, ty, name in items:
         key = f"{module}::{label}"
         if key in STDLIB:

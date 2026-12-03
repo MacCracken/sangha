@@ -603,6 +603,17 @@ def model(fn, ins, consts):
     if fn == "iter::sum":
         n = int(ins[0][2:])
         return [f_tok(r_sum([tok_f(t) for t in ins[1:1 + n]]))]
+    if fn == "math::clamp01":
+        one("math", r"fn clamp01\(x: f64\) -> f64 \{ (x\.max\(0\.0\)\.min\(1\.0\)) \}")
+        return [f_tok(r_min(r_max(tok_f(ins[0]), 0.0), 1.0))]
+    if fn == "math::mean":
+        one("math", r"(if sum\.is_finite\(\) \{ sum / n \} else \{ values\.iter\(\)\.map\(\|&x\| x / n\)\.sum\(\) \})")
+        xs = [tok_f(t) for t in ins[1:1 + int(ins[0][2:])]]
+        count = float(len(xs))
+        plain = r_sum(xs)
+        if plain - plain == 0.0:                     # finite: inf - inf and NaN - NaN are NaN
+            return [f_tok(plain / count)]
+        return [f_tok(r_sum([x / count for x in xs]))]
     return None
 
 

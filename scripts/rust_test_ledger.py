@@ -25,7 +25,7 @@ check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
-PORTED = ["error"]
+PORTED = ["error", "math"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",
@@ -37,6 +37,9 @@ MILESTONE = {
 WAITING = {
     ("src/error.rs", "test_error_serde_roundtrip"): "M1 part 3 (the JSON codecs)",
     ("src/error.rs", "test_try_filled_vec"): "M1 part 4 (the pool)",
+    ("src/math.rs", "matches_reference_values"): "M1 part 2b (the correctly rounded primitives)",
+    ("src/math.rs", "std_and_libm_paths_agree"): "M1 part 2b (the correctly rounded primitives)",
+    ("src/math.rs", "special_values_propagate"): "M1 part 2b (the correctly rounded primitives)",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")
