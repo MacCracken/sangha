@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**27 functions, 31,735 rows, 56,833 float outputs; 43,828 correctly rounded, 13,005 not.**
+**32 functions, 33,930 rows, 59,028 float outputs; 45,415 correctly rounded, 13,613 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -44,16 +44,23 @@ validate.py checks each of them against the Rust text.
 | `population` | `sir_trajectory` | T | every Euler frame, 400 digits | 45 | 14,313 | 2,042 | 0 | 32.640 | population.tsv:2462 [307] |
 | `population` | `SirState::new` | A | the fields given | 35 | 105 | 105 | 3 | 0.000 | population.tsv:2470 [0] |
 | `population` | `SirState::from_json` | A | the decimals the document spells | 45 | 135 | 135 | 0 | 0.475 | population.tsv:2551 [1] |
+| `influence` | `social_proof_weight` | B | adopters / population, exact | 208 | 208 | 207 | 0 | 2.000 | influence.tsv:1054 |
+| `influence` | `bass_diffusion` | B | (p + q·F)·(1 − F), F = a/N, exact | 850 | 850 | 529 | 0 | 7.386e+15 | influence.tsv:1055 |
+| `group` | `social_loafing` | C | effort · max(1 − loss·ln n, 1/10) (MPFR) | 415 | 415 | 301 | 0 | 2.202 | group.tsv:210 |
+| `group` | `groupthink_risk` | B | (2/5·c + 3/10·i + 3/10·b) in [0, 1] | 361 | 361 | 261 | 0 | 1.200 | group.tsv:544 |
+| `group` | `collective_intelligence` | B | the mean of the three, each in [0, 1] | 361 | 361 | 289 | 0 | 1.167 | group.tsv:889 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-13,005 outputs, the 40 farthest first.
+13,587 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
+| 7.386e+15 | influence.tsv:1055 | bass_diffusion(9007199254740993, 9007199254740995, 0.03, 0.38) -> 1.820765760385256e-16 |
+| 6.725e+15 | influence.tsv:1057 | bass_diffusion(9007199254740993, 9007199254740995, 1e300, 1e300) -> 8.88178419700125e284 |
 | 6.005e+15 | math.tsv:24576 | math::mean([3], 1.7976931348623157e308, 1.0, -1.7976931348623157e308) -> 0.0 |
 | 6.005e+15 | math.tsv:24585 | math::mean([3], 1e16, 1.0, -1e16) -> 0.0 |
 | 4.504e+15 | math.tsv:24483 | iter::sum([3], 1e16, 1.0, -1e16) -> 0.0 |
@@ -92,5 +99,3 @@ golden value unless it is listed below with distance ∞.
 | 25.212 | population.tsv:2434 [1479] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
 | 25.170 | population.tsv:2434 [1491] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
 | 25.079 | population.tsv:2434 [1488] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 25.037 | population.tsv:2434 [1494] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |
-| 24.898 | population.tsv:2434 [1500] | sir_trajectory(0.99, 0.01, 0.0, 0.5, 0.1, 0.1, 500) -> [501], 0.99, 0.01, 0.0, 0.989505... |

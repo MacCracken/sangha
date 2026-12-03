@@ -963,6 +963,85 @@ def population_model(fn, ins):
     return None
 
 
+# ── influence and group (M2a part 2), modelled separately ──
+
+def vi_population(adopters, population):
+    if population == 0:
+        raise VFail(["E:InvalidPopulation", s_tok("population must be > 0")])
+    if adopters > population:
+        raise VFail(["E:InvalidPopulation",
+                     s_tok("adopters (" + str(adopters) + ") cannot exceed population (" + str(population) + ")")])
+
+
+def v_clamp01(x):
+    return r_clamp(x, 0.0, 1.0)
+
+
+def vi_tuckman_names():
+    body = one("group", r"pub enum TuckmanStage \{([^}]*)\}")
+    return [w.strip() for w in body.split(",") if w.strip()]
+
+
+def influence_group_model(fn, ins):
+    try:
+        if fn == "conformity_threshold":
+            conviction, pressure, size = tok_f(ins[0]), tok_f(ins[1]), tok_i(ins[2])
+            vp_check(conviction, "individual_conviction", "validate_finite")
+            vp_check(pressure, "group_pressure", "validate_finite")
+            effect = 1.0 - MP.exp(float(size) * -0.5)
+            return [f"i:{1 if effect * pressure > conviction else 0}"]
+        if fn == "social_proof_weight":
+            a, n = tok_i(ins[0]), tok_i(ins[1])
+            vi_population(a, n)
+            return [f_tok(float(a) / float(n))]
+        if fn == "bass_diffusion":
+            a, n, p, q = tok_i(ins[0]), tok_i(ins[1]), tok_f(ins[2]), tok_f(ins[3])
+            vp_check(p, "p", "validate_non_negative")
+            vp_check(q, "q", "validate_non_negative")
+            vi_population(a, n)
+            share = float(a) / float(n)
+            return [f_tok(vp_finite_result((p + share * q) * (1.0 - share), "adoption rate"))]
+        if fn == "social_loafing":
+            size, effort, loss = tok_i(ins[0]), tok_f(ins[1]), tok_f(ins[2])
+            vp_check(effort, "individual_effort", "validate_finite")
+            vp_check(loss, "loss_factor", "validate_non_negative")
+            if size == 0:
+                return [f_tok(0.0)]
+            return [f_tok(effort * r_max(1.0 - loss * MP.log(float(size)), 0.1))]
+        if fn in ("groupthink_risk", "collective_intelligence"):
+            xs = [tok_f(t) for t in ins]
+            names = ("cohesion", "insulation", "leader_bias") if fn == "groupthink_risk" else \
+                ("diversity", "independence", "decentralization")
+            for x, name in zip(xs, names):
+                vp_check(x, name, "validate_finite")
+            a, b, c = (v_clamp01(x) for x in xs)
+            if fn == "groupthink_risk":
+                return [f_tok(v_clamp01((0.4 * a + 0.3 * b) + 0.3 * c))]
+            return [f_tok(v_clamp01(((a + b) + c) / 3.0))]
+        if fn == "TuckmanStage::to_json":
+            name = ins[0].split(".", 1)[1]
+            if name not in vi_tuckman_names():
+                return None
+            return [s_tok(json.dumps(name))]
+        if fn == "TuckmanStage::from_json":
+            try:
+                node = VDoc(tok_raw(ins[0])).document()
+                if node[0] == "str":
+                    name = v_read_str(node)
+                elif node[0] == "obj" and len(node[1]) == 1 and node[1][0][1][0] == "null":
+                    name = v_read_str(node[1][0][0])
+                else:
+                    raise VRefuse()
+                if name not in vi_tuckman_names():
+                    raise VRefuse()
+                return [f"e:TuckmanStage.{name}"]
+            except VRefuse:
+                return ["E:Deserialize"]
+    except VFail as f:
+        return f.toks
+    return None
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -1020,6 +1099,9 @@ def model(fn, ins, consts):
     population_rows = population_model(fn, ins)
     if population_rows is not None:
         return population_rows
+    ig_rows = influence_group_model(fn, ins)
+    if ig_rows is not None:
+        return ig_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

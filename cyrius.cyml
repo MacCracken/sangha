@@ -33,4 +33,6 @@ modules = [
     "src/math.cyr",
     "src/json.cyr",
     "src/population.cyr",
+    "src/influence.cyr",
+    "src/group.cyr",
 ]

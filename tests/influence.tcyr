@@ -1,0 +1,232 @@
+# influence.tcyr — rust-old/src/influence.rs's 15 unit tests, ported (M2a part 2), each naming the Rust test it carries;
+# then the port's own: the negative-count refusals (ADR-005 row 5) and 1.1.0's messages.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/influence.cyr"
+
+# |a − b| < tol.
+fn ti_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 of an Ok Result (0.0 otherwise).
+fn ti_val(t, v): f64 {
+    var x: f64 = 0.0;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# The boolean of an Ok Result, or −1 for an Err.
+fn ti_bool(t, v): i64 {
+    if (is_ok(t) == 1) { return v; }
+    return 0 - 1;
+}
+
+# rust src/influence.rs: test_conformity_low_pressure
+fn test_conformity_low_pressure() {
+    test_group("conformity_low_pressure");
+    var t, v = sng_conformity_threshold(0.9, 0.2, 3);
+    assert_eq(ti_bool(t, v), 0, "low pressure: no conformity");
+    return 0;
+}
+
+# rust src/influence.rs: test_conformity_high_pressure
+fn test_conformity_high_pressure() {
+    test_group("conformity_high_pressure");
+    var t, v = sng_conformity_threshold(0.3, 0.8, 5);
+    assert_eq(ti_bool(t, v), 1, "high pressure: conformity");
+    return 0;
+}
+
+# rust src/influence.rs: test_social_proof_weight
+fn test_social_proof_weight() {
+    test_group("social_proof_weight");
+    var t, v = sng_social_proof_weight(25, 100);
+    assert(ti_near(ti_val(t, v), 0.25, 0.0000000001) == 1, "25 of 100");
+    return 0;
+}
+
+# rust src/influence.rs: test_social_proof_zero_pop
+fn test_social_proof_zero_pop() {
+    test_group("social_proof_zero_pop");
+    var t, v = sng_social_proof_weight(0, 0);
+    assert(is_err_result(t) == 1, "an empty population errs");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_diffusion_early
+fn test_bass_diffusion_early() {
+    test_group("bass_diffusion_early");
+    var t, v = sng_bass_diffusion(0, 1000, 0.03, 0.38);
+    assert(ti_near(ti_val(t, v), 0.03, 0.0000000001) == 1, "just p at the start");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_diffusion_saturated
+fn test_bass_diffusion_saturated() {
+    test_group("bass_diffusion_saturated");
+    var t, v = sng_bass_diffusion(1000, 1000, 0.03, 0.38);
+    assert(ti_near(ti_val(t, v), 0.0, 0.0000000001) == 1, "fully adopted: 0");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_diffusion_midpoint
+fn test_bass_diffusion_midpoint() {
+    test_group("bass_diffusion_midpoint");
+    var t, v = sng_bass_diffusion(500, 1000, 0.03, 0.38);
+    assert(ti_near(ti_val(t, v), 0.11, 0.0000000001) == 1, "(0.03 + 0.19) * 0.5 = 0.11");
+    return 0;
+}
+
+# rust src/influence.rs: test_conformity_group_size_zero
+fn test_conformity_group_size_zero() {
+    test_group("conformity_group_size_zero");
+    var t, v = sng_conformity_threshold(0.1, 0.9, 0);
+    assert_eq(ti_bool(t, v), 0, "no group, no pressure");
+    return 0;
+}
+
+# rust src/influence.rs: test_social_proof_full_adoption
+fn test_social_proof_full_adoption() {
+    test_group("social_proof_full_adoption");
+    var t, v = sng_social_proof_weight(100, 100);
+    assert(ti_near(ti_val(t, v), 1.0, 0.0000000001) == 1, "everyone");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_diffusion_zero_pop
+fn test_bass_diffusion_zero_pop() {
+    test_group("bass_diffusion_zero_pop");
+    var t, v = sng_bass_diffusion(0, 0, 0.03, 0.38);
+    assert(is_err_result(t) == 1, "an empty population errs");
+    return 0;
+}
+
+# rust src/influence.rs: test_conformity_nan_error
+fn test_conformity_nan_error() {
+    test_group("conformity_nan_error");
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    var t, v = sng_conformity_threshold(nan, 0.5, 3);
+    assert(is_err_result(t) == 1, "a NaN conviction errs");
+    return 0;
+}
+
+# rust src/influence.rs: test_conformity_size_effect_plateaus
+fn test_conformity_size_effect_plateaus() {
+    test_group("conformity_size_effect_plateaus");
+    var t1, v1 = sng_conformity_threshold(0.85, 1.0, 3);
+    var t2, v2 = sng_conformity_threshold(0.85, 1.0, 4);
+    var t3, v3 = sng_conformity_threshold(0.999, 1.0, 12);
+    assert(ti_bool(t1, v1) == 0 && ti_bool(t2, v2) == 1, "size 3 resists, size 4 conforms");
+    assert_eq(ti_bool(t3, v3), 0, "12 opponents barely add");
+    return 0;
+}
+
+# rust src/influence.rs: test_adopters_exceeding_population_error
+fn test_adopters_exceeding_population_error() {
+    test_group("adopters_exceeding_population_error");
+    var t1, v1 = sng_social_proof_weight(101, 100);
+    var t2, v2 = sng_bass_diffusion(101, 100, 0.03, 0.38);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "more adopters than people");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_negative_coefficients_error
+fn test_bass_negative_coefficients_error() {
+    test_group("bass_negative_coefficients_error");
+    var m1: f64 = -0.01;
+    var m2: f64 = -0.1;
+    var t1, v1 = sng_bass_diffusion(10, 100, m1, 0.38);
+    var t2, v2 = sng_bass_diffusion(10, 100, 0.03, m2);
+    assert(is_err_result(t1) == 1 && is_err_result(t2) == 1, "negative p or q errs");
+    return 0;
+}
+
+# rust src/influence.rs: test_bass_diffusion_peak_reference
+fn test_bass_diffusion_peak_reference() {
+    test_group("bass_diffusion_peak_reference");
+    var p: f64 = 0.03;
+    var q: f64 = 0.38;
+    var qp: f64 = q - p;
+    var q2: f64 = 2.0 * q;
+    var star: f64 = qp / q2;
+    var scaled: f64 = star * 1000000.0;
+    var half: f64 = scaled + 0.5;
+    var peak = f64_to(f64_floor(half));                   # (·).round() as usize, for a positive value
+    var t0, v0 = sng_bass_diffusion(peak, 1000000, p, q);
+    var at_peak: f64 = ti_val(t0, v0);
+    var t1, v1 = sng_bass_diffusion(peak - 50000, 1000000, p, q);
+    var t2, v2 = sng_bass_diffusion(peak + 50000, 1000000, p, q);
+    var below: f64 = ti_val(t1, v1);
+    var above: f64 = ti_val(t2, v2);
+    assert(at_peak > below && at_peak > above, "the rate peaks at F* = (q - p) / 2q");
+    var pq: f64 = p + q;
+    var sq: f64 = pq * pq;
+    var q4: f64 = 4.0 * q;
+    var want: f64 = sq / q4;
+    assert(ti_near(at_peak, want, 0.000000001) == 1, "f(F*) = (p + q)^2 / 4q");
+    return 0;
+}
+
+# The port's own: a negative count is refused before anything else (ADR-005 row 5), and 1.1.0's two messages.
+fn test_counts_and_messages() {
+    test_group("counts_and_messages");
+    var e: SngError;
+    var msg[128];
+    var t1, v1 = sng_social_proof_weight(0 - 1, 10, &e);
+    var mt, mn = sng_error_message(&e, &msg, 128);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_COMPUTATION_ERROR, "a negative adopter count");
+    var want = "computation error: adopters must be non-negative, got -1";
+    assert(is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1, "its message");
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    var t2, v2 = sng_conformity_threshold(nan, 0.5, 0 - 3, &e);
+    assert(is_err_result(t2) == 1 && e.form == _SNG_FORM_COUNT, "the count is checked first");
+    var t3, v3 = sng_bass_diffusion(5, 0, 0.03, 0.38, &e);
+    mt, mn = sng_error_message(&e, &msg, 128);
+    assert(v3 == SNG_ERR_INVALID_POPULATION && memeq(&msg, "invalid population: population must be > 0", mn) == 1,
+      "an empty population, InvalidPopulation");
+    var t4, v4 = sng_bass_diffusion(11, 10, 0.03, 0.38, &e);
+    mt, mn = sng_error_message(&e, &msg, 128);
+    assert(memeq(&msg, "invalid population: adopters (11) cannot exceed population (10)", mn) == 1, "form 8");
+    var m: f64 = -1.0;
+    var t5, v5 = sng_bass_diffusion(11, 10, m, 0.38, &e);
+    assert(e.form == _SNG_FORM_MUST_BE, "p is checked before the adopters, as in 1.1.0");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_conformity_low_pressure();
+    test_conformity_high_pressure();
+    test_social_proof_weight();
+    test_social_proof_zero_pop();
+    test_bass_diffusion_early();
+    test_bass_diffusion_saturated();
+    test_bass_diffusion_midpoint();
+    test_conformity_group_size_zero();
+    test_social_proof_full_adoption();
+    test_bass_diffusion_zero_pop();
+    test_conformity_nan_error();
+    test_conformity_size_effect_plateaus();
+    test_adopters_exceeding_population_error();
+    test_bass_negative_coefficients_error();
+    test_bass_diffusion_peak_reference();
+    test_counts_and_messages();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

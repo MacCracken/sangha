@@ -1,0 +1,132 @@
+# group.cyr — sangha 1.1.0's src/group.rs (M2a part 2): Tuckman's stages, social loafing, groupthink risk and the
+# collective intelligence factor.
+#
+# Each function checks its arguments in 1.1.0's order with 1.1.0's messages and computes in its operation order (P11):
+# `0.4 * c + 0.3 * ins + 0.3 * lb` is ((0.4·c) + (0.3·ins)) + (0.3·lb). `social_loafing`'s ln is the correctly rounded
+# one (src/math.cyr's `_sng_ln`, ADR-006); the clamps are Rust's `f64::clamp` and `max` (src/math.cyr). The group size
+# 1.1.0 takes as a usize is refused when negative, before anything else (ADR-005 row 5).
+
+# 1.1.0's `TuckmanStage`, in declaration order, so its derived ordering is the values' (append-only, never
+# renumbered: the Cyrius form of #[non_exhaustive]).
+enum SngTuckmanStage {
+    SNG_TUCKMAN_STAGE_FORMING = 0;
+    SNG_TUCKMAN_STAGE_STORMING = 1;
+    SNG_TUCKMAN_STAGE_NORMING = 2;
+    SNG_TUCKMAN_STAGE_PERFORMING = 3;
+    SNG_TUCKMAN_STAGE_ADJOURNING = 4;
+}
+
+# The number of stages: every stage is in 0 .. SNG_TUCKMAN_STAGE_COUNT − 1.
+const SNG_TUCKMAN_STAGE_COUNT = 5;
+
+# A stage's Rust variant name ("Forming"), as serde writes it; "Unknown" for a value that is no stage.
+#must_use
+fn sng_tuckman_stage_name(stage): cstring {
+    match stage {
+        SNG_TUCKMAN_STAGE_FORMING => { return "Forming"; }
+        SNG_TUCKMAN_STAGE_STORMING => { return "Storming"; }
+        SNG_TUCKMAN_STAGE_NORMING => { return "Norming"; }
+        SNG_TUCKMAN_STAGE_PERFORMING => { return "Performing"; }
+        SNG_TUCKMAN_STAGE_ADJOURNING => { return "Adjourning"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# Appends the stage as serde writes a unit variant: `"Performing"`. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR (nothing written) for a value that is no stage or a null builder.
+#must_use
+fn sng_tuckman_stage_to_json(stage, sb, err: *SngError = 0): i64 {
+    if (sb == 0 || stage < 0 || stage >= SNG_TUCKMAN_STAGE_COUNT) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_tuckman_stage_to_json needs a stage and a builder");
+    }
+    var name = sng_tuckman_stage_name(stage);
+    var e = _sng_json_w_reserve(sb, strlen(name) + 2);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, name); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a TuckmanStage document, text[0, n), into *out as serde reads a unit variant: `"Forming"` or
+# `{"Forming":null}`. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out untouched), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_tuckman_stage_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_tuckman_stage_from_json needs a stage and a text");
+    }
+    var names[40];
+    var k = 0;
+    while (k < SNG_TUCKMAN_STAGE_COUNT) {
+        store64(&names + k * 8, sng_tuckman_stage_name(k));
+        k = k + 1;
+    }
+    var doc[_SNG_JSON_DOC_SIZE];
+    var j[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(_sng_json_root(&doc), &names, SNG_TUCKMAN_STAGE_COUNT, &j); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    store64(out, load64(&j));
+    return SNG_ERR_NONE;
+}
+
+# `social_loafing(group_size, individual_effort, loss_factor)`: the Ringelmann effect, effort ·
+# max(1 − loss_factor · ln(group_size), 0.1), and 0.0 for an empty group. Errs when individual_effort is non-finite
+# or loss_factor negative or non-finite (or group_size is negative).
+#must_use
+fn sng_social_loafing(group_size, individual_effort: f64, loss_factor: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_count(group_size, "group_size", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_effort, "individual_effort", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(loss_factor, "loss_factor", err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (group_size == 0) {
+        var z: f64 = 0.0;
+        return Ok(load64(&z));
+    }
+    var n: f64 = f64_from(group_size);
+    var l: f64 = _sng_ln(n);
+    var ll: f64 = loss_factor * l;
+    var reduction: f64 = 1.0 - ll;
+    var floor: f64 = _sng_max(reduction, 0.1);
+    var v: f64 = individual_effort * floor;
+    return Ok(load64(&v));
+}
+
+# `groupthink_risk(cohesion, insulation, leader_bias)`: Janis's antecedents, (0.4·c + 0.3·ins + 0.3·lb) clamped to
+# [0, 1], each input clamped to [0, 1] first. Errs when any input is non-finite.
+#must_use
+fn sng_groupthink_risk(cohesion: f64, insulation: f64, leader_bias: f64, err: *SngError = 0): Result {
+    var e = _sng_validate_finite(cohesion, "cohesion", err);
+    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(insulation, "insulation", err); }
+    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(leader_bias, "leader_bias", err); }
+    if (e != SNG_ERR_NONE) { return Err(e); }
+    var c: f64 = _sng_clamp(cohesion, 0.0, 1.0);
+    var ins: f64 = _sng_clamp(insulation, 0.0, 1.0);
+    var lb: f64 = _sng_clamp(leader_bias, 0.0, 1.0);
+    var wc: f64 = 0.4 * c;
+    var wi: f64 = 0.3 * ins;
+    var wl: f64 = 0.3 * lb;
+    var s1: f64 = wc + wi;
+    var s2: f64 = s1 + wl;
+    var r: f64 = _sng_clamp(s2, 0.0, 1.0);
+    return Ok(load64(&r));
+}
+
+# `collective_intelligence(diversity, independence, decentralization)`: Surowiecki's conditions, the mean of the three
+# each clamped to [0, 1], clamped again. Errs when any input is non-finite.
+#must_use
+fn sng_collective_intelligence(diversity: f64, independence: f64, decentralization: f64, err: *SngError = 0): Result {
+    var e = _sng_validate_finite(diversity, "diversity", err);
+    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(independence, "independence", err); }
+    if (e == SNG_ERR_NONE) { e = _sng_validate_finite(decentralization, "decentralization", err); }
+    if (e != SNG_ERR_NONE) { return Err(e); }
+    var d: f64 = _sng_clamp(diversity, 0.0, 1.0);
+    var i: f64 = _sng_clamp(independence, 0.0, 1.0);
+    var dec: f64 = _sng_clamp(decentralization, 0.0, 1.0);
+    var s1: f64 = d + i;
+    var s2: f64 = s1 + dec;
+    var m: f64 = s2 / 3.0;
+    var r: f64 = _sng_clamp(m, 0.0, 1.0);
+    return Ok(load64(&r));
+}

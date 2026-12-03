@@ -1,0 +1,72 @@
+# influence.cyr — sangha 1.1.0's src/influence.rs (M2a part 2): conformity, social proof and Bass diffusion.
+#
+# Each function checks its arguments in 1.1.0's order with 1.1.0's messages and computes in its operation order (P11).
+# The counts 1.1.0 takes as usizes are i64 here and are refused when negative, before anything else (ADR-005 row 5,
+# `_sng_validate_count`). `conformity_threshold`'s exp is the correctly rounded one (src/math.cyr's `_sng_exp`,
+# ADR-006), so its decision is the accurate one even where the pressure term lands within an ulp of the conviction.
+
+# `validate_adopters`: InvalidPopulation "population must be > 0" for an empty population, then "adopters ({a})
+# cannot exceed population ({p})" (form 8).
+#must_use
+fn _sng_validate_adopters(adopters, population, err: *SngError = 0): i64 {
+    if (population == 0) { return _sng_fail_text(err, SNG_ERR_INVALID_POPULATION, "population must be > 0"); }
+    if (adopters > population) {
+        return _sng_fail(err, SNG_ERR_INVALID_POPULATION, _SNG_FORM_ADOPTERS, "", adopters, "", population);
+    }
+    return SNG_ERR_NONE;
+}
+
+# `conformity_threshold(individual_conviction, group_pressure, group_size)`: Asch's model, Ok(1) when
+# group_pressure · (1 − e^(−0.5 · group_size)) > individual_conviction, else Ok(0). Errs when either f64 is
+# non-finite (or group_size is negative).
+#must_use
+fn sng_conformity_threshold(individual_conviction: f64, group_pressure: f64, group_size, err: *SngError = 0): Result {
+    var c = _sng_validate_count(group_size, "group_size", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(individual_conviction, "individual_conviction", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(group_pressure, "group_pressure", err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var n: f64 = f64_from(group_size);
+    var x: f64 = -0.5;
+    var xn: f64 = x * n;
+    var ex: f64 = _sng_exp(xn);
+    var size_effect: f64 = 1.0 - ex;
+    var total: f64 = group_pressure * size_effect;
+    if (total > individual_conviction) { return Ok(1); }
+    return Ok(0);
+}
+
+# `social_proof_weight(adopters, population)`: adopters / population, the adopted fraction. Errs as
+# `validate_adopters` does (or for a negative count).
+#must_use
+fn sng_social_proof_weight(adopters, population, err: *SngError = 0): Result {
+    var c = _sng_validate_count(adopters, "adopters", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var a: f64 = f64_from(adopters);
+    var p: f64 = f64_from(population);
+    var w: f64 = a / p;
+    return Ok(load64(&w));
+}
+
+# `bass_diffusion(adopters, population, p, q)`: Bass's adoption rate (p + q·F)·(1 − F), F = adopters / population.
+# Errs when p or q is negative or non-finite, then as `validate_adopters` does, or when the rate overflows.
+#must_use
+fn sng_bass_diffusion(adopters, population, p: f64, q: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_count(adopters, "adopters", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_count(population, "population", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(p, "p", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(q, "q", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_adopters(adopters, population, err); }
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var a: f64 = f64_from(adopters);
+    var n: f64 = f64_from(population);
+    var f: f64 = a / n;
+    var qf: f64 = q * f;
+    var pull: f64 = p + qf;
+    var rest: f64 = 1.0 - f;
+    var rate: f64 = pull * rest;
+    c = _sng_finite_result(rate, "adoption rate", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    return Ok(load64(&rate));
+}

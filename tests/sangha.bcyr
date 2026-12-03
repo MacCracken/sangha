@@ -26,6 +26,8 @@ include "src/json.cyr"
 include "src/sort.cyr"
 include "src/adjacency.cyr"
 include "src/population.cyr"
+include "src/influence.cyr"
+include "src/group.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -441,6 +443,61 @@ fn bench_population_logistic(): i64 {
     return 0;
 }
 
+# influence/conformity_threshold: conformity_threshold(0.5, 0.7, 5), 10^6 times.
+fn bench_influence_conformity(): i64 {
+    _bn_args[0] = 0.5;
+    _bn_args[1] = 0.7;
+    var size = 5;
+    var b = bench_new("influence/conformity_threshold");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_conformity_threshold(_bn_args[0], _bn_args[1], size);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# influence/bass_diffusion: bass_diffusion(200, 1000, 0.03, 0.38), 10^6 times.
+fn bench_influence_bass(): i64 {
+    _bn_args[0] = 0.03;
+    _bn_args[1] = 0.38;
+    var adopters = 200;
+    var population = 1000;
+    var b = bench_new("influence/bass_diffusion");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_bass_diffusion(adopters, population, _bn_args[0], _bn_args[1]);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
+# group/social_loafing: social_loafing(10, 100.0, 0.1), 10^6 times.
+fn bench_group_loafing(): i64 {
+    _bn_args[0] = 100.0;
+    _bn_args[1] = 0.1;
+    var size = 10;
+    var b = bench_new("group/social_loafing");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_social_loafing(size, _bn_args[0], _bn_args[1]);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -459,6 +516,9 @@ fn main(): i64 {
     bench_adjacency();
     bench_population_sir_step();
     bench_population_logistic();
+    bench_influence_conformity();
+    bench_influence_bass();
+    bench_group_loafing();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

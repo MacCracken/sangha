@@ -50,7 +50,9 @@ struct SngError {
 # 1 `{name} must be {req}, got {value}`; 2 `{name}[{index}] must be {req}, got {value}`;
 # 3 `{name} is not finite (overflow), got {value}`; 4 `cannot allocate {index} elements`;
 # 5 `node index {index} out of bounds for {value} nodes`; 6 the fixed text `{name}`; 7 the counted text of `{index}`
-# bytes at `{name}` (a String payload, which may hold any byte, NUL included). 0: nothing recorded.
+# bytes at `{name}` (a String payload, which may hold any byte, NUL included); 8 influence.rs's `adopters ({index})
+# cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
+# count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed. 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -59,6 +61,8 @@ const _SNG_FORM_ALLOCATION = 4;
 const _SNG_FORM_NODE_BOUNDS = 5;
 const _SNG_FORM_TEXT = 6;
 const _SNG_FORM_TEXT_N = 7;
+const _SNG_FORM_ADOPTERS = 8;
+const _SNG_FORM_COUNT = 9;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -126,6 +130,14 @@ fn _sng_fail_text(err: *SngError, kind, text): i64 {
 # A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
 fn _sng_fail_text_n(err: *SngError, kind, p, n): i64 {
     return _sng_fail(err, kind, _SNG_FORM_TEXT_N, p, n, "", 0);
+}
+
+# ADR-005 row 5: a count 1.1.0 takes as a usize must be ≥ 0 here. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with
+# `{name} must be non-negative, got {n}` (form 9).
+#must_use
+fn _sng_validate_count(n, name, err: *SngError = 0): i64 {
+    if (n >= 0) { return SNG_ERR_NONE; }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_COUNT, name, n, "", 0);
 }
 
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
@@ -299,6 +311,23 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
     }
     if (form == _SNG_FORM_TEXT) { return _sng_err_cstr(buf, cap, at, err.name); }
     if (form == _SNG_FORM_TEXT_N) { return _sng_err_put(buf, cap, at, err.name, err.index); }
+    if (form == _SNG_FORM_ADOPTERS) {
+        at = _sng_err_cstr(buf, cap, at, "adopters (");
+        at = _sng_err_dec(buf, cap, at, err.index);
+        at = _sng_err_cstr(buf, cap, at, ") cannot exceed population (");
+        at = _sng_err_dec(buf, cap, at, err.value);
+        return _sng_err_cstr(buf, cap, at, ")");
+    }
+    if (form == _SNG_FORM_COUNT) {
+        at = _sng_err_cstr(buf, cap, at, err.name);
+        at = _sng_err_cstr(buf, cap, at, " must be non-negative, got ");
+        if (err.index < 0) {
+            at = _sng_err_cstr(buf, cap, at, "-");
+            if (err.index == 0 - 9223372036854775807 - 1) { return _sng_err_cstr(buf, cap, at, "9223372036854775808"); }
+            return _sng_err_dec(buf, cap, at, 0 - err.index);
+        }
+        return _sng_err_dec(buf, cap, at, err.index);
+    }
     return at;
 }
 

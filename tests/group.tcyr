@@ -1,0 +1,237 @@
+# group.tcyr — rust-old/src/group.rs's 16 unit tests, ported (M2a part 2), each naming the Rust test it carries; then
+# the port's own: the stage names and values, the JSON forms and refusals, a negative group size.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/group.cyr"
+
+# |a − b| < tol.
+fn tg_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 of an Ok Result (a NaN otherwise, which every comparison rejects).
+fn tg_val(t, v): f64 {
+    var x: f64 = 0.0;
+    store64(&x, 0x7FF8000000000000);
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# A stage written and read back, or −1.
+fn tg_roundtrip(stage): i64 {
+    var sb = str_builder_new();
+    if (sng_tuckman_stage_to_json(stage, sb) != SNG_ERR_NONE) { return 0 - 1; }
+    var back = 0 - 1;
+    if (sng_tuckman_stage_from_json(load64(sb), load64(sb + 8), &back) != SNG_ERR_NONE) { return 0 - 1; }
+    return back;
+}
+
+# rust src/group.rs: test_social_loafing_individual
+fn test_social_loafing_individual() {
+    test_group("social_loafing_individual");
+    var t, v = sng_social_loafing(1, 100.0, 0.1);
+    assert(tg_near(tg_val(t, v), 100.0, 0.0000000001) == 1, "ln(1) = 0: full effort");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_group
+fn test_social_loafing_group() {
+    test_group("social_loafing_group");
+    var t, v = sng_social_loafing(10, 100.0, 0.1);
+    var x: f64 = tg_val(t, v);
+    assert(x < 100.0, "less effort in a group");
+    return 0;
+}
+
+# rust src/group.rs: test_groupthink_low_risk
+fn test_groupthink_low_risk() {
+    test_group("groupthink_low_risk");
+    var t, v = sng_groupthink_risk(0.2, 0.1, 0.1);
+    var x: f64 = tg_val(t, v);
+    assert(x < 0.2, "low risk");
+    return 0;
+}
+
+# rust src/group.rs: test_groupthink_high_risk
+fn test_groupthink_high_risk() {
+    test_group("groupthink_high_risk");
+    var t, v = sng_groupthink_risk(0.9, 0.9, 0.9);
+    var x: f64 = tg_val(t, v);
+    assert(x > 0.8, "high risk");
+    return 0;
+}
+
+# rust src/group.rs: test_collective_intelligence
+fn test_collective_intelligence() {
+    test_group("collective_intelligence");
+    var t, v = sng_collective_intelligence(0.8, 0.7, 0.9);
+    var x: f64 = tg_val(t, v);
+    assert(x > 0.7, "the mean of 0.8, 0.7, 0.9");
+    return 0;
+}
+
+# rust src/group.rs: test_tuckman_ordering
+fn test_tuckman_ordering() {
+    test_group("tuckman_ordering");
+    assert(SNG_TUCKMAN_STAGE_FORMING < SNG_TUCKMAN_STAGE_STORMING, "Forming < Storming");
+    assert(SNG_TUCKMAN_STAGE_STORMING < SNG_TUCKMAN_STAGE_NORMING, "Storming < Norming");
+    assert(SNG_TUCKMAN_STAGE_NORMING < SNG_TUCKMAN_STAGE_PERFORMING, "Norming < Performing");
+    return 0;
+}
+
+# rust src/group.rs: test_tuckman_serde_roundtrip
+fn test_tuckman_serde_roundtrip() {
+    test_group("tuckman_serde_roundtrip");
+    assert_eq(tg_roundtrip(SNG_TUCKMAN_STAGE_PERFORMING), SNG_TUCKMAN_STAGE_PERFORMING, "Performing round-trips");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_zero_group
+fn test_social_loafing_zero_group() {
+    test_group("social_loafing_zero_group");
+    var t, v = sng_social_loafing(0, 100.0, 0.1);
+    assert(tg_near(tg_val(t, v), 0.0, 0.0000000001) == 1, "no group, no effort");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_minimum_floor
+fn test_social_loafing_minimum_floor() {
+    test_group("social_loafing_minimum_floor");
+    var t, v = sng_social_loafing(1000000, 100.0, 0.5);
+    assert(tg_near(tg_val(t, v), 10.0, 0.0000000001) == 1, "the 10% floor");
+    return 0;
+}
+
+# rust src/group.rs: test_groupthink_risk_clamping
+fn test_groupthink_risk_clamping() {
+    test_group("groupthink_risk_clamping");
+    var m: f64 = -0.5;
+    var t, v = sng_groupthink_risk(1.5, m, 2.0);
+    var x: f64 = tg_val(t, v);
+    assert(x >= 0.0 && x <= 1.0, "out-of-range inputs are clamped");
+    return 0;
+}
+
+# rust src/group.rs: test_groupthink_risk_boundaries
+fn test_groupthink_risk_boundaries() {
+    test_group("groupthink_risk_boundaries");
+    var t1, v1 = sng_groupthink_risk(0.0, 0.0, 0.0);
+    var t2, v2 = sng_groupthink_risk(1.0, 1.0, 1.0);
+    assert(tg_near(tg_val(t1, v1), 0.0, 0.0000000001) == 1, "0");
+    assert(tg_near(tg_val(t2, v2), 1.0, 0.0000000001) == 1, "1");
+    return 0;
+}
+
+# rust src/group.rs: test_collective_intelligence_boundaries
+fn test_collective_intelligence_boundaries() {
+    test_group("collective_intelligence_boundaries");
+    var t1, v1 = sng_collective_intelligence(0.0, 0.0, 0.0);
+    var t2, v2 = sng_collective_intelligence(1.0, 1.0, 1.0);
+    assert(tg_near(tg_val(t1, v1), 0.0, 0.0000000001) == 1, "0");
+    assert(tg_near(tg_val(t2, v2), 1.0, 0.0000000001) == 1, "1");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_nan_error
+fn test_social_loafing_nan_error() {
+    test_group("social_loafing_nan_error");
+    var nan: f64 = 0.0;
+    store64(&nan, 0x7FF8000000000000);
+    var t, v = sng_social_loafing(5, nan, 0.1);
+    assert(is_err_result(t) == 1, "a NaN effort errs");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_reference_value
+fn test_social_loafing_reference_value() {
+    test_group("social_loafing_reference_value");
+    var t, v = sng_social_loafing(10, 100.0, 0.1);
+    var l: f64 = _sng_ln(10.0);
+    var ll: f64 = 0.1 * l;
+    var r: f64 = 1.0 - ll;
+    var want: f64 = 100.0 * r;
+    assert(tg_near(tg_val(t, v), want, 0.000000000001) == 1, "100 * (1 - 0.1 ln 10)");
+    return 0;
+}
+
+# rust src/group.rs: test_social_loafing_negative_loss_factor_error
+fn test_social_loafing_negative_loss_factor_error() {
+    test_group("social_loafing_negative_loss_factor_error");
+    var m: f64 = -0.1;
+    var t, v = sng_social_loafing(10, 100.0, m);
+    assert(is_err_result(t) == 1, "a negative loss factor errs");
+    return 0;
+}
+
+# rust src/group.rs: test_tuckman_serde_roundtrip_all_variants
+fn test_tuckman_serde_roundtrip_all_variants() {
+    test_group("tuckman_serde_roundtrip_all_variants");
+    var all = 1;
+    var k = 0;
+    while (k < SNG_TUCKMAN_STAGE_COUNT) {
+        if (tg_roundtrip(k) != k) { all = 0; }
+        k = k + 1;
+    }
+    assert(all == 1, "every stage round-trips");
+    return 0;
+}
+
+# The port's own: names, the map form, refusals, and a negative group size.
+fn test_stage_json_and_counts() {
+    test_group("stage_json_and_counts");
+    assert(memeq(sng_tuckman_stage_name(SNG_TUCKMAN_STAGE_ADJOURNING), "Adjourning", 11) == 1, "a name");
+    assert(memeq(sng_tuckman_stage_name(9), "Unknown", 8) == 1, "a value that is no stage");
+    var st = 0 - 1;
+    assert_eq(sng_tuckman_stage_from_json("{\"Storming\":null}", 17, &st), SNG_ERR_NONE, "the map form");
+    assert_eq(st, SNG_TUCKMAN_STAGE_STORMING, "Storming");
+    st = 7;
+    assert_eq(sng_tuckman_stage_from_json("\"storming\"", 10, &st), SNG_ERR_DESERIALIZE, "another case");
+    assert_eq(sng_tuckman_stage_from_json("1", 1, &st), SNG_ERR_DESERIALIZE, "a variant index");
+    assert_eq(sng_tuckman_stage_from_json("{\"Storming\":0}", 14, &st), SNG_ERR_DESERIALIZE, "a value, not null");
+    assert_eq(st, 7, "out untouched");
+    var sb = str_builder_new();
+    assert_eq(sng_tuckman_stage_to_json(5, sb), SNG_ERR_COMPUTATION_ERROR, "no such stage");
+    assert_eq(load64(sb + 8), 0, "nothing written");
+    var e: SngError;
+    var t, v = sng_social_loafing(0 - 1, 100.0, 0.1, &e);
+    assert(is_err_result(t) == 1 && e.form == _SNG_FORM_COUNT, "a negative group size (ADR-005 row 5)");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_social_loafing_individual();
+    test_social_loafing_group();
+    test_groupthink_low_risk();
+    test_groupthink_high_risk();
+    test_collective_intelligence();
+    test_tuckman_ordering();
+    test_tuckman_serde_roundtrip();
+    test_social_loafing_zero_group();
+    test_social_loafing_minimum_floor();
+    test_groupthink_risk_clamping();
+    test_groupthink_risk_boundaries();
+    test_collective_intelligence_boundaries();
+    test_social_loafing_nan_error();
+    test_social_loafing_reference_value();
+    test_social_loafing_negative_loss_factor_error();
+    test_tuckman_serde_roundtrip_all_variants();
+    test_stage_json_and_counts();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

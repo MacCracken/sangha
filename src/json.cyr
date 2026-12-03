@@ -30,7 +30,8 @@
 #    - an enum's externally tagged newtype variant: the one-member object `{"Name": value}`;
 #    - a struct (M2a part 1, with `SirState`): serde derive's map form, every field once, unknown members skipped, or
 #      its sequence form, the fields in order (`_sng_json_struct`).
-#    (A unit variant's reader joins with the first enum that needs it.)
+#    - an enum's unit variant (M2a part 2, with `TuckmanStage`): the string `"Name"`, or the one-member object
+#      `{"Name": null}` (`_sng_json_unit_variant`).
 #    One divergence is accepted (ADR-005 row 14): serde_json skips an unknown member's value without bayan's checks,
 #    so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape reads in
 #    Rust and is refused here. No document sangha or 1.1.0 writes has one.
@@ -633,6 +634,29 @@ fn _sng_json_struct(v, names, nf, slots): i64 {
         if (load64(slots + i * 8) == 0) { return SNG_ERR_DESERIALIZE; }       # serde's "missing field"
         i = i + 1;
     }
+    return SNG_ERR_NONE;
+}
+
+# An enum's unit variant, externally tagged: the string "Name", or the one-member object {"Name": null}, as serde_json
+# reads one. out gets the variant's index among names[0, n). Another name or case, a variant index, any other value
+# for the object's member, or a second member refuses (SNG_ERR_DESERIALIZE).
+#must_use
+fn _sng_json_unit_variant(v, names, n, out): i64 {
+    if (v == 0) { return SNG_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    var key = 0;
+    if (t == JTAG_STR) {
+        key = bayan_json_v_str(v);
+    } elif (t == JTAG_OBJ) {
+        if (bayan_json_v_obj_len(v) != 1) { return SNG_ERR_DESERIALIZE; }
+        if (bayan_json_v_tag(bayan_json_v_obj_val(v, 0)) != JTAG_NULL) { return SNG_ERR_DESERIALIZE; }
+        key = bayan_json_v_obj_key(v, 0);
+    } else {
+        return SNG_ERR_DESERIALIZE;
+    }
+    var j = _sng_json_name_index(key, names, n);
+    if (j < 0) { return SNG_ERR_DESERIALIZE; }
+    store64(out, j);
     return SNG_ERR_NONE;
 }
 

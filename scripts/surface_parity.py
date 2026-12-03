@@ -27,9 +27,9 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 
-PORTED = ["error", "math", "population"]
+PORTED = ["error", "math", "population", "influence", "group"]
 SCHEDULED = {
-    "influence": "M2a", "group": "M2a", "opinion": "M2b", "inequality": "M2b",
+    "opinion": "M2b", "inequality": "M2b",
     "game_theory": "M2b", "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
@@ -38,6 +38,7 @@ WIRING = {"lib": "module declarations and the features: the [lib] module list (A
 TYPES = {
     "SanghaError": ("SngErr", "error"),
     "SirState": ("SngSirState", "sir_state"),
+    "TuckmanStage": ("SngTuckmanStage", "tuckman_stage"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],

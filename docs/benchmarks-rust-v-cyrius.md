@@ -17,7 +17,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   runs after M0 step 0: `rust-old/` is never built again (ADR-004), so this column is final.
 - **Cyrius:** `cyrius bench` on cyrius 6.7.18, x86_64 ELF, from M1; each twin takes the same inputs, read from a global
   array each call as criterion's `black_box` keeps them opaque, and the column is the lowest of three pinned runs
-  (`taskset -c 2`). M2a part 1 (2026-12-02, load 5–6): the population twins run 10–11× Rust. Each call makes six
+  (`taskset -c 2`). M2a (2026-12-02, load 5–6; parts 1 and 2 measured together at part 2): the five twins run
+  8–14× Rust, `social_loafing` the most, its correctly rounded ln (57 ns, ADR-006) against glibc's. Each call makes six
   validator calls (a name and the error record each) where rustc inlines the comparisons; an inline in-range test
   ahead of the validators measured 25 % faster (`logistic_growth` 32 → 24 ns, interleaved) and is left for the
   milestone-end review, since it would duplicate every function's checks.
@@ -27,8 +28,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 |---|---|---|---|---|
 | `inequality/gini_coefficient_100` | 321 ns | B | — | — |
 | `inequality/lorenz_curve_1000` | 14.9 µs | B | — | — |
-| `population/sir_step` | 7.84 ns | B | 89 ns | 11.4× |
-| `population/logistic_growth` | 3.46 ns | A | 33 ns | 9.5× |
+| `population/sir_step` | 7.84 ns | B | 85 ns | 10.8× |
+| `population/logistic_growth` | 3.46 ns | A | 31 ns | 9.0× |
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | — | — |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
@@ -40,9 +41,9 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `network/watts_strogatz_1000_10` | 112 µs | A | — | — |
 | `opinion/deffuant_interaction` | 7.28 ns | A | — | — |
 | `opinion/echo_chamber_index_100` | 156 ns | A | — | — |
-| `influence/conformity_threshold` | 9.98 ns | A | — | — |
-| `influence/bass_diffusion` | 4.95 ns | B | — | — |
-| `group/social_loafing` | 8.06 ns | B | — | — |
+| `influence/conformity_threshold` | 9.98 ns | A | 83 ns | 8.3× |
+| `influence/bass_diffusion` | 4.95 ns | B | 42 ns | 8.5× |
+| `group/social_loafing` | 8.06 ns | B | 109 ns | 13.5× |
 | `collective/borda_count_50v_5c` | 818 ns | B | — | — |
 | `collective/jury_theorem_101` | 889 ns | B | — | — |
 | `collective/condorcet_50v_10c` | 2.17 µs | B | — | — |

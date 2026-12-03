@@ -877,3 +877,72 @@ every function's checks, so it is left for the milestone-end review.
 The first run failed in the probes, not in anything this part changed. p1_math's PE run, untouched since M0, exited 0
 with no output, wine's known truncation under load. The probe runner now retries such a run once and prints the retry,
 as `cr_verify.py` does; a rerun was green with no retry needed.
+
+## 15. M2a part 2: influence and group, completing M2a (2026-12-02)
+
+**`src/influence.cyr`** has `conformity_threshold`, `social_proof_weight` and `bass_diffusion`. **`src/group.cyr`**
+has:
+- `TuckmanStage`: values in declaration order, so the derived ordering is the values', append-only; its name; its
+  serde JSON;
+- `social_loafing`, `groupthink_risk` and `collective_intelligence`.
+
+1.1.0's checks, messages and operation order are kept. The exp and ln are the correctly rounded ones (ADR-006), and the
+clamps are Rust's (`f64::clamp`, `max`).
+
+The error record gains two append-only forms:
+- **Form 8:** influence.rs's "adopters ({a}) cannot exceed population ({p})". "population must be > 0" is a fixed text.
+- **Form 9:** "{name} must be non-negative, got {n}", the one message for a negative count where 1.1.0 takes a usize
+  (ADR-005 row 5). It is checked before anything else, as Rust's type would be, and `sir_trajectory` now uses it too.
+
+The JSON layer gains serde's unit-variant reader: `"Name"` or `{"Name": null}`. Any other case, a variant index, a
+non-null member or a second member refuses.
+
+**Golden rows**, both models in agreement on all 44,708 rows:
+
+| Module | Function | Class | Rows |
+|---|---|---|---:|
+| `influence` | `conformity_threshold` | A | 1,008 |
+| `influence` | `social_proof_weight` | B | 211 |
+| `influence` | `bass_diffusion` | B | 1,104 |
+| `group` | `social_loafing` | C (ln, 0 ulp) | 429 |
+| `group` | `groupthink_risk` | B | 370 |
+| `group` | `collective_intelligence` | B | 370 |
+| `group` | `TuckmanStage::to_json` / `::from_json` | A | 5 / 26 |
+
+The replay is identical on x86_64 ELF, `--bounds`, PE and aarch64: 44,702 ok and 6 accepted (rows 5 and 14). The
+TuckmanStage variants are read from group.rs's enum in both models.
+
+**What `conformity_threshold`'s rows can and can't see.** Rows put the conviction at the pressure term and at the
+doubles either side of it, for every group size from 0 to 100, to test the strict `>`. They can't test the exp's last
+bit through the boolean. A scratch build with the stdlib's exp passed every row, even with sizes to 1,500. Once
+e^(−0.5n) < 0.5, an ulp of it is at most half an ulp of `1 − e`, which the subtraction absorbs, so only size 1 could
+show it, and there the stdlib happens to round correctly. The rows were cut back to 0–100. The correctly rounded exp
+is still the one used (ADR-006); `cr_verify.py` checks it, not these rows.
+
+**The accuracy report** now covers 32 functions:
+- `social_loafing`: up to 2.2 ulp from the exact definition;
+- the weighted sums: 1.2 ulp, since the weights 0.4 and 0.3 aren't exact in binary;
+- `social_proof_weight`: up to 2 ulp once the counts pass 2⁵³;
+- `bass_diffusion` at 2⁵³ + 1 adopters of 2⁵³ + 3: 7·10¹⁵ ulp. Both counts round to the same double, so F = 1 and the
+  rate is 0. That is 1.1.0's `as f64`, ported as it is, and it goes on the roadmap.
+
+**Tests:** `tests/influence.tcyr` (23 assertions) and `tests/group.tcyr` (32) carry the modules' 15 and 16 tests. The
+port's own tests cover the negative counts, both new messages, the validation order (p before the adopters, as in
+1.1.0), and the stage names, the map form and the refusals. The Rust-test ledger stands at 73 of 425.
+
+**The Rust twins:**
+
+| Twin | Cyrius | Rust | Ratio |
+|---|---|---|---|
+| `conformity_threshold` | 83 ns | 9.98 ns | 8.3× |
+| `bass_diffusion` | 42 ns | 4.95 ns | 8.5× |
+| `social_loafing` | 109 ns | 8.06 ns | 13.5× |
+
+`social_loafing` carries the correctly rounded ln. Remeasured with them, `sir_step` takes 85 ns and
+`logistic_growth` 31 ns.
+
+**Gates:** all steps exit 0 in 237 s at load 5–6, with no probe retry needed:
+- the eleven test files pass on four targets with identical output;
+- coverage is 22 of 22 public functions;
+- surface parity covers five modules ported (`influence` 3 of 3 items, `group` 11 of 11);
+- the ledgers, the fuzz harness and the probes pass.

@@ -37,7 +37,9 @@ decision rather than a bug fix:
 - The accuracy report (M2a part 1) also measures cancellation in 1.1.0's models: `logistic_growth`'s `r·N·(1 − N/K)`
   loses up to 97 ulp near N = K, `sir_step`'s `βSI − γI` up to 168 ulp, and `herd_immunity_threshold` up to 16 ulp
   near R₀ = 1. Candidate: forms that avoid the cancellation (r·N·(K − N)/K, for one), each its own decision, since
-  the port reproduces 1.1.0's forms.
+  the port reproduces 1.1.0's forms. And `bass_diffusion` past 2⁵³ people: `adopters as f64` and
+  `population as f64` can round to the same double, so F = 1 and the rate is 0 where it is not (2⁵³ + 1 of 2⁵³ + 3).
+  Candidate: F computed from the exact ratio of the integers.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

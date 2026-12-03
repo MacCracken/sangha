@@ -36,7 +36,12 @@ Modules (in tests/golden/modules.txt order):
   validators and messages: `logistic_growth`, `logistic_growth_step`, `sir_step`, `r_naught`,
   `herd_immunity_threshold` (class B: + − × ÷ only), `sir_trajectory` (class T: every state of every frame),
   `SirState::new` (A), and SirState's serde JSON, written (A, bytes) and read (A, the value or `E:Deserialize`),
-  over special values, the overflow edges and seeded grids.
+  over special values, the overflow edges and seeded grids;
+- influence and group: src/influence.rs and src/group.rs (M2a part 2), transcribed the same way:
+  `conformity_threshold` (A, its boolean, with rows at the pressure term and the doubles either side of it, where
+  the correctly rounded exp decides), `social_proof_weight`, `bass_diffusion` (B); `social_loafing` (C: its ln),
+  `groupthink_risk`, `collective_intelligence` (B), and TuckmanStage's serde JSON (A), its variants read from the
+  source.
 """
 import decimal
 import math
@@ -1147,8 +1152,203 @@ def gen_population():
     return m
 
 
+# ── influence and group (M2a part 2) ──
+
+ADOPTERS_SNIPPET = ('fn validate_adopters(adopters: usize, population: usize) -> Result<()> { if population == 0 { return '
+                    'Err(SanghaError::InvalidPopulation( "population must be > 0".into(), )); } if adopters > population '
+                    '{ return Err(SanghaError::InvalidPopulation(format!( "adopters ({adopters}) cannot exceed '
+                    'population ({population})" ))); } Ok(()) }')
+
+
+def inf_adopters(a, p):
+    if p == 0:
+        fail("population must be > 0", "InvalidPopulation")
+    if a > p:
+        fail(f"adopters ({a}) cannot exceed population ({p})", "InvalidPopulation")
+
+
+def inf_conformity(t, conviction, pressure, size):
+    v_finite(conviction, "individual_conviction", t)
+    v_finite(pressure, "group_pressure", t)
+    size_effect = 1.0 - mpfr.exp(-0.5 * float(size))
+    return pressure * size_effect > conviction
+
+
+def inf_bass(t, a, n, p, q):
+    v_non_negative(p, "p", t)
+    v_non_negative(q, "q", t)
+    inf_adopters(a, n)
+    f = float(a) / float(n)
+    return finite_result((p + q * f) * (1.0 - f), "adoption rate", t)
+
+
+def grp_loafing(t, size, effort, loss):
+    v_finite(effort, "individual_effort", t)
+    v_non_negative(loss, "loss_factor", t)
+    if size == 0:
+        return 0.0
+    return effort * rmax(1.0 - loss * mpfr.ln(float(size)), 0.1)
+
+
+def grp_groupthink(t, c, ins, lb):
+    v_finite(c, "cohesion", t)
+    v_finite(ins, "insulation", t)
+    v_finite(lb, "leader_bias", t)
+    c, ins, lb = rclamp(c, 0.0, 1.0), rclamp(ins, 0.0, 1.0), rclamp(lb, 0.0, 1.0)
+    return rclamp(0.4 * c + 0.3 * ins + 0.3 * lb, 0.0, 1.0)
+
+
+def grp_collective(t, d, i, dec):
+    v_finite(d, "diversity", t)
+    v_finite(i, "independence", t)
+    v_finite(dec, "decentralization", t)
+    d, i, dec = rclamp(d, 0.0, 1.0), rclamp(i, 0.0, 1.0), rclamp(dec, 0.0, 1.0)
+    return rclamp((d + i + dec) / 3.0, 0.0, 1.0)
+
+
+def try_row(m, fn, cls, ins, compute):
+    try:
+        outs = compute()
+    except Fail as f:
+        outs = f.toks
+    m.row(fn, cls, ins, outs)
+
+
+def gen_influence():
+    m = g.Module("influence")
+    t = error_templates()
+    rustsrc.require("influence", ADOPTERS_SNIPPET)
+    for snippet in ("validate_finite(individual_conviction, \"individual_conviction\")?; validate_finite(group_pressure, "
+                    "\"group_pressure\")?; let size_effect = 1.0 - exp(-0.5 * group_size as f64); let total_pressure = "
+                    "group_pressure * size_effect; Ok(total_pressure > individual_conviction)",
+                    "Ok(adopters as f64 / population as f64)",
+                    "validate_non_negative(p, \"p\")?; validate_non_negative(q, \"q\")?; validate_adopters(adopters, "
+                    "population)?; let f_t = adopters as f64 / population as f64; finite_result((p + q * f_t) * (1.0 - "
+                    "f_t), \"adoption rate\")"):
+        rustsrc.require("influence", snippet)
+    rng = Rng(0x696E666C)                    # "infl"
+    sizes = [0, 1, 2, 3, 4, 5, 10, 12, 100, 1000, 1 << 31, (1 << 53) + 1, (1 << 62)]
+    sp = list(SPECIAL) + [0.85, 0.999, 1e300]
+    for x in sp:
+        for size in (3, 5):
+            try_row(m, "conformity_threshold", "A", [g.f(x), g.f(0.7), g.i(size)],
+                    lambda x=x, s=size: [g.b(inf_conformity(t, x, 0.7, s))])
+            try_row(m, "conformity_threshold", "A", [g.f(0.5), g.f(x), g.i(size)],
+                    lambda x=x, s=size: [g.b(inf_conformity(t, 0.5, x, s))])
+    for size in sizes:
+        for pressure in (1.0, 0.7, 0.3, 1e-300, 2.5):
+            term = pressure * (1.0 - mpfr.exp(-0.5 * float(size)))
+            for conv in (term, math.nextafter(term, -INF), math.nextafter(term, INF), 0.0, 0.85):
+                try_row(m, "conformity_threshold", "A", [g.f(conv), g.f(pressure), g.i(size)],
+                        lambda c=conv, p=pressure, s=size: [g.b(inf_conformity(t, c, p, s))])
+    # Group sizes 0 … 100 with the conviction at the pressure term and either side: the strict `>` at its boundary.
+    # (The boolean barely sees the exp's last bit: once e^(−0.5n) < 0.5, an ulp of it is at most half an ulp of 1 − e,
+    # and the subtraction absorbs it; a scratch build with the stdlib's exp passed every row.)
+    for size in range(0, 101):
+        term = 1.0 - mpfr.exp(-0.5 * float(size))
+        for conv in (term, math.nextafter(term, -INF), math.nextafter(term, INF)):
+            try_row(m, "conformity_threshold", "A", [g.f(conv), g.f(1.0), g.i(size)],
+                    lambda c=conv, s=size: [g.b(inf_conformity(t, c, 1.0, s))])
+    for _ in range(300):
+        conv, pressure, size = rng.unit() * 2.0 - 0.5, rng.unit() * 2.0 - 0.5, rng.int(0, 40)
+        try_row(m, "conformity_threshold", "A", [g.f(conv), g.f(pressure), g.i(size)],
+                lambda c=conv, p=pressure, s=size: [g.b(inf_conformity(t, c, p, s))])
+    pairs = [(0, 0), (1, 0), (0, 1), (25, 100), (100, 100), (101, 100), (1, 3), (2, 3), ((1 << 53) + 1, (1 << 53) + 3),
+             ((1 << 62), (1 << 63) - 1), (7, 1 << 62)]
+    pairs += [(a, rng.int(a, a + 1000)) for a in (rng.int(0, 1000) for _ in range(200))]
+    for a, n in pairs:
+        try_row(m, "social_proof_weight", "B", [g.i(a), g.i(n)],
+                lambda a=a, n=n: (inf_adopters(a, n), [g.f(float(a) / float(n))])[1])
+        for p, q in ((0.03, 0.38), (0.0, 0.0), (1e300, 1e300), (MAX, MAX)):
+            try_row(m, "bass_diffusion", "B", [g.i(a), g.i(n), g.f(p), g.f(q)],
+                    lambda a=a, n=n, p=p, q=q: [g.f(inf_bass(t, a, n, p, q))])
+    for x in sp:
+        for args in ((10, 100, x, 0.38), (10, 100, 0.03, x), (0, 0, x, 0.38)):
+            try_row(m, "bass_diffusion", "B", [g.i(args[0]), g.i(args[1]), g.f(args[2]), g.f(args[3])],
+                    lambda a=args: [g.f(inf_bass(t, *a))])
+    for _ in range(200):
+        n = rng.int(1, 10 ** 6)
+        a = rng.int(0, n)
+        p, q = rng.unit() * 0.1, rng.unit()
+        try_row(m, "bass_diffusion", "B", [g.i(a), g.i(n), g.f(p), g.f(q)],
+                lambda a=a, n=n, p=p, q=q: [g.f(inf_bass(t, a, n, p, q))])
+    return m
+
+
+def tuckman_variants():
+    """TuckmanStage's variants, read from group.rs (a unit enum with serde's derive)."""
+    body = rustsrc.require("group", "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, "
+                                    "Deserialize)] #[non_exhaustive] pub enum TuckmanStage { Forming, Storming, "
+                                    "Norming, Performing, Adjourning, }")
+    return re.findall(r"\b([A-Z][a-z]+),", body.split("{", 1)[1])
+
+
+def read_tuckman(raw, variants):
+    """serde's unit variant: the string "Name" or the object {"Name": null}."""
+    v = serde_parse(raw)
+    if isinstance(v, str):
+        name = read_str(v)
+    elif isinstance(v, list) and v[:1] == ["obj"] and len(v[1]) == 1 and v[1][0][1] is None:
+        name = read_str(v[1][0][0])
+    else:
+        raise Refuse()
+    if name not in variants:
+        raise Refuse()
+    return name
+
+
+def gen_group():
+    m = g.Module("group")
+    t = error_templates()
+    for snippet in ("validate_finite(individual_effort, \"individual_effort\")?; validate_non_negative(loss_factor, "
+                    "\"loss_factor\")?; if group_size == 0 { return Ok(0.0); } let reduction = 1.0 - loss_factor * "
+                    "ln(group_size as f64); Ok(individual_effort * reduction.max(0.1))",
+                    "Ok((0.4 * c + 0.3 * ins + 0.3 * lb).clamp(0.0, 1.0))",
+                    "Ok(((d + i + dec) / 3.0).clamp(0.0, 1.0))"):
+        rustsrc.require("group", snippet)
+    rng = Rng(0x67726F75)                    # "grou"
+    sp = list(SPECIAL) + [0.1, 0.5, 2.0, 1e300]
+    sizes = [0, 1, 2, 3, 10, 100, 1000, 10 ** 6, 2 ** 31, (1 << 53) + 1, (1 << 63) - 1]
+    for size in sizes:
+        for effort, loss in ((100.0, 0.1), (100.0, 0.5), (-50.0, 0.1), (1.0, 0.0), (MAX, 0.05), (-0.0, 0.1)):
+            try_row(m, "social_loafing", "C", [g.i(size), g.f(effort), g.f(loss)],
+                    lambda s=size, e=effort, l=loss: [g.f(grp_loafing(t, s, e, l))])
+    for x in sp:
+        for args in ((10, x, 0.1), (10, 100.0, x), (0, x, 0.1)):
+            try_row(m, "social_loafing", "C", [g.i(args[0]), g.f(args[1]), g.f(args[2])],
+                    lambda a=args: [g.f(grp_loafing(t, *a))])
+    for _ in range(300):
+        size, effort, loss = rng.int(0, 10 ** 6), rng.unit() * 200.0 - 50.0, rng.unit() * 0.3
+        try_row(m, "social_loafing", "C", [g.i(size), g.f(effort), g.f(loss)],
+                lambda s=size, e=effort, l=loss: [g.f(grp_loafing(t, s, e, l))])
+    for fn, model in (("groupthink_risk", grp_groupthink), ("collective_intelligence", grp_collective)):
+        for x in sp:
+            for args in ((x, 0.5, 0.5), (0.5, x, 0.5), (0.5, 0.5, x)):
+                try_row(m, fn, "B", [g.f(v) for v in args], lambda a=args, f=model: [g.f(f(t, *a))])
+        for args in ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (1.5, -0.5, 2.0), (0.2, 0.1, 0.1), (0.9, 0.9, 0.9),
+                     (-0.0, -0.0, -0.0), (0.8, 0.7, 0.9)):
+            try_row(m, fn, "B", [g.f(v) for v in args], lambda a=args, f=model: [g.f(f(t, *a))])
+        for _ in range(300):
+            args = tuple(rng.unit() * 1.4 - 0.2 for _ in range(3))
+            try_row(m, fn, "B", [g.f(v) for v in args], lambda a=args, f=model: [g.f(f(t, *a))])
+    variants = tuckman_variants()
+    for v in variants:
+        m.row("TuckmanStage::to_json", "A", [g.e("TuckmanStage", v)], [g.s(json_str(v))])
+    docs = [json_str(v) for v in variants] + ['{"%s":null}' % v for v in variants]
+    docs += ['"forming"', '"Unknown"', "0", "4", "null", "[]", "{}", '{"Forming":1}', '{"Forming":null,"Norming":null}',
+             ' "Storming" ', '"\\u0046orming"', '{"Forming":[]}', '"Forming', '"Forming"x', '"Adjourning"\n',
+             '{"\\u0050erforming":null}']
+    for d in docs:
+        try:
+            outs = [g.e("TuckmanStage", read_tuckman(d.encode(), variants))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("TuckmanStage::from_json", "A", [g.s(d)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
-              "sort": gen_sort, "population": gen_population}
+              "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group}
 
 
 def render_all():

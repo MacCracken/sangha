@@ -110,6 +110,18 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - The Rust twins run at 89 ns (`sir_step`, Rust 7.84 ns) and 33 ns (`logistic_growth`, Rust 3.46 ns).
   - The accuracy report now covers the models' cancellation: up to 168 ulp in `sir_step` and 97 in
     `logistic_growth`.
+- M2a part 2, completing M2a: `influence` and `group`.
+  - `src/influence.cyr` has `conformity_threshold` (with the correctly rounded exp), `social_proof_weight` and
+    `bass_diffusion`.
+  - `src/group.cyr` has `TuckmanStage` (append-only values in declaration order, its name, its serde JSON),
+    `social_loafing` (the correctly rounded ln), `groupthink_risk` and `collective_intelligence`.
+  - The error record gains influence.rs's adopters message (form 8) and the port's refusal of a negative count,
+    "{name} must be non-negative, got {n}" (form 9, ADR-005 row 5), which `sir_trajectory` now uses too. The JSON
+    layer gains serde's unit-variant reader.
+  - Golden modules `influence` (2,323 rows) and `group` (1,200), agreed by both models, replay on four targets.
+  - The two modules' 31 tests are ported (73 of 425 in all).
+  - The Rust twins: `conformity_threshold` 83 ns (Rust 9.98), `bass_diffusion` 42 ns (4.95), `social_loafing`
+    109 ns (8.06).
 
 ### Changed
 

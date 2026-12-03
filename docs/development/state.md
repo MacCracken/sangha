@@ -41,7 +41,9 @@ all"); ADR-004 records them.
 | M1 part 4 — the adjacency and the sort | ✅ `src/adjacency.cyr` (ADR-008, amended): probe 2's per-node arrays on the counted allocator, insertion order kept, `add_edge`'s pair reserved all-or-nothing, find, update, `retain`, the derived equality and clone; `tests/adjacency.tcyr` (160 assertions: each of a 50-node build's 101 allocations refused in turn with nothing leaked, a 10⁵ build/drop soak with the heap unmoved). `src/sort.cyr` (L3): an in-place introsort and introselect on total-order keys, no allocation; golden `sort` 764 rows (both models), ok on four targets; `tests/sort.tcyr` (20: the NaN order bit for bit, a reference sort, every selection, the heapsort fallback, 10⁵-element adversarial orders). 10⁶ doubles sort in 129 ms (probe 4's stand-in: 614 ms on its array, where the new sort takes 152) |
 | **M1 — Foundation** | ✅ **done 2026-12-02**: error, math, the correctly rounded primitives, the accuracy report, JSON, the pool, the adjacency and the sort; error.rs and math.rs fully ported (18 tests); 38,588 golden rows ok on four targets |
 | M2a part 1 — population | ✅ `src/population.cyr`: `logistic_growth`, `logistic_growth_step`, `sir_step`, `r_naught`, `herd_immunity_threshold`, `sir_trajectory` (a caller buffer), `SirState` with `new` and its serde JSON; the JSON struct reader (`_sng_json_struct`); ADR-005 row 14 (ignored members). Golden `population` 2,597 rows (B, T, A; both models), ok on four targets, 4 accepted (row 14); 21 unit + 3 integration tests (`tests/population.tcyr`, 57 assertions); the 2 Rust twins at 10–11× Rust. M2a split in two by size |
-| M2a part 2, M2b–M7 | ⏳ next: M2a part 2 (influence, group) |
+| M2a part 2 — influence and group | ✅ `src/influence.cyr` (`conformity_threshold`, `social_proof_weight`, `bass_diffusion`) and `src/group.cyr` (`TuckmanStage` with its name and serde JSON, `social_loafing`, `groupthink_risk`, `collective_intelligence`); error forms 8 (influence.rs's adopters message) and 9 (the port's negative-count refusal, ADR-005 row 5, now also in `sir_trajectory`); the JSON unit-variant reader. Golden `influence` 2,323 and `group` 1,200 rows (A, B, C; both models), ok on four targets; 31 tests (`tests/influence.tcyr` 23, `tests/group.tcyr` 32 assertions); 3 more Rust twins, 8–14× Rust |
+| **M2a** | ✅ **done 2026-12-02**: population, influence, group |
+| M2b–M7 | ⏳ next: M2b (opinion, inequality, game_theory) |
 
 ## Source
 
@@ -55,8 +57,8 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 | `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 parts 1, 3a, 3b (11 tests; `try_filled_vec` in `src/pool.cyr`, the serde codec in `src/json.cyr`) |
 | `math.rs` | 93 | — | 7 | `src/math.cyr` | ✅ M1 parts 2a, 2b (7 tests) |
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | ✅ M2a part 1 (21 tests, and 3 integration) |
-| `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | M2a |
-| `group.rs` | 47 | 3 | 16 | `src/group.cyr` | M2a |
+| `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | ✅ M2a part 2 (15 tests) |
+| `group.rs` | 47 | 3 | 16 | `src/group.cyr` | ✅ M2a part 2 (16 tests) |
 | `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | M2b |
 | `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | M2b |
 | `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | M2b |
@@ -73,21 +75,22 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
 - Cyrius: `tests/error.tcyr` (49 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
-  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (20) and `tests/population.tcyr` (57), carrying 42 of the 425 Rust
-  tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; the JSON readers' fuzz harness
-  (`tests/sangha.fcyr`); 2 Rust twins of the 39 (`population/sir_step` 89 ns, `population/logistic_growth` 33 ns:
-  10–11× Rust) and 22 Cyrius-only benchmarks (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
+  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (20), `tests/population.tcyr` (57), `tests/influence.tcyr` (23) and
+  `tests/group.tcyr` (32), carrying 73 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's
+  smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`); 5 Rust twins of the 39 (population, influence and
+  group: 8–14× Rust) and 22 Cyrius-only benchmarks (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 41,185 rows in 7 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301,
-  `sort` 764, `population` 2,597). The parity harness (`tests/parity.tcyr`) replays them: 41,179 ok, 0 failed, 0
-  pending, 6 accepted (ADR-005 row 5: a usize of 2⁶³ or more; row 14: an ignored member's depth, repeated key or lone
+- Golden corpus: 44,708 rows in 9 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301,
+  `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200). The parity harness (`tests/parity.tcyr`) replays
+  them: 44,702 ok, 0 failed, 0 pending, 6 accepted (ADR-005 row 5: a usize of 2⁶³ or more; row 14: an ignored member's depth, repeated key or lone
   surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 56,833 float outputs
-  against their exact answers; 43,828 correctly rounded. Of the 13,005 that are not, 65 are in `sum` and `mean`
-  and the rest in population's models, where cancellation costs up to 97 ulp (`logistic_growth` near N = K) and
-  168 ulp (`sir_step`'s βSI − γI), and errors build up to about 33 ulp over a 500-frame trajectory (not a gate).
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 59,028 float outputs
+  against their exact answers; 45,415 correctly rounded. The rest are 1.1.0's algorithms: `sum` and `mean`; the
+  population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
+  trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and
+  the rate collapses to 0; the decimal weights 0.4 and 0.3 (1.2 ulp) (not a gate).
 - The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
   against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
   `scripts/oracle/crmath_tables.py` their 32 tables.

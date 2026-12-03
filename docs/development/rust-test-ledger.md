@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 42 ported; 31 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 73 ported; 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -16,16 +16,16 @@
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
 | `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
-| `src/group.rs` | 16 | 0 | 0 | 16 (M2a) |
+| `src/group.rs` | 16 | 16 | 0 | — |
 | `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |
-| `src/influence.rs` | 15 | 0 | 0 | 15 (M2a) |
+| `src/influence.rs` | 15 | 15 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
 | `src/network.rs` | 62 | 0 | 0 | 62 (M3) |
 | `src/opinion.rs` | 23 | 0 | 0 | 23 (M2b) |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
 | `tests/integration.rs` | 14 | 3 | 0 | 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **42** | **0** | |
+| **Total** | **425** | **73** | **0** | |
 
 ## Where each is ported
 
@@ -42,6 +42,37 @@
 | `src/error.rs` `test_validate_non_negative` | `tests/error.tcyr` `test_validate_non_negative` |
 | `src/error.rs` `test_validate_positive` | `tests/error.tcyr` `test_validate_positive` |
 | `src/error.rs` `test_validate_unit` | `tests/error.tcyr` `test_validate_unit` |
+| `src/group.rs` `test_collective_intelligence` | `tests/group.tcyr` `test_collective_intelligence` |
+| `src/group.rs` `test_collective_intelligence_boundaries` | `tests/group.tcyr` `test_collective_intelligence_boundaries` |
+| `src/group.rs` `test_groupthink_high_risk` | `tests/group.tcyr` `test_groupthink_high_risk` |
+| `src/group.rs` `test_groupthink_low_risk` | `tests/group.tcyr` `test_groupthink_low_risk` |
+| `src/group.rs` `test_groupthink_risk_boundaries` | `tests/group.tcyr` `test_groupthink_risk_boundaries` |
+| `src/group.rs` `test_groupthink_risk_clamping` | `tests/group.tcyr` `test_groupthink_risk_clamping` |
+| `src/group.rs` `test_social_loafing_group` | `tests/group.tcyr` `test_social_loafing_group` |
+| `src/group.rs` `test_social_loafing_individual` | `tests/group.tcyr` `test_social_loafing_individual` |
+| `src/group.rs` `test_social_loafing_minimum_floor` | `tests/group.tcyr` `test_social_loafing_minimum_floor` |
+| `src/group.rs` `test_social_loafing_nan_error` | `tests/group.tcyr` `test_social_loafing_nan_error` |
+| `src/group.rs` `test_social_loafing_negative_loss_factor_error` | `tests/group.tcyr` `test_social_loafing_negative_loss_factor_error` |
+| `src/group.rs` `test_social_loafing_reference_value` | `tests/group.tcyr` `test_social_loafing_reference_value` |
+| `src/group.rs` `test_social_loafing_zero_group` | `tests/group.tcyr` `test_social_loafing_zero_group` |
+| `src/group.rs` `test_tuckman_ordering` | `tests/group.tcyr` `test_tuckman_ordering` |
+| `src/group.rs` `test_tuckman_serde_roundtrip` | `tests/group.tcyr` `test_tuckman_serde_roundtrip` |
+| `src/group.rs` `test_tuckman_serde_roundtrip_all_variants` | `tests/group.tcyr` `test_tuckman_serde_roundtrip_all_variants` |
+| `src/influence.rs` `test_adopters_exceeding_population_error` | `tests/influence.tcyr` `test_adopters_exceeding_population_error` |
+| `src/influence.rs` `test_bass_diffusion_early` | `tests/influence.tcyr` `test_bass_diffusion_early` |
+| `src/influence.rs` `test_bass_diffusion_midpoint` | `tests/influence.tcyr` `test_bass_diffusion_midpoint` |
+| `src/influence.rs` `test_bass_diffusion_peak_reference` | `tests/influence.tcyr` `test_bass_diffusion_peak_reference` |
+| `src/influence.rs` `test_bass_diffusion_saturated` | `tests/influence.tcyr` `test_bass_diffusion_saturated` |
+| `src/influence.rs` `test_bass_diffusion_zero_pop` | `tests/influence.tcyr` `test_bass_diffusion_zero_pop` |
+| `src/influence.rs` `test_bass_negative_coefficients_error` | `tests/influence.tcyr` `test_bass_negative_coefficients_error` |
+| `src/influence.rs` `test_conformity_group_size_zero` | `tests/influence.tcyr` `test_conformity_group_size_zero` |
+| `src/influence.rs` `test_conformity_high_pressure` | `tests/influence.tcyr` `test_conformity_high_pressure` |
+| `src/influence.rs` `test_conformity_low_pressure` | `tests/influence.tcyr` `test_conformity_low_pressure` |
+| `src/influence.rs` `test_conformity_nan_error` | `tests/influence.tcyr` `test_conformity_nan_error` |
+| `src/influence.rs` `test_conformity_size_effect_plateaus` | `tests/influence.tcyr` `test_conformity_size_effect_plateaus` |
+| `src/influence.rs` `test_social_proof_full_adoption` | `tests/influence.tcyr` `test_social_proof_full_adoption` |
+| `src/influence.rs` `test_social_proof_weight` | `tests/influence.tcyr` `test_social_proof_weight` |
+| `src/influence.rs` `test_social_proof_zero_pop` | `tests/influence.tcyr` `test_social_proof_zero_pop` |
 | `src/math.rs` `clamp01_sanitizes` | `tests/math.tcyr` `test_clamp01_sanitizes` |
 | `src/math.rs` `lcg_is_deterministic_and_in_range` | `tests/math.tcyr` `test_lcg_is_deterministic_and_in_range` |
 | `src/math.rs` `lcg_uniform_spans_unit_interval` | `tests/math.tcyr` `test_lcg_uniform_spans_unit_interval` |

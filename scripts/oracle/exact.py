@@ -351,6 +351,29 @@ def d_sir_from_json(text):
     return [Fraction(x) for x in vals]
 
 
+def q_clamp01(q):
+    return min(max(q, Fraction(0)), Fraction(1))
+
+
+def d_loafing(size, effort, loss):
+    """1.1.0's documented definition: effort · max(1 − loss · ln(size), 0.1), with 0.1 the decimal one tenth."""
+    if size == 0:
+        return Fraction(0)
+    ln = mp_unary("log", float(size))
+    if not isinstance(ln, Fraction):
+        return ln
+    return fr(effort) * max(1 - fr(loss) * ln, Fraction(1, 10))
+
+
+def d_groupthink(c, i, b):
+    c, i, b = (q_clamp01(fr(x)) for x in (c, i, b))
+    return q_clamp01(Fraction(2, 5) * c + Fraction(3, 10) * i + Fraction(3, 10) * b)
+
+
+def d_collective(d, i, c):
+    return q_clamp01(sum((q_clamp01(fr(x)) for x in (d, i, c)), Fraction(0)) / 3)
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -381,6 +404,12 @@ def models(root):
         "sir_trajectory": ("every Euler frame, 400 digits", lambda a: d_sir_trajectory(*a)),
         "SirState::new": ("the fields given", lambda a: [ext(x) for x in a]),
         "SirState::from_json": ("the decimals the document spells", lambda a: d_sir_from_json(a[0])),
+        "social_proof_weight": ("adopters / population, exact", lambda a: [Fraction(a[0], a[1])]),
+        "bass_diffusion": ("(p + q·F)·(1 − F), F = a/N, exact",
+                           lambda a: [(fr(a[2]) + fr(a[3]) * Fraction(a[0], a[1])) * (1 - Fraction(a[0], a[1]))]),
+        "social_loafing": ("effort · max(1 − loss·ln n, 1/10) (MPFR)", lambda a: [d_loafing(*a)]),
+        "groupthink_risk": ("(2/5·c + 3/10·i + 3/10·b) in [0, 1]", lambda a: [d_groupthink(*a)]),
+        "collective_intelligence": ("the mean of the three, each in [0, 1]", lambda a: [d_collective(*a)]),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",
