@@ -100,3 +100,26 @@ Results:
 - With its second reservation refused, `add_edge` left both lists bit-for-bit as before.
 
 `freelist` (with `mmap`) joins `[deps] stdlib`.
+
+## Amendment, 2026-12-02 (M1 part 3b): the pool, as built
+
+`src/pool.cyr` holds the allocation pattern probe 3 settled and the scratch pool:
+- **Checked sizes.** `_sng_sz_add` and `_sng_sz_mul` return −1 past 2⁶³ − 1. This is L5's stand-in.
+- **The counted allocator.** `_sng_alloc` and `_sng_free` sit over `fl_alloc` and `fl_free`. They count the live
+  blocks, and `_sng_alloc_fail_after(k)` is the test hook that refuses the allocation k calls from now. The counters
+  use atomic adds, so concurrent callers keep them exact.
+- **The pool** is pramana's design: eight slots claimed by compare-and-swap. A free slot grows to at least twice its
+  size through the counted allocator and frees the buffer it outgrew. Past the eighth concurrent claim, or for a claim
+  over 1 MiB, the claim gets a block of its own, freed on release. A bump allocator over a claim gives bayan's `_a`
+  calls a stdlib Allocator, with its vtable and state in the caller's storage, and counts what it refused.
+- **`_sng_try_filled`** is 1.1.0's `try_filled_vec`. It returns a block of `len` copies of a word, or 1.1.0's
+  `ComputationError`, "cannot allocate {len} elements". It lives here rather than in `src/error.cyr` because it needs
+  the allocator. error.rs's test for it is ported in `tests/pool.tcyr`.
+
+The JSON decode is the first family to get the soak this ADR asks for. A one-off run of 10⁶ error-document decodes,
+after a warm-up, left the bump heap, the freelist's arena, the live blocks and the pool's buffers unchanged (2.3 s on
+x86_64). The test suite keeps a shorter one, 10⁵ decodes of each of two documents, because it also runs under qemu and
+wine. The fuzz harness repeats
+that over 20,000 mutated documents under `--poison --bounds`. A claim and release with a slot already big enough
+costs 20 ns. pramana's threaded test of the pool, four racing threads, is not ported: sangha has no thread library in
+its dependencies yet. It joins with the first consumer that calls sangha from several threads.

@@ -1,15 +1,284 @@
-# sangha fuzz harness
+# sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
+# reader of untrusted input): `sng_error_from_json`, the f64 reader and the usize reader, on documents mutated from
+# valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
+# the text truncated; two documents spliced; deep nesting).
+#
+# For each it checks:
+# - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY or (for the error reader) SNG_ERR_BUFFER_TOO_SMALL, never
+#   a crash or another code;
+# - an accepted document round-trips: written, read back and written again, the two texts are the same bytes;
+# - nothing stays taken: the pool's slots are free after every call, and a second pass over the same documents moves
+#   neither the bump heap, the freelist's arena nor the live blocks;
+# - the run is deterministic: the second pass gives the same counts and the same digest.
+#   cyrius fuzz tests/sangha.fcyr           (the gates run it with --poison --bounds)
 
-# Fuzz entry point: a stub until the JSON readers land in M1.
-fn fuzz_main(data, len) {
-    if (len == 0) { return 0; }
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/json.cyr"
+
+var fz_x = 88172645463325252;
+var fz_fail = 0;
+var fz_cases = 0;
+var fz_accepted = 0;
+var fz_digest = 0;
+var fz_seeds: i64[16];
+var fz_nseeds = 0;
+var fz_doc = 0;
+var fz_buf = 0;
+var fz_copy = 0;
+var fz_sb = 0;
+var fz_sb2 = 0;
+
+# The next word of the seeded xorshift, non-negative.
+fn fz_rand(): i64 {
+    var x = fz_x;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    fz_x = x;
+    return (x >> 1) & 0x3FFFFFFFFFFFFFFF;
+}
+
+# A value in [0, n), n > 0.
+fn fz_below(n): i64 {
+    return fz_rand() % n;
+}
+
+# Reports a failure (the first 10 are printed).
+fn fz_bad(what, p, n) {
+    fz_fail = fz_fail + 1;
+    if (fz_fail <= 10) {
+        print("fuzz: FAILED ", 13);
+        print(what, strlen(what));
+        print(": ", 2);
+        if (n > 200) { n = 200; }
+        print(p, n);
+        println("");
+    }
     return 0;
 }
 
-# Runs the fuzz entry once on a fixed input.
+# Folds a word into the run's digest (FNV-1a over its 8 bytes).
+fn fz_fold(w) {
+    var b = 0;
+    while (b < 8) {
+        fz_digest = (fz_digest ^ (w & 255)) * 1099511628211;
+        w = w >> 8;
+        b = b + 1;
+    }
+    return 0;
+}
+
+var fz_alpha = "{}[]\":,\\0123456789-+.eEtrunlfas \t\n\x01\xff\xc3\xa9u";
+
+# Mutates the n bytes at src into fz_doc (room for 8192); returns the new length.
+fn fz_mutate(src, n): i64 {
+    if (n > 3000) { n = 3000; }
+    memcpy(fz_doc, src, n);
+    var rounds = 1 + fz_below(3);
+    var r = 0;
+    while (r < rounds) {
+        var op = fz_below(8);
+        var at = 0;
+        if (n > 0) { at = fz_below(n); }
+        if (op == 0 && n > 0) {
+            store8(fz_doc + at, load8(fz_doc + at) ^ (1 << fz_below(8)));
+        } elif (op == 1 && n > 0) {
+            memcpy(fz_doc + at, fz_doc + at + 1, n - at - 1);
+            n = n - 1;
+        } elif (op == 2 && n < 8000) {
+            var k = n;
+            while (k > at) {
+                store8(fz_doc + k, load8(fz_doc + k - 1));
+                k = k - 1;
+            }
+            store8(fz_doc + at, load8(fz_alpha + fz_below(strlen(fz_alpha))));
+            n = n + 1;
+        } elif (op == 3 && n > 0 && n < 4000) {
+            var len = 1 + fz_below(n - at);
+            var j = n - 1;
+            while (j >= at + len) {
+                store8(fz_doc + j + len, load8(fz_doc + j));
+                j = j - 1;
+            }
+            n = n + len;
+        } elif (op == 4 && n > 0) {
+            var cut = fz_below(n - at + 1);
+            memcpy(fz_doc + at, fz_doc + at + cut, n - at - cut);
+            n = n - cut;
+        } elif (op == 5) {
+            n = at;
+        } elif (op == 6) {
+            var o = fz_seeds[fz_below(fz_nseeds)];
+            var on = strlen(o);
+            var from = fz_below(on + 1);
+            if (at + on - from < 8000) {
+                memcpy(fz_doc + at, o + from, on - from);
+                n = at + on - from;
+            }
+        } elif (op == 7 && n < 7000) {
+            var depth = 1 + fz_below(140);
+            var buf = fz_buf;
+            memcpy(buf, fz_doc, n);
+            var q = 0;
+            while (q < depth) {
+                store8(fz_doc + q, 91);
+                q = q + 1;
+            }
+            memcpy(fz_doc + depth, buf, n);
+            n = n + depth;
+        }
+        r = r + 1;
+    }
+    return n;
+}
+
+# The error reader on one document: a refusal of an allowed kind, or a round trip to the same bytes.
+fn fz_error(p, n) {
+    var rec: SngError;
+    var e = sng_error_from_json(p, n, &rec, fz_buf, 8192);
+    fz_fold(e);
+    if (e != SNG_ERR_NONE && e != SNG_ERR_DESERIALIZE && e != SNG_ERR_OUT_OF_MEMORY && e != SNG_ERR_BUFFER_TOO_SMALL) {
+        fz_bad("error reader code", p, n);
+        return 0;
+    }
+    if (e != SNG_ERR_NONE) { return 0; }
+    fz_accepted = fz_accepted + 1;
+    store64(fz_sb + 8, 0);
+    store64(fz_sb2 + 8, 0);
+    var copy = fz_copy;
+    memcpy(copy, rec.name, rec.index);
+    var e1 = sng_error_to_json(&rec, fz_sb);
+    var back: SngError;
+    var e2 = sng_error_from_json(load64(fz_sb), load64(fz_sb + 8), &back, fz_buf, 8192);
+    var e3 = sng_error_to_json(&back, fz_sb2);
+    if (e1 != 0 || e2 != 0 || e3 != 0 || back.kind != rec.kind || back.index != rec.index) {
+        fz_bad("error round trip", p, n);
+        return 0;
+    }
+    if (memeq(back.name, copy, rec.index) != 1) { fz_bad("error payload", p, n); }
+    if (load64(fz_sb + 8) != load64(fz_sb2 + 8) || memeq(load64(fz_sb), load64(fz_sb2), load64(fz_sb + 8)) != 1) {
+        fz_bad("error text", p, n);
+    }
+    fz_fold(load64(fz_sb + 8));
+    return 0;
+}
+
+# The f64 and usize readers on one document.
+fn fz_numbers(p, n) {
+    var doc[_SNG_JSON_DOC_SIZE];
+    var w[8];
+    var e = _sng_json_open(&doc, p, n);
+    var ef = e;
+    var eu = e;
+    var u[8];
+    if (e == SNG_ERR_NONE) {
+        ef = _sng_json_f64(_sng_json_root(&doc), &w);
+        eu = _sng_json_usize(_sng_json_root(&doc), &u);
+    }
+    _sng_json_close(&doc);
+    fz_fold(ef);
+    fz_fold(eu);
+    if (ef != SNG_ERR_NONE && ef != SNG_ERR_DESERIALIZE && ef != SNG_ERR_OUT_OF_MEMORY) { fz_bad("f64 code", p, n); }
+    if (eu != SNG_ERR_NONE && eu != SNG_ERR_DESERIALIZE && eu != SNG_ERR_OUT_OF_MEMORY) { fz_bad("usize code", p, n); }
+    if (ef == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        fz_fold(load64(&w));
+        store64(fz_sb + 8, 0);
+        var x: f64 = load64(&w);
+        if (_sng_json_w_f64(fz_sb, x) != 0) { fz_bad("f64 write", p, n); }
+        var back[8];
+        var e2 = _sng_json_open(&doc, load64(fz_sb), load64(fz_sb + 8));
+        if (e2 == SNG_ERR_NONE) { e2 = _sng_json_f64(_sng_json_root(&doc), &back); }
+        _sng_json_close(&doc);
+        if (e2 != SNG_ERR_NONE || load64(&back) != load64(&w)) { fz_bad("f64 round trip", p, n); }
+    }
+    if (eu == SNG_ERR_NONE) {
+        fz_fold(load64(&u));
+        store64(fz_sb + 8, 0);
+        if (_sng_json_w_usize(fz_sb, load64(&u)) != 0) { fz_bad("usize write", p, n); }
+        var bu[8];
+        var e3 = _sng_json_open(&doc, load64(fz_sb), load64(fz_sb + 8));
+        if (e3 == SNG_ERR_NONE) { e3 = _sng_json_usize(_sng_json_root(&doc), &bu); }
+        _sng_json_close(&doc);
+        if (e3 != SNG_ERR_NONE || load64(&bu) != load64(&u)) { fz_bad("usize round trip", p, n); }
+    }
+    return 0;
+}
+
+# One pass of `count` mutated documents from the seed `seed`.
+fn fz_pass(seed, count) {
+    fz_x = seed;
+    fz_cases = 0;
+    fz_accepted = 0;
+    fz_digest = 0xCBF29CE484222325;
+    var k = 0;
+    while (k < count) {
+        var s = fz_seeds[fz_below(fz_nseeds)];
+        var n = fz_mutate(s, strlen(s));
+        fz_error(fz_doc, n);
+        fz_numbers(fz_doc, n);
+        if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
+        fz_cases = fz_cases + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Fuzz entry point: one document through every reader.
+fn fuzz_main(data, len) {
+    fz_error(data, len);
+    fz_numbers(data, len);
+    return 0;
+}
+
+# Two passes with the same seed: the same counts and digest, and the second moves nothing on the heap.
 fn main() {
     alloc_init();
-    fuzz_main("test", 4);
+    fz_doc = alloc(16384);
+    fz_buf = alloc(16384);
+    fz_copy = alloc(16384);
+    fz_sb = str_builder_new();
+    fz_sb2 = str_builder_new();
+    fz_seeds[0] = "{\"ComputationError\":\"x must be finite, got NaN\"}";
+    fz_seeds[1] = "{\"InvalidNetwork\":\"node index 9 out of bounds for 3 nodes\"}";
+    fz_seeds[2] = " { \"SimulationFailed\" : \"\\u00e9\\ud83d\\ude00\\n\\\"q\\\"\" } ";
+    fz_seeds[3] = "{\"InvalidPopulation\":\"\"}";
+    fz_seeds[4] = "0.30000000000000004";
+    fz_seeds[5] = "-0";
+    fz_seeds[6] = "18446744073709551616";
+    fz_seeds[7] = "9223372036854775807";
+    fz_seeds[8] = "1.7976931348623157e308";
+    fz_seeds[9] = "5e-324";
+    fz_seeds[10] = "123456789012345678901234567890";
+    fz_seeds[11] = "1e0000001";
+    fz_nseeds = 12;
+    fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
+    fz_pass(42, 20000);
+    var c1 = fz_cases;
+    var a1 = fz_accepted;
+    var d1 = fz_digest;
+    var bump = alloc_used();
+    var arena = _fl_arena;
+    var live = _sng_alloc_live_blocks();
+    var held = _sng_scratch_bytes();
+    fz_pass(42, 20000);
+    if (fz_cases != c1 || fz_accepted != a1 || fz_digest != d1) { fz_bad("the second pass differs", "", 0); }
+    var moved = 0;
+    if (alloc_used() != bump || _fl_arena != arena) { moved = 1; }
+    if (_sng_alloc_live_blocks() != live || _sng_scratch_bytes() != held) { moved = 1; }
+    if (moved == 1) { fz_bad("the second pass moved the heap or the pool", "", 0); }
+    print("fuzz: ", 6);
+    fmt_int(fz_cases);
+    print(" documents per pass, ", 21);
+    fmt_int(fz_accepted);
+    println(" accepted; the second pass identical, and the heap and the pool unmoved");
+    if (fz_fail != 0) {
+        println("fuzz: FAILED");
+        return 1;
+    }
     println("fuzz: ok");
     return 0;
 }

@@ -1,12 +1,15 @@
-# json.tcyr — the port's own tests of src/json.cyr's writers and the error codec (M1 part 3a). 1.1.0's one JSON test,
-# error.rs's test_error_serde_roundtrip, reads the documents back, so it is ported with the readers (part 3b).
+# json.tcyr — src/json.cyr's writers, readers and error codec (M1 parts 3a, 3b), with 1.1.0's one JSON test, error.rs's
+# test_error_serde_roundtrip.
 #
-# The golden corpus (tests/golden/json.tsv) checks every writer byte for byte against serde_json's text; these check
-# what it can't see: records the validators fill, the refusals, the counted text, the builder's state on failure.
+# The golden corpus (tests/golden/json.tsv) checks every writer byte for byte against serde_json's text and every
+# reader against serde_json's value or refusal; these check what it can't see: records the validators fill, the
+# refusals of bad arguments, the counted text, the builder's state on failure, a document too long for the corpus,
+# a failed allocation at every point of a decode, and a soak that must leave the heap where it was.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
+include "src/pool.cyr"
 include "src/json.cyr"
 
 # 1 when the builder holds exactly the C string want.
@@ -140,6 +143,169 @@ fn test_writers_and_reservation() {
     return 0;
 }
 
+# rust src/error.rs: test_error_serde_roundtrip
+fn test_error_serde_roundtrip() {
+    test_group("error_serde_roundtrip");
+    var kinds: i64[4];
+    var texts: i64[4];
+    kinds[0] = SNG_ERR_INVALID_NETWORK;
+    texts[0] = "bad edge";
+    kinds[1] = SNG_ERR_INVALID_POPULATION;
+    texts[1] = "empty";
+    kinds[2] = SNG_ERR_SIMULATION_FAILED;
+    texts[2] = "diverged";
+    kinds[3] = SNG_ERR_COMPUTATION_ERROR;
+    texts[3] = "overflow";
+    var sb = str_builder_new();
+    var k = 0;
+    while (k < 4) {
+        var e: SngError;
+        _sng_fail_text(&e, kinds[k], texts[k]);
+        tj_clear(sb);
+        assert_eq(sng_error_to_json(&e, sb), SNG_ERR_NONE, "to_string");
+        var back: SngError;
+        var buf[64];
+        assert_eq(sng_error_from_json(load64(sb), load64(sb + 8), &back, &buf, 64), SNG_ERR_NONE, "from_str");
+        var n = strlen(texts[k]);
+        assert(back.kind == kinds[k] && back.index == n && memeq(back.name, texts[k], n) == 1, "err == back");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The reader's own refusals: bad arguments, a payload longer than the buffer (the record untouched), and a text that
+# needs the big-exponent rewrite, too long for the corpus.
+fn test_reader_edges() {
+    test_group("reader_edges");
+    var rec: SngError;
+    _sng_fail_text(&rec, SNG_ERR_SIMULATION_FAILED, "kept");
+    var doc = "{\"ComputationError\":\"twelve bytes\"}";
+    var buf[16];
+    assert_eq(sng_error_from_json(doc, strlen(doc), &rec, &buf, 11), SNG_ERR_BUFFER_TOO_SMALL, "an 11-byte buffer");
+    assert(rec.kind == SNG_ERR_SIMULATION_FAILED, "leaves the record as it was");
+    assert_eq(sng_error_from_json(doc, strlen(doc), &rec, &buf, 12), SNG_ERR_NONE, "12 bytes is enough");
+    assert(rec.kind == SNG_ERR_COMPUTATION_ERROR && rec.index == 12, "the record now");
+    var bad: SngError;
+    assert_eq(sng_error_from_json(doc, strlen(doc), 0, &buf, 16, &bad), SNG_ERR_COMPUTATION_ERROR, "a null record");
+    assert_eq(bad.form, _SNG_FORM_TEXT, "recorded as a fixed text");
+    assert_eq(sng_error_from_json(0, 5, &rec, &buf, 16), SNG_ERR_COMPUTATION_ERROR, "a null text with a length");
+    assert_eq(sng_error_from_json(doc, 0 - 1, &rec, &buf, 16), SNG_ERR_COMPUTATION_ERROR, "a negative length");
+    assert_eq(sng_error_from_json(doc, strlen(doc), &rec, 0, 5), SNG_ERR_COMPUTATION_ERROR, "a null buffer");
+    assert_eq(sng_error_from_json("", 0, &rec, &buf, 16), SNG_ERR_DESERIALIZE, "an empty text");
+    # "0." + 999,700 zeros + "1e1000000" is exactly 1e299; the stdlib parser alone reads 0.0 (ledger L11).
+    var n = 2 + 999700 + 9;
+    var big = alloc(n + 8);
+    store8(big, 48);
+    store8(big + 1, 46);
+    memset(big + 2, 48, 999700);
+    memcpy(big + 2 + 999700, "1e1000000", 9);
+    var d[_SNG_JSON_DOC_SIZE];
+    var w[8];
+    var e = _sng_json_open(&d, big, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&d), &w); }
+    _sng_json_close(&d);
+    assert_eq(e, SNG_ERR_NONE, "the 1 MB number reads");
+    assert_eq(load64(&w), 0x7E031CFD3999F7B0, "as 1e299 exactly");
+    store8(big + 2 + 999700 + 3, 49);                  # 1e1000100: past 10^400, out of range
+    e = _sng_json_open(&d, big, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&d), &w); }
+    _sng_json_close(&d);
+    assert_eq(e, SNG_ERR_DESERIALIZE, "1e399 times 10^100 refuses (number out of range)");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# A failed allocation at each point of a decode surfaces as SNG_ERR_OUT_OF_MEMORY with the record untouched, or the
+# decode succeeds; nothing stays claimed and nothing leaks.
+fn test_decode_under_fault_injection() {
+    test_group("decode_under_fault_injection");
+    var doc = "{\"InvalidNetwork\":\"node index 9 out of bounds for 3 nodes\"}";
+    var n = strlen(doc);
+    var buf[64];
+    var rec: SngError;
+    var ok = 0;
+    var oom = 0;
+    var other = 0;
+    var k = 0;
+    while (k < 40) {
+        tj_fail_after_slots(k);
+        var live = _sng_alloc_live_blocks();
+        _sng_fail_text(&rec, SNG_ERR_SIMULATION_FAILED, "kept");
+        var e = sng_error_from_json(doc, n, &rec, &buf, 64);
+        _sng_alloc_fail_after(0 - 1);
+        if (e == SNG_ERR_NONE && rec.kind == SNG_ERR_INVALID_NETWORK) {
+            ok = ok + 1;
+        } elif (e == SNG_ERR_OUT_OF_MEMORY && rec.kind == SNG_ERR_SIMULATION_FAILED) {
+            oom = oom + 1;
+        } else {
+            other = other + 1;
+        }
+        # Every block allocated during the decode is a slot's buffer the pool keeps; anything else leaked.
+        var held = 0;
+        var i = 0;
+        while (i < _SNG_POOL_SLOTS) {
+            if (_sng_pool_ptr[i] != 0) { held = held + 1; }
+            i = i + 1;
+        }
+        if (_sng_scratch_claimed() != 0 || _sng_alloc_live_blocks() != live + held) { other = other + 1; }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "every decode succeeded or ran out of memory cleanly");
+    assert(oom > 0 && ok > 0, "both outcomes were reached");
+    return 0;
+}
+
+# Empties the pool's slots (so the next claims must allocate), then refuses the allocation k calls from now.
+fn tj_fail_after_slots(k) {
+    var i = 0;
+    while (i < _SNG_POOL_SLOTS) {
+        _sng_free(_sng_pool_ptr[i]);
+        _sng_pool_ptr[i] = 0;
+        _sng_pool_cap[i] = 0;
+        i = i + 1;
+    }
+    _sng_alloc_fail_after(k);
+    return 0;
+}
+
+# 10^5 decodes, after a warm-up, leave the bump heap, the freelist arena, the live blocks and the pool as they were.
+fn test_decode_soak() {
+    test_group("decode_soak");
+    var doc = "{\"ComputationError\":\"weight must be in [0, 1], got -0.5\"}";
+    var n = strlen(doc);
+    var buf[64];
+    var rec: SngError;
+    var num = " 0.30000000000000004 ";
+    var d[_SNG_JSON_DOC_SIZE];
+    var w[8];
+    var k = 0;
+    var bad = 0;
+    while (k < 100) {
+        bad = bad + sng_error_from_json(doc, n, &rec, &buf, 64);
+        k = k + 1;
+    }
+    var bump = alloc_used();
+    var arena = _fl_arena;
+    var live = _sng_alloc_live_blocks();
+    var held = _sng_scratch_bytes();
+    k = 0;
+    while (k < 100000) {
+        bad = bad + sng_error_from_json(doc, n, &rec, &buf, 64);
+        var e = _sng_json_open(&d, num, strlen(num));
+        if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&d), &w); }
+        _sng_json_close(&d);
+        bad = bad + e;
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "200,000 decodes, all accepted");
+    assert_eq(alloc_used(), bump, "the bump heap didn't move");
+    assert_eq(_fl_arena, arena, "nor the freelist's arena");
+    assert_eq(_sng_alloc_live_blocks(), live, "nor the live blocks");
+    assert_eq(_sng_scratch_bytes(), held, "nor the pool's buffers");
+    assert_eq(_sng_scratch_claimed(), 0, "and nothing is claimed");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -147,6 +313,10 @@ fn main() {
     test_refusals_write_nothing();
     test_counted_text();
     test_writers_and_reservation();
+    test_error_serde_roundtrip();
+    test_reader_edges();
+    test_decode_under_fault_injection();
+    test_decode_soak();
     return assert_summary();
 }
 

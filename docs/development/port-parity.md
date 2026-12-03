@@ -621,7 +621,8 @@ Both agree on all 5,649 rows. A changed f64 text and a changed escape each made 
 
 error.rs's `test_error_serde_roundtrip` reads documents back, so the ledger lists it for part 3b.
 
-**Benchmarks** (Cyrius only): an f64 written as JSON 7.05 µs, an error document 4.67 µs. Both are fmtf's exact
+**Benchmarks** (Cyrius only): an f64 written as JSON 7.05 µs, an error document 4.67 µs (re-measured at part 3b, §12:
+3.04 and 2.08 µs; these two were taken under heavier load). Both are fmtf's exact
 bignum printer, which pramana measured at 135–650× serde_json's table-driven zmij. It is recorded, not changed: the
 printer is impetus's file, vendored by hash.
 
@@ -631,3 +632,93 @@ the pool forward from part 4, with the pre-pass, the arena-backed tree, the serd
 
 **Gates:** all steps exit 0 in 141 s; the five test files pass on x86_64 ELF, `--bounds`, PE and aarch64, coverage
 3 of 3 public functions, the upstream ledger 10 rows and 4 notes. One SKIP remains: the example (M7).
+
+## 12. M1 part 3b: the pool and the JSON readers (2026-12-02)
+
+**`src/pool.cyr`** (ADR-008, amended) has four parts:
+- the checked sizes (L5);
+- the counted freelist allocator, `_sng_alloc` / `_sng_free`, with its fault-injection hook;
+- pramana's eight-slot scratch pool, claimed by compare-and-swap, with a bump allocator over a claim;
+- 1.1.0's `try_filled_vec`, as `_sng_try_filled`.
+
+`tests/pool.tcyr` (50 assertions) covers:
+- the sizes' overflow edges;
+- the allocator refusing 2⁴⁰, 2⁶² and 2⁶³ − 1 bytes without aborting;
+- the hook refusing exactly the allocation it names;
+- slot reuse, and growth that frees the outgrown buffer;
+- the ninth and tenth concurrent claims overflowing into blocks freed on release;
+- a failed claim leaving nothing claimed;
+- the bump allocator through the stdlib's `alloc_via`;
+- error.rs's `test_try_filled_vec`.
+
+**`src/json.cyr`'s readers** (ADR-007, amended). bayan's tree differs from serde_json in four ways, and each was
+measured directly before it was worked around (a scratch probe):
+- it reads `-0` as +0;
+- it refuses integers of magnitude 2⁶³ or more;
+- it accepts a raw control byte in a string;
+- through the stdlib parser, it reads `0.` + 999,700 zeros + `1e1000000` as 0.0, not 1e299.
+
+The pre-pass covers all four (L7, L11). bayan also accepts invalid UTF-8 in a string, so the String reader checks it.
+Lone surrogates, bad escapes, `NaN`, leading zeros, trailing commas and trailing text it already refuses, as serde_json
+does.
+
+The tree goes into a pool-claimed arena, with a size guard ahead of bayan's aborting `vec` (L4). The readers are the
+f64, the usize (0 to 2⁶³ − 1), the String (UTF-8) and the newtype variant, and on them sits `sng_error_from_json`.
+
+**Golden rows.** The `json` module gains 5,652 read rows:
+
+| Function | Rows | Accepted | Refused |
+|---|---:|---:|---:|
+| `json::read_f64` | 5,466 | 5,425 | 41 |
+| `json::read_usize` | 71 | 57 | 14 |
+| `SanghaError::from_json` | 115 | 86 | 29 |
+
+The two models are separate. gen.py uses Python's json module with hooks for serde_json's differences: `-0` and an
+underflowing integer are floats, and `NaN` and lone surrogates refuse. validate.py uses a strict parser written by hand
+from serde_json's grammar, with `Decimal` for the numbers. They agree on all 37,824 rows.
+
+The replay is identical on x86_64 ELF, `--bounds`, aarch64 and PE: 37,822 ok and 2 accepted. The two accepted rows are
+`json::read_usize` at 2⁶³ and at 2⁶⁴ − 1, which Rust reads and sangha refuses (ADR-005 row 5). A scratch-copy tamper
+that dropped the `-0` lift and the UTF-8 check failed 6 rows:
+- the −0.0 read, in the zero-sign bucket;
+- a usize `-0`;
+- 4 invalid-UTF-8 payloads.
+
+`exact.py` measures every number read against the decimal it spells: all 5,425 are correctly rounded, at most 0.500
+ulp, on the `9007199254740993` tie.
+
+**Tests and soaks.** `tests/json.tcyr` grows to 84 assertions:
+- error.rs's `test_error_serde_roundtrip`;
+- the reader's argument and buffer refusals, with the record left untouched;
+- the 1 MB number read as 1e299 bit for bit, and refused 100 orders of magnitude higher;
+- a refused allocation at each of 40 points of a decode, each surfacing as `SNG_ERR_OUT_OF_MEMORY` or a clean success,
+  with nothing leaked or claimed;
+- 2 × 10⁵ decodes that move neither the bump heap, the freelist's arena, the live blocks nor the pool.
+
+A one-off 10⁶-decode soak showed the same (2.3 s). The fuzz harness, `tests/sangha.fcyr`, mutates documents from 12
+seeds and runs 20,000 of them twice, plain and under `--poison --bounds`. Every refusal was an allowed code, and 4,947
+documents a pass were accepted and round-tripped to the same bytes. The second pass gave the same counts and digest
+and moved no memory. error.rs's 11 tests are now all ported (18 of the 18 due).
+
+**Benchmarks** (Cyrius only; the lowest of five interleaved runs, load 4–5):
+
+| Operation | Time |
+|---|---|
+| reading an error document | 1.91 µs |
+| reading an f64 document | 1.02 µs |
+| a pool claim and release | 20 ns |
+| writing an f64 (re-measured) | 3.04 µs |
+| writing an error document (re-measured) | 2.08 µs |
+
+The two writes replace part 3a's 7.05 and 4.67 µs, which were taken under heavier load.
+
+**Upstream:**
+- L11 is new: the parser's dropped exponent digits, with a cyrius addendum drafted.
+- L4, L5 and L7 now name their stand-ins in `src/`, and their drafts gained the new findings.
+- The ledger has 11 rows and 9 notes.
+
+**Gates:** all steps exit 0 in 198 s. Test output is identical on x86_64 ELF, `--bounds`, PE and aarch64; coverage is 4
+of 4 public functions; the fuzz harness and the ledgers pass. The first run failed one step: under wine, the
+allocator test's refused 2⁴⁰-byte request made wine print its own `err:virtual` lines, so PE's output differed from
+ELF's although every test passed. The gates now run the tests with `WINEDEBUG=-all`, as `cr_verify.py` already ran
+wine. One SKIP remains: the example (M7).

@@ -36,6 +36,7 @@ Python 3 standard library plus libmpfr (its own ctypes binding, not mpfr.py's: 2
 
 import ctypes
 import ctypes.util
+import decimal
 import struct
 import sys
 from fractions import Fraction
@@ -292,6 +293,11 @@ def d_next_f64(seed, count, mult, inc):
     return out
 
 
+def d_json_number(text):
+    """The exact value of a JSON number text (whitespace around it), the decimal it spells."""
+    return Fraction(decimal.Decimal(text.strip(" \t\n\r")))
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -312,6 +318,7 @@ def models(root):
         "math::mean": ("Σ x / n, exact", lambda a: [d_mean(a[0])]),
         "Lcg::next_f64": ("(s >> 11) / 2^53 per state", lambda a: d_next_f64(a[0], a[1], mult, inc)),
         "finite_result": ("x when finite", lambda a: [ext(a[0])]),
+        "json::read_f64": ("the decimal the text spells", lambda a: [d_json_number(a[0])]),
     }
 
 

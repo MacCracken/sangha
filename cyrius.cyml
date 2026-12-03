@@ -13,7 +13,7 @@ output = "build/sangha"
 # Every stdlib module the code uses must be listed: an unlisted one resolves silently from the toolchain.
 # The scaffold's list plus what M0's probes settled (math, freelist, result, bayan); M1 trims it to the library's own.
 [deps]
-stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math", "freelist", "result", "bayan"]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math", "freelist", "result", "bayan", "atomic"]
 
 [test]
 stdlib = ["assert", "bench", "overflow"]
@@ -25,6 +25,7 @@ modules = [
     "src/constants.cyr",
     "src/fmtf.cyr",
     "src/error.cyr",
+    "src/pool.cyr",
     "src/crmath_data.cyr",
     "src/crmath.cyr",
     "src/math.cyr",

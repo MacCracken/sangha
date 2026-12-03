@@ -36,19 +36,20 @@ all"); ADR-004 records them.
 | M1 part 2a — math: helpers, `Lcg`, `mean` | ✅ `src/math.cyr` (Rust's `max`, `min`, `clamp`, `total_cmp`, `midpoint`, the −0.0-seeded sum; `clamp01`, `mean`, `SngLcg`); the `lcg` module and the `math` A/B rows replay with 0 failures (9,688 ok); `math::clamp01` and `math::mean` rows added (both models agree); `tests/math.tcyr` (4 of math.rs's 7 tests); `scripts/upstream_ledger.py` in the gates; the first Cyrius benchmarks |
 | M1 part 2b — the correctly rounded primitives | ✅ `src/crmath.cyr` and `src/crmath_data.cyr` vendored from pramana 2.0.1's tag (`scripts/vendor_crmath.py`: 44 functions, 1 constant, 32 tables, the closure of 15 entry points, renamed `_sng_cr_*`; L1's note); `src/math.cyr`'s shims `_sng_exp`, `_sng_exp_m1`, `_sng_ln`, `_sng_ln_1p`, `_sng_powi`, `_sng_sqrt`; the 16,835 class-C `math` rows gated at 0 ulp (26,523 ok, 0 pending, on four targets); `scripts/oracle/crmath_tables.py` (all 32 items equal their MPFR recomputation); `scripts/oracle/cr_verify.py` (6,746,689 arguments per target, 0 mismatches, identical on three targets; `--quick` in the gates); math.rs's 7 tests all ported; 7 more benchmarks |
 | M1 part 2c — the accuracy report | ✅ `scripts/oracle/exact.py`: every float output of the corpus against its function's exact answer (exact rationals or MPFR at 256 bits), in ulps, written to `docs/development/accuracy-report.md` (generated; `--check` in the gates and CI's reference job; distances not gated). 16 functions, 24,503 outputs: 24,438 correctly rounded; the other 65 are 1.1.0's `sum` and `mean` (a roadmap item for 2.1.x). `const`/`literal` rows are values, not measured |
-| M1 part 3a — the JSON writers | ✅ `src/json.cyr`'s writer half (ADR-007, amended): serde_json's text on the caller's `str_builder`, every piece reserved first (L10's note; a cyrius addendum drafted); `sng_error_to_json` (Cyrius-only codes refused); error form 7, a counted text; golden `json` 5,649 rows, both models in agreement, byte-identical on four targets; `tests/json.tcyr` (50 assertions); 2 benchmarks (an f64 write is 7.1 µs: fmtf's exact bignum printer). Part 3 split in two by dependency: the readers need the pool |
-| M1 parts 3b–4 | ⏳ next: part 3b (the pool, brought forward from part 4; the pre-pass, bayan's tree in an arena, the serde-rule readers, `sng_error_from_json`, error.rs's serde round-trip test, the reader fuzz harness); part 4 (adjacency, sort) |
+| M1 part 3a — the JSON writers | ✅ `src/json.cyr`'s writer half (ADR-007, amended): serde_json's text on the caller's `str_builder`, every piece reserved first (L10's note; a cyrius addendum drafted); `sng_error_to_json` (Cyrius-only codes refused); error form 7, a counted text; golden `json` 5,649 rows, both models in agreement, byte-identical on four targets; `tests/json.tcyr` (50 assertions); 2 benchmarks (an f64 write is 3.0 µs, re-measured at part 3b: fmtf's exact bignum printer). Part 3 split in two by dependency: the readers need the pool |
+| M1 part 3b — the pool and the JSON readers | ✅ `src/pool.cyr` (ADR-008, amended): checked sizes (L5), the counted freelist allocator with fault injection, pramana's eight-slot scratch pool and bump allocator, 1.1.0's `try_filled_vec` (L4); `src/json.cyr`'s readers (ADR-007, amended): the pre-pass (L7: −0, integers ≥ 2⁶³, raw control bytes; L11: exponents of 7+ digits), bayan's tree in a pool-claimed arena (L4's size guard), the f64, usize, String and newtype-variant readers, `sng_error_from_json`; golden `json` read rows 5,652 (both models: Python's json module with hooks, and a hand-written strict parser), ok on four targets with 2 accepted (ADR-005 row 5); error.rs's 11 tests all ported; `tests/pool.tcyr` (50 assertions), `tests/json.tcyr` (84, with fault injection at every allocation of a decode and a 10⁵-decode soak), the fuzz harness (20,000 mutated documents, twice, under `--poison --bounds`); 3 benchmarks |
+| M1 part 4 | ⏳ next: the adjacency (per-node arrays, probe 2) and the total-order sort (probe 4) |
 | M1–M7 | ⏳ |
 
 ## Source
 
-`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported, and `src/json.cyr` is begun (the
-writers, M1 part 3a); `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
-`tests/sangha.{tcyr,fcyr}` stubs are the scaffold's.
+`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
+parts 3a, 3b) are the memory and JSON layers; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+`tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
 |---|---|---|---|---|---|
-| `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 part 1 (9 tests; 2 waiting) |
+| `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 parts 1, 3a, 3b (11 tests; `try_filled_vec` in `src/pool.cyr`, the serde codec in `src/json.cyr`) |
 | `math.rs` | 93 | — | 7 | `src/math.cyr` | ✅ M1 parts 2a, 2b (7 tests) |
 | `population.rs` | 97 | 7 | 21 | `src/population.cyr` | M2a |
 | `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | M2a |
@@ -68,16 +69,18 @@ writers, M1 part 3a); `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.c
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: `tests/error.tcyr` (49 asserts), `tests/math.tcyr` (61) and `tests/json.tcyr` (50), carrying 16 of the 425
-  Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; 14 Cyrius-only benchmarks
-  (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five correctly rounded shims and the stdlib's
-  `f64_exp` and `f64_ln`, an f64 written as JSON and an error document);
+- Cyrius: `tests/error.tcyr` (49 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84) and `tests/pool.tcyr` (50),
+  carrying 18 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the scaffold's smoke test; the JSON
+  readers' fuzz harness (`tests/sangha.fcyr`); 17 Cyrius-only benchmarks (`tests/sangha.bcyr`: the `Lcg` draws,
+  `mean`, `clamp01`, the five correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error
+  document written and read as JSON, a pool claim);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 32,172 rows in 5 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 5,649).
-  The parity harness (`tests/parity.tcyr`) replays them: 32,172 ok, 0 failed, 0 pending (class C at 0 ulp), the same
-  on x86_64 ELF, `--bounds`, aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 24,503 float outputs
-  against their exact answers; 24,438 correctly rounded, the 65 others in `sum` and `mean` (not a gate).
+- Golden corpus: 37,824 rows in 5 modules (`constants` 18, `error` 1,603, `lcg` 262, `math` 24,640, `json` 11,301).
+  The parity harness (`tests/parity.tcyr`) replays them: 37,822 ok, 0 failed, 0 pending, 2 accepted (ADR-005 row 5:
+  a usize of 2⁶³ or more), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 29,928 float outputs
+  against their exact answers; 29,863 correctly rounded (every JSON number read among them), the 65 others in `sum`
+  and `mean` (not a gate).
 - The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
   against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
   `scripts/oracle/crmath_tables.py` their 32 tables.
@@ -94,5 +97,6 @@ writers, M1 part 3a); `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.c
 ## Upstream
 
 Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8, checked against the
-`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 10 rows open; 4 notes: L2's in
-`src/math.cyr`, L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b), L10's in `src/json.cyr` (M1 part 3a).
+`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 11 rows open; 9 notes: L2's in
+`src/math.cyr`; L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b); L10's, L7's, L11's and L4's in
+`src/json.cyr` (M1 parts 3a, 3b); L5's and L4's in `src/pool.cyr` (M1 part 3b).

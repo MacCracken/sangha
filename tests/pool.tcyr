@@ -1,0 +1,174 @@
+# pool.tcyr — src/pool.cyr: the checked sizes, the counted allocator and its fault injection, the scratch pool, the
+# bump allocator, and 1.1.0's try_filled_vec (M1 part 3b; ADR-008, probes 2 and 3).
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+
+# The sizes the port will compute (probe 3's): n² for Condorcet's pairwise table, 2·m·n for Barabási-Albert's stubs,
+# 2²⁰ · 8 for a 20-player game's subset sums, and the overflow edges.
+fn test_checked_sizes() {
+    test_group("checked_sizes");
+    assert_eq(_sng_sz_mul(3037000499, 3037000499), 9223372030926249001, "3037000499² fits");
+    assert_eq(_sng_sz_mul(3037000500, 3037000500), 0 - 1, "3037000500² doesn't");
+    assert_eq(_sng_sz_mul(_sng_sz_mul(2, 3), 1000000), 6000000, "2·m·n");
+    assert_eq(_sng_sz_mul(1 << 20, 8), 8388608, "2²⁰ · 8");
+    assert_eq(_sng_sz_mul(0, 9223372036854775807), 0, "0 times anything");
+    assert_eq(_sng_sz_mul(0 - 1, 2), 0 - 1, "a refused size stays refused");
+    assert_eq(_sng_sz_add(9223372036854775807, 0), 9223372036854775807, "max + 0");
+    assert_eq(_sng_sz_add(9223372036854775807, 1), 0 - 1, "max + 1");
+    assert_eq(_sng_sz_add(0 - 1, 1), 0 - 1, "a negative operand");
+    return 0;
+}
+
+# The counted allocator never aborts, counts what it hands out, and refuses the allocation the hook names.
+fn test_counted_allocator() {
+    test_group("counted_allocator");
+    var live = _sng_alloc_live_blocks();
+    assert_eq(_sng_alloc(0), 0, "0 bytes");
+    assert_eq(_sng_alloc(0 - 8), 0, "a negative size");
+    assert_eq(_sng_alloc(1 << 40), 0, "2^40 bytes: refused, not aborted");
+    assert_eq(_sng_alloc(1 << 62), 0, "2^62 bytes");
+    assert_eq(_sng_alloc(9223372036854775807), 0, "2^63 - 1 bytes");
+    assert_eq(_sng_alloc_live_blocks(), live, "nothing counted for a refusal");
+    var p = _sng_alloc(64);
+    assert(p != 0, "64 bytes");
+    assert_eq(_sng_alloc_live_blocks(), live + 1, "one live block");
+    _sng_free(p);
+    _sng_free(0);
+    assert_eq(_sng_alloc_live_blocks(), live, "freed");
+    _sng_alloc_fail_after(1);
+    var a = _sng_alloc(16);
+    var b = _sng_alloc(16);
+    var c = _sng_alloc(16);
+    assert(a != 0 && b == 0 && c != 0, "the second allocation from now is refused, once");
+    _sng_free(a);
+    _sng_free(c);
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(_sng_alloc_live_blocks(), live, "nothing leaked");
+    return 0;
+}
+
+# Claims, reuse, growth that frees the outgrown buffer, the overflow, and a failed claim.
+fn test_scratch_pool() {
+    test_group("scratch_pool");
+    assert_eq(_sng_scratch_claimed(), 0, "no slot claimed at the start");
+    var p, s = _sng_scratch_take(100);
+    assert(p != 0 && s >= 0 && s < _SNG_POOL_SLOTS, "a slot");
+    assert_eq(_sng_scratch_claimed(), 1, "one claimed");
+    _sng_scratch_give(p, s);
+    var q, t = _sng_scratch_take(50);
+    assert(q == p && t == s, "a smaller claim reuses the slot's buffer");
+    _sng_scratch_give(q, t);
+    var live = _sng_alloc_live_blocks();
+    var r, u = _sng_scratch_take(100000);
+    assert(r != 0 && u == s, "a bigger claim grows the free slot");
+    assert_eq(_sng_alloc_live_blocks(), live, "and frees the buffer it outgrew");
+    _sng_scratch_give(r, u);
+    var held = _sng_scratch_bytes();
+    var bufs: i64[10];
+    var slots: i64[10];
+    var k = 0;
+    while (k < 10) {
+        var b, sl = _sng_scratch_take(64);
+        bufs[k] = b;
+        slots[k] = sl;
+        k = k + 1;
+    }
+    assert_eq(_sng_scratch_claimed(), _SNG_POOL_SLOTS, "eight slots claimed");
+    assert(slots[8] == _SNG_POOL_OVERFLOW && slots[9] == _SNG_POOL_OVERFLOW, "the ninth and tenth overflow");
+    live = _sng_alloc_live_blocks();
+    k = 0;
+    while (k < 10) {
+        _sng_scratch_give(bufs[k], slots[k]);
+        k = k + 1;
+    }
+    assert_eq(_sng_alloc_live_blocks(), live - 2, "the overflow blocks are freed");
+    assert_eq(_sng_scratch_claimed(), 0, "everything given back");
+    var big, bs = _sng_scratch_take(_SNG_POOL_SLOT_MAX + 1);
+    assert(big != 0 && bs == _SNG_POOL_OVERFLOW, "a claim over 1 MiB is a block of its own");
+    _sng_scratch_give(big, bs);
+    assert(_sng_scratch_bytes() >= held, "the slots keep their buffers");
+    var none, ns = _sng_scratch_take(0);
+    assert(none == 0 && ns == 0 - 1, "0 bytes: no claim");
+    _sng_alloc_fail_after(0);
+    var f, fs = _sng_scratch_take(10000000);
+    assert(f == 0 && fs == 0 - 1, "a claim whose memory is refused");
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(_sng_scratch_claimed(), 0, "leaves nothing claimed");
+    _sng_scratch_give(0, 0 - 1);
+    return 0;
+}
+
+# The bump allocator over a claim: aligned blocks, a counted refusal, realloc, reset, and the stdlib's vtable.
+fn test_bump_allocator() {
+    test_group("bump_allocator");
+    var buf, slot = _sng_scratch_take(256);
+    var a[40];
+    var st[32];
+    _sng_bump_allocator(&a, &st, buf, 256);
+    var x = alloc_via(&a, 10);
+    var y = alloc_via(&a, 8);
+    assert(x == buf && y == buf + 16, "8-byte aligned, through alloc_via");
+    assert_eq(_sng_bump_used(&st), 24, "24 bytes used");
+    store64(y, 77);
+    var z = _sng_bump_realloc(&st, y, 8, 16);
+    assert(z == buf + 24 && load64(z) == 77, "realloc copies");
+    assert_eq(alloc_via(&a, 1000), 0, "too big: 0");
+    assert_eq(_sng_bump_refused(&st), 1, "and counted");
+    _sng_bump_reset(&st);
+    assert_eq(_sng_bump_used(&st), 0, "reset");
+    _sng_scratch_give(buf, slot);
+    return 0;
+}
+
+# rust src/error.rs: test_try_filled_vec
+fn test_try_filled_vec() {
+    test_group("try_filled_vec");
+    var x: f64 = 1.5;
+    var t, p = _sng_try_filled(load64(&x), 3);
+    assert(t == SNG_ERR_NONE && p != 0, "try_filled_vec(1.5, 3)");
+    var all = 1;
+    var k = 0;
+    while (k < 3) {
+        var v: f64 = load64(p + k * 8);
+        if (v != 1.5) { all = 0; }
+        k = k + 1;
+    }
+    assert(all == 1, "is [1.5, 1.5, 1.5]");
+    _sng_free(p);
+    var e: SngError;
+    var t2, p2 = _sng_try_filled(0, 9223372036854775807, &e);
+    assert(t2 == SNG_ERR_COMPUTATION_ERROR && p2 == 0, "usize::MAX (i64::MAX here, ADR-005 row 5) is refused");
+    var msg[64];
+    var mt, mn = sng_error_message(&e, &msg, 64);
+    assert(is_ok(mt) == 1 && mn == 63, "with 1.1.0's message");
+    assert(memeq(&msg, "computation error: cannot allocate 9223372036854775807 elements", 63) == 1, "its text");
+    var t3, p3 = _sng_try_filled(0, 4611686018427387903);
+    assert(t3 == SNG_ERR_COMPUTATION_ERROR && p3 == 0, "usize::MAX / 2 is refused");
+    var t4, p4 = _sng_try_filled(0, 0);
+    assert(t4 == SNG_ERR_NONE && p4 == 0, "len 0: the empty vector");
+    var t5, p5 = _sng_try_filled(0, 0 - 1);
+    assert(t5 == SNG_ERR_COMPUTATION_ERROR && p5 == 0, "a negative len is refused");
+    _sng_alloc_fail_after(0);
+    var t6, p6 = _sng_try_filled(0, 4);
+    _sng_alloc_fail_after(0 - 1);
+    assert(t6 == SNG_ERR_COMPUTATION_ERROR && p6 == 0, "a refused allocation is the same error");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_checked_sizes();
+    test_counted_allocator();
+    test_scratch_pool();
+    test_bump_allocator();
+    test_try_filled_vec();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

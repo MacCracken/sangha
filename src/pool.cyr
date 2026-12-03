@@ -1,0 +1,278 @@
+# pool.cyr — sangha's memory layer (ADR-008; probes 2 and 3; pramana's src/pool.cyr, kimiya's ADR 0007): checked
+# sizes, the counted freelist allocator, and the scratch pool.
+#
+# - **Checked sizes.** A size made of a caller's numbers goes through `_sng_sz_add` and `_sng_sz_mul`, which give −1
+#   past 2⁶³ − 1 instead of wrapping (`+?` / `*?` would end the process). −1 is a size every allocator here refuses,
+#   so the caller returns SNG_ERR_OUT_OF_MEMORY where Rust's `vec!` aborts.
+# - **The counted allocator.** Every block the library owns comes from `_sng_alloc` and goes back through `_sng_free`:
+#   `fl_alloc` / `fl_free` (which return 0 on failure, never abort) with a count of live blocks, and a test hook,
+#   `_sng_alloc_fail_after(k)`, that refuses the (k + 1)-th allocation from now (probe 3's fault injection). The bump
+#   heap is never used for anything a call can free.
+# - **The scratch pool.** A function that needs scratch claims it with `_sng_scratch_take` and gives it back with
+#   `_sng_scratch_give` on every return path, so nothing it needed for a while stays on the heap:
+#   - eight slots, each a buffer the pool keeps for the process's lifetime, claimed by compare-and-swap, so concurrent
+#     callers never share one. A free slot already big enough is taken first. Otherwise a free slot grows (to at least
+#     twice its size) through the counted allocator and frees the buffer it outgrew, so no slot exceeds twice the
+#     largest claim;
+#   - past the eighth concurrent claim, or for a claim over 1 MiB, the claim is a block of its own, freed on release;
+#   - the bump allocator turns a claim into a stdlib Allocator (bayan's `_a` calls take one), with its vtable and
+#     state in the caller's storage, and counts the allocations it refused, so a caller can tell an exhausted claim
+#     from a failure of its own.
+#   tests/pool.tcyr checks the claims, the growth, the overflow, the allocator and the fault injection, and the
+#   parity harness and the soaks check that every slot is free between calls.
+# - **`_sng_try_filled`**, 1.1.0's `try_filled_vec`: a block of len copies of a word, or its ComputationError.
+#
+# UPSTREAM(L5): cyrius: new, 2026-12-02-no-checked-arithmetic-that-reports-overflow (drafted in docs/development/
+#   issues/). `_sng_sz_add` and `_sng_sz_mul` stand in for checked forms that report overflow; convert once the stdlib
+#   has them, and re-run the allocation-failure tests.
+# UPSTREAM(L4): cyrius: addendum to 2026-11-11-vec-keeps-outgrown-buffer-and-aborts (drafted). The counted allocator
+#   and the pool stand in for a `vec` that frees what it outgrows and reports a failed grow.
+
+# ── checked sizes ───────────────────────────────────────────────────────────────────────
+
+# a + b for sizes a, b ≥ 0; −1 when the sum passes 2⁶³ − 1 or an operand is negative.
+#must_use
+#pure
+fn _sng_sz_add(a, b): i64 {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a > 9223372036854775807 - b) { return 0 - 1; }
+    return a + b;
+}
+
+# a · b for sizes a, b ≥ 0; −1 when the product passes 2⁶³ − 1 or an operand is negative.
+#must_use
+#pure
+fn _sng_sz_mul(a, b): i64 {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a == 0 || b == 0) { return 0; }
+    if (a > 9223372036854775807 / b) { return 0 - 1; }
+    return a * b;
+}
+
+# ── the counted allocator ───────────────────────────────────────────────────────────────
+
+var _sng_alloc_live = 0;
+var _sng_alloc_count = 0;
+var _sng_alloc_fail_at = 0 - 1;
+
+# A freelist block of `bytes` (8-byte aligned), counted while live; 0 when bytes ≤ 0, when the freelist can't serve
+# it, or when this is the allocation the test hook refuses. Never aborts.
+#must_use
+fn _sng_alloc(bytes): i64 {
+    if (bytes <= 0) { return 0; }
+    var k = atomic_fetch_add(&_sng_alloc_count, 1);
+    if (k == _sng_alloc_fail_at) { return 0; }
+    var p = fl_alloc(bytes);
+    if (p != 0) { atomic_fetch_add(&_sng_alloc_live, 1); }
+    return p;
+}
+
+# Gives back a block from `_sng_alloc`; 0 is a no-op.
+fn _sng_free(p): i64 {
+    if (p == 0) { return 0; }
+    fl_free(p);
+    atomic_fetch_add(&_sng_alloc_live, 0 - 1);
+    return 0;
+}
+
+# The number of `_sng_alloc` blocks live now.
+#must_use
+fn _sng_alloc_live_blocks(): i64 {
+    return atomic_load(&_sng_alloc_live);
+}
+
+# Test hook (probe 3's fault injection): refuse the allocation k calls from now (k = 0: the next one), once; k < 0
+# turns it off.
+fn _sng_alloc_fail_after(k): i64 {
+    if (k < 0) {
+        _sng_alloc_fail_at = 0 - 1;
+        return 0;
+    }
+    _sng_alloc_fail_at = atomic_load(&_sng_alloc_count) + k;
+    return 0;
+}
+
+# ── the scratch pool ────────────────────────────────────────────────────────────────────
+
+const _SNG_POOL_SLOTS = 8;
+const _SNG_POOL_OVERFLOW = -2;
+const _SNG_POOL_SLOT_MAX = 1048576;
+const _SNG_BUMP_ALLOCATOR_SIZE = 40;
+const _SNG_BUMP_STATE_SIZE = 32;
+
+var _sng_pool_busy: i64[_SNG_POOL_SLOTS];
+var _sng_pool_ptr: i64[_SNG_POOL_SLOTS];
+var _sng_pool_cap: i64[_SNG_POOL_SLOTS];
+
+# Claims `bytes` of scratch: (buffer, slot). Give it back with `_sng_scratch_give(buffer, slot)` on every return path.
+# (0, −1) when the memory can't be had (or bytes ≤ 0); nothing is then claimed.
+#must_use
+fn _sng_scratch_take(bytes): (i64, i64) {
+    if (bytes <= 0) { return (0, 0 - 1); }
+    var i = 0;
+    if (bytes > _SNG_POOL_SLOT_MAX) { i = _SNG_POOL_SLOTS; }    # past the cap: straight to a block of its own
+    while (i < _SNG_POOL_SLOTS) {
+        if (load64(&_sng_pool_busy + 8 * i) == 0 && load64(&_sng_pool_cap + 8 * i) >= bytes) {
+            if (atomic_cas(&_sng_pool_busy + 8 * i, 0, 1) == 1) { return (load64(&_sng_pool_ptr + 8 * i), i); }
+        }
+        i = i + 1;
+    }
+    if (bytes <= _SNG_POOL_SLOT_MAX) { i = 0; }
+    while (i < _SNG_POOL_SLOTS) {
+        if (load64(&_sng_pool_busy + 8 * i) == 0) {
+            if (atomic_cas(&_sng_pool_busy + 8 * i, 0, 1) == 1) {
+                # A slot busy during the first scan may have been released since, already big enough: growing it
+                # anyway would double a slot on every such race (pramana's threaded test found it).
+                var cap = load64(&_sng_pool_cap + 8 * i);
+                if (cap >= bytes) { return (load64(&_sng_pool_ptr + 8 * i), i); }
+                var want = 2 * cap;
+                if (want < bytes) { want = bytes; }
+                var q = _sng_alloc(want);
+                if (q == 0 && want > bytes) {
+                    want = bytes;                   # twice the slot can't be had: the claim alone
+                    q = _sng_alloc(want);
+                }
+                if (q == 0) {
+                    _sng_scratch_give(0, i);
+                    return (0, 0 - 1);
+                }
+                _sng_free(load64(&_sng_pool_ptr + 8 * i));
+                store64(&_sng_pool_ptr + 8 * i, q);
+                store64(&_sng_pool_cap + 8 * i, want);
+                return (q, i);
+            }
+        }
+        i = i + 1;
+    }
+    var o = _sng_alloc(bytes);
+    if (o == 0) { return (0, 0 - 1); }
+    return (o, _SNG_POOL_OVERFLOW);
+}
+
+# Gives back what `_sng_scratch_take` handed out; a slot of −1 (a failed claim) is a no-op. The release is a
+# compare-and-swap 1 → 0, which orders as acquire-release on both arches, so the caller's writes to the buffer are
+# visible before the slot reads free.
+fn _sng_scratch_give(p, slot): i64 {
+    if (slot == _SNG_POOL_OVERFLOW) {
+        _sng_free(p);
+        return 0;
+    }
+    if (slot < 0 || slot >= _SNG_POOL_SLOTS) { return 0; }
+    atomic_cas(&_sng_pool_busy + 8 * slot, 1, 0);
+    return 0;
+}
+
+# The number of slots claimed now: 0 between calls.
+#must_use
+fn _sng_scratch_claimed(): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < _SNG_POOL_SLOTS) {
+        c = c + load64(&_sng_pool_busy + 8 * i);
+        i = i + 1;
+    }
+    return c;
+}
+
+# The bytes the slots hold for the process.
+#must_use
+fn _sng_scratch_bytes(): i64 {
+    var bytes = 0;
+    var i = 0;
+    while (i < _SNG_POOL_SLOTS) {
+        bytes = bytes + load64(&_sng_pool_cap + 8 * i);
+        i = i + 1;
+    }
+    return bytes;
+}
+
+# ── a bump allocator over a claim ───────────────────────────────────────────────────────
+# State (_SNG_BUMP_STATE_SIZE bytes, the caller's): the next free byte, the end, the start, and the count of refused
+# allocations. Allocations are 8-byte aligned; one that doesn't fit returns 0 and is counted, and the claim stays as
+# it was (the caller retries with a bigger claim).
+
+# The allocator's alloc: `size` bytes from the claim, or 0 (counted) when they don't fit.
+#must_use
+fn _sng_bump_alloc(st, size): i64 {
+    if (size < 0) { return 0; }
+    var cur = load64(st);
+    var n = (size + 7) & (0 - 8);
+    if (n > load64(st + 8) - cur) {
+        store64(st + 24, load64(st + 24) + 1);
+        return 0;
+    }
+    store64(st, cur + n);
+    return cur;
+}
+
+# The allocator's realloc: a new block with the old one's bytes (the old one stays, unreclaimed until the claim goes).
+#must_use
+fn _sng_bump_realloc(st, old, old_size, new_size): i64 {
+    var q = _sng_bump_alloc(st, new_size);
+    if (q == 0) { return 0; }
+    if (old != 0) {
+        var n = old_size;
+        if (new_size < n) { n = new_size; }
+        memcpy(q, old, n);
+    }
+    return q;
+}
+
+# The allocator's free: nothing (the claim goes back whole).
+fn _sng_bump_free(st, p): i64 {
+    return 0;
+}
+
+# The allocator's reset: back to the claim's start.
+fn _sng_bump_reset(st): i64 {
+    store64(st, load64(st + 16));
+    return 0;
+}
+
+# Makes `a` (_SNG_BUMP_ALLOCATOR_SIZE bytes, the caller's) an Allocator that bump-allocates in [buf, buf + cap), with
+# its state at `st` (_SNG_BUMP_STATE_SIZE bytes, the caller's). Returns a. Nothing is allocated, and nothing needs
+# releasing but the claim itself.
+fn _sng_bump_allocator(a, st, buf, cap): i64 {
+    store64(st, buf);
+    store64(st + 8, buf + cap);
+    store64(st + 16, buf);
+    store64(st + 24, 0);
+    store64(a, &_sng_bump_alloc);
+    store64(a + 8, &_sng_bump_realloc);
+    store64(a + 16, &_sng_bump_free);
+    store64(a + 24, &_sng_bump_reset);
+    store64(a + 32, st);
+    return a;
+}
+
+# The bytes the bump allocator at `st` has handed out.
+#must_use
+fn _sng_bump_used(st): i64 {
+    return load64(st) - load64(st + 16);
+}
+
+# The allocations the bump allocator at `st` has refused since it was made.
+#must_use
+fn _sng_bump_refused(st): i64 {
+    return load64(st + 24);
+}
+
+# ── 1.1.0's try_filled_vec ──────────────────────────────────────────────────────────────
+
+# `try_filled_vec(value, len)` (error.rs): a block of len words, each `value` (an f64's bits or a count), from the
+# counted allocator: (SNG_ERR_NONE, block), freed with `_sng_free`; (SNG_ERR_NONE, 0) for len 0, Rust's empty Vec.
+# When the block can't be had, 1.1.0's ComputationError "cannot allocate {len} elements" (`_sng_allocation_failed`),
+# with no block. A negative len, which a usize can't hold, is refused as a ComputationError (ADR-005 row 5).
+#must_use
+fn _sng_try_filled(value, len, err: *SngError = 0): (i64, i64) {
+    if (len < 0) { return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a length must be non-negative"), 0); }
+    if (len == 0) { return (SNG_ERR_NONE, 0); }
+    var p = _sng_alloc(_sng_sz_mul(len, 8));
+    if (p == 0) { return (_sng_allocation_failed(len, err), 0); }
+    var k = 0;
+    while (k < len) {
+        store64(p + k * 8, value);
+        k = k + 1;
+    }
+    return (SNG_ERR_NONE, p);
+}

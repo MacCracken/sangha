@@ -98,7 +98,9 @@ for t in '' --bounds --win --aarch64; do
     log="$OUT/test${t:-_elf}.log"
     echo "=== cyrius test $t"
     s=$(now)
-    cyrius test $t > "$log" 2>&1
+    # WINEDEBUG=-all: wine's own diagnostics (an `err:virtual` line when a test asks the allocator for 2^40 bytes, which
+    # it must refuse) are the emulator's, not the tests'; cr_verify.py runs wine the same way.
+    WINEDEBUG=-all cyrius test $t > "$log" 2>&1
     rc=$?
     e=$(now)
     echo "--- exit $rc ($(elapsed "$s" "$e") s)"

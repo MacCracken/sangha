@@ -590,7 +590,231 @@ def v_json_f64(x):
     return neg + whole + "." + (rest if rest else "0")
 
 
+class VRefuse(Exception):
+    """serde_json refuses the document."""
+
+
+class VDoc:
+    """A strict reader of serde_json 1.0.154's grammar over bytes, written from its rules: whitespace is space, tab,
+    LF and CR; numbers are -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?; strings refuse a raw byte below 0x20,
+    take the escapes \\" \\\\ \\/ \\b \\f \\n \\r \\t and \\uXXXX (a surrogate only as a high-low pair), and must be
+    UTF-8 once decoded; nothing may follow the value but whitespace. Objects are lists of (key, value) pairs."""
+
+    ESC = {34: 34, 92: 92, 47: 47, 98: 8, 102: 12, 110: 10, 114: 13, 116: 9}
+
+    def __init__(self, raw):
+        self.b = bytes(raw)
+        self.i = 0
+
+    def at(self):
+        return self.b[self.i] if self.i < len(self.b) else -1
+
+    def skip_ws(self):
+        while self.at() in (32, 9, 10, 13):
+            self.i += 1
+
+    def document(self):
+        v = self.value(0)
+        self.skip_ws()
+        if self.i != len(self.b):
+            raise VRefuse()
+        return v
+
+    def value(self, depth):
+        self.skip_ws()
+        c = self.at()
+        if c == 123 or c == 91:
+            if depth + 1 >= 128:
+                raise VRefuse()
+            return self.obj(depth + 1) if c == 123 else self.arr(depth + 1)
+        if c == 34:
+            return ("str", self.string())
+        if c == 45 or 48 <= c <= 57:
+            return ("num", self.number())
+        for lit, val in ((b"true", ("bool", True)), (b"false", ("bool", False)), (b"null", ("null", None))):
+            if self.b.startswith(lit, self.i):
+                self.i += len(lit)
+                return val
+        raise VRefuse()
+
+    def digits(self):
+        st = self.i
+        while 48 <= self.at() <= 57:
+            self.i += 1
+        if self.i == st:
+            raise VRefuse()
+
+    def number(self):
+        st = self.i
+        if self.at() == 45:
+            self.i += 1
+        if self.at() == 48:
+            self.i += 1
+            if 48 <= self.at() <= 57:
+                raise VRefuse()
+        else:
+            self.digits()
+        if self.at() == 46:
+            self.i += 1
+            self.digits()
+        if self.at() in (101, 69):
+            self.i += 1
+            if self.at() in (43, 45):
+                self.i += 1
+            self.digits()
+        return self.b[st:self.i].decode("ascii")
+
+    def hex4(self):
+        h = self.b[self.i:self.i + 4]
+        if len(h) != 4 or any(chr(c) not in "0123456789abcdefABCDEF" for c in h):
+            raise VRefuse()
+        self.i += 4
+        return int(h, 16)
+
+    def string(self):
+        self.i += 1
+        out = bytearray()
+        while True:
+            c = self.at()
+            if c < 0:
+                raise VRefuse()
+            self.i += 1
+            if c == 34:
+                break
+            if c < 32:
+                raise VRefuse()
+            if c != 92:
+                out.append(c)
+                continue
+            e = self.at()
+            self.i += 1
+            if e in self.ESC:
+                out.append(self.ESC[e])
+                continue
+            if e != 117:
+                raise VRefuse()
+            cp = self.hex4()
+            if 0xDC00 <= cp <= 0xDFFF:
+                raise VRefuse()
+            if 0xD800 <= cp <= 0xDBFF:
+                if self.b[self.i:self.i + 2] != b"\\u":
+                    raise VRefuse()
+                self.i += 2
+                lo = self.hex4()
+                if not 0xDC00 <= lo <= 0xDFFF:
+                    raise VRefuse()
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+            out += chr(cp).encode("utf-8")
+        try:
+            return out.decode("utf-8")
+        except UnicodeDecodeError:
+            raise VRefuse()
+
+    def obj(self, depth):
+        self.i += 1
+        pairs = []
+        self.skip_ws()
+        if self.at() == 125:
+            self.i += 1
+            return ("obj", pairs)
+        while True:
+            self.skip_ws()
+            if self.at() != 34:
+                raise VRefuse()
+            key = self.string()
+            self.skip_ws()
+            if self.at() != 58:
+                raise VRefuse()
+            self.i += 1
+            pairs.append((key, self.value(depth)))
+            self.skip_ws()
+            if self.at() == 44:
+                self.i += 1
+                continue
+            if self.at() == 125:
+                self.i += 1
+                return ("obj", pairs)
+            raise VRefuse()
+
+    def arr(self, depth):
+        self.i += 1
+        items = []
+        self.skip_ws()
+        if self.at() == 93:
+            self.i += 1
+            return ("arr", items)
+        while True:
+            items.append(self.value(depth))
+            self.skip_ws()
+            if self.at() == 44:
+                self.i += 1
+                continue
+            if self.at() == 93:
+                self.i += 1
+                return ("arr", items)
+            raise VRefuse()
+
+
+def v_num(text):
+    """serde_json's number: ("u64" | "i64" | "f64", value). A token with a fraction or exponent is an f64, as are
+    `-0`, an integer below -2^63 and one past 2^64 - 1; every f64 correctly rounded (inf past the range)."""
+    if any(ch in text for ch in ".eE"):
+        return "f64", float(decimal.Decimal(text))
+    n = int(text)
+    if text[0] == "-" and n == 0:
+        return "f64", -0.0
+    if -(1 << 63) <= n < 0:
+        return "i64", n
+    if 0 <= n <= (1 << 64) - 1:
+        return "u64", n
+    try:
+        return "f64", float(Fraction(n))
+    except OverflowError:
+        return "f64", math.inf if n > 0 else -math.inf
+
+
+def tok_raw(t):
+    body = t[2:]
+    out = bytearray()
+    k = 0
+    while k < len(body):
+        if body[k] == "%":
+            out.append(int(body[k + 1:k + 3], 16))
+            k += 3
+        else:
+            out.append(ord(body[k]))
+            k += 1
+    return bytes(out)
+
+
+def json_read_model(fn, raw):
+    try:
+        v = VDoc(raw).document()
+        if fn in ("json::read_f64", "json::read_usize"):
+            if v[0] != "num":
+                raise VRefuse()
+            kind, x = v_num(v[1])
+            if fn == "json::read_f64":
+                x = float(x)
+                if math.isinf(x):
+                    raise VRefuse()
+                return [f_tok(x)]
+            if kind != "u64":
+                raise VRefuse()
+            return [f"i:{as_i64(x)}"]
+        if v[0] != "obj" or len(v[1]) != 1:
+            raise VRefuse()
+        variant, payload = v[1][0]
+        if variant not in ERR_PREFIXES or payload[0] != "str":
+            raise VRefuse()
+        return [f"e:SanghaError.{variant}", s_tok(payload[1])]
+    except VRefuse:
+        return ["E:Deserialize"]
+
+
 def json_model(fn, ins):
+    if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
+        return json_read_model(fn, tok_raw(ins[0]))
     if fn == "json::f64":
         return [s_tok(v_json_f64(tok_f(ins[0])))]
     if fn == "json::usize":

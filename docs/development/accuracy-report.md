@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**16 functions, 23,263 rows, 24,503 float outputs; 24,438 correctly rounded, 65 not.**
+**17 functions, 28,688 rows, 29,928 float outputs; 29,863 correctly rounded, 65 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -33,6 +33,7 @@ validate.py checks each of them against the Rust text.
 | `math` | `iter::sum` | B | Σ x, exact | 54 | 54 | 28 | 3 | 4.504e+15 | math.tsv:24483 |
 | `math` | `math::clamp01` | A | clamp to [0, 1]; NaN → 0 | 45 | 45 | 45 | 0 | 0.000 | math.tsv:24524 |
 | `math` | `math::mean` | B | Σ x / n, exact | 77 | 77 | 38 | 0 | 6.005e+15 | math.tsv:24576 |
+| `json` | `json::read_f64` | A | the decimal the text spells | 5,425 | 5,425 | 5,425 | 0 | 0.500 | json.tsv:5686 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.

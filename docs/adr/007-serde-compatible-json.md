@@ -106,5 +106,55 @@ L7; an addendum is drafted for bayan.
   Python's `json.dumps`. The two agree on every row, and the port is byte-identical on x86_64, `--bounds`, aarch64
   and PE.
 - **Cost.** fmtf's printer is exact, built on Burger and Dybvig's bignum method with no tables. It writes an f64 in
-  about 7.1 µs. pramana measured serde_json's table-driven zmij at about 20 ns for the same job. The cost is recorded
-  here, not changed, because fmtf is impetus's file, vendored by hash.
+  about 3.0 µs. That is part 3b's re-measurement; part 3a's first reading, 7.1 µs, was taken under heavier load.
+  pramana measured serde_json's table-driven zmij at about 20 ns for the same job. The cost is recorded here, not
+  changed, because fmtf is impetus's file, vendored by hash.
+
+## Amendment, 2026-12-02 (M1 part 3b): the readers
+
+- **The pre-pass** (`_sng_json_lift`) is probe 7's, extended by what reading untrusted text found. bayan's tree
+  differs from serde_json in four ways:
+  - it reads `-0` as +0, so the pre-pass rewrites it to `-0.0`;
+  - it refuses integers of magnitude 2⁶³ or more, so the pre-pass gives them `.0`. An f64 reader then gets them
+    correctly rounded, and a usize reader refuses them;
+  - it accepts a raw control byte in a string, which the pre-pass refuses. serde_json refuses it too;
+  - its number parser drops exponent digits past six, so the pre-pass rewrites such a number to the same value with
+    a small exponent (pramana's `_big_exp`).
+
+  These are ledger rows L7 and L11, with bayan and cyrius addenda drafted. bayan also accepts invalid UTF-8 inside a
+  string, so the String reader checks for it, as serde_json does for a string it reads. bayan refuses lone
+  surrogates, bad escapes, `NaN`, leading zeros, trailing commas and trailing text, as serde_json does, so the
+  pre-pass leaves them to it.
+- **The tree** is built in an arena: a bump allocator over a pool claim (ADR-008). The claim starts at 24 times the
+  text and doubles while bayan runs out of room. A document long enough to reach `VEC_CAP_MAX`, where bayan's
+  `vec_push_a` would end the process, is refused as out of memory before parsing (L4).
+- **The readers.**
+  - An f64 is any number, correctly rounded; ±∞ refuses, as serde_json's "number out of range".
+  - A usize is an integer from 0 to 2⁶³ − 1. Rust reads up to 2⁶⁴ − 1, so the two golden rows at 2⁶³ and 2⁶⁴ − 1 are
+    accepted divergences under ADR-005 row 5. A float, `-0` included, refuses, as serde_json's parser makes `-0` a
+    float.
+  - A String must be UTF-8.
+  - A newtype variant is a one-member object; the bare string refuses.
+
+  The struct and unit-variant readers wait for M2's first struct (third-instance rule). They will also need serde's
+  answers for duplicate keys and deep nesting inside ignored members, where bayan refuses either way.
+- **`sng_error_from_json`** reads the four 1.1.0 variants and refuses the Cyrius-only names. The payload is copied
+  into the caller's buffer, and the record gets a counted text (form 7) pointing at it. A short buffer is
+  `SNG_ERR_BUFFER_TOO_SMALL`, and the record is left untouched on every failure.
+- **Golden rows.** There are 5,652 read rows:
+  - `json::read_f64`: 5,466 rows. These are every finite text the writer rows wrote, read back, plus the number
+    grammar's edges and malformed forms;
+  - `json::read_usize`: 71 rows;
+  - `SanghaError::from_json`: 115 rows. These are every written document, plus escaped keys and payloads, surrogate
+    pairs, the shapes serde refuses, invalid UTF-8 and raw controls.
+
+  gen.py reads them with Python's json module, with hooks for where serde_json differs: `-0` and an underflowing
+  integer are floats, and `NaN` and lone surrogates refuse. validate.py reads them with a strict parser written by
+  hand from serde_json's grammar. Both agree on every row. `exact.py` measures every number read against the decimal
+  it spells: all 5,425 are correctly rounded.
+- **Checks beyond the corpus:**
+  - fault injection at every allocation of a decode: each decode either succeeds or returns
+    `SNG_ERR_OUT_OF_MEMORY`, with nothing leaked;
+  - a 10⁵-decode soak that leaves the bump heap, the freelist's arena, the live blocks and the pool unmoved;
+  - the fuzz harness, `tests/sangha.fcyr`: 20,000 mutated documents twice under `--poison --bounds`, with every
+    acceptance round-tripping and the second pass identical.

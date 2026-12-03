@@ -71,6 +71,20 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   refused. The error record gains form 7, a counted text that may hold NUL. A new golden `json` module of 5,649 rows
   (f64, usize, String, `SanghaError`), both models in agreement, replays byte-identical on four targets.
   `tests/json.tcyr` (50 assertions) and two benchmarks.
+- M1 part 3b: the pool and the JSON readers.
+  - `src/pool.cyr` ([ADR-008](docs/adr/008-adjacency-pool-and-ownership.md), amended) holds the checked sizes, a
+    counted freelist allocator with fault injection, pramana's eight-slot scratch pool with a bump allocator over a
+    claim, and 1.1.0's `try_filled_vec`.
+  - `src/json.cyr`'s readers ([ADR-007](docs/adr/007-serde-compatible-json.md), amended) start with a pre-pass for
+    bayan's gaps: `-0`, integers of 2⁶³ or more, raw control bytes in strings, and exponents of seven or more
+    digits. bayan's tree is built in a pool-claimed arena. On it sit the f64, usize, String and newtype-variant
+    readers, and `sng_error_from_json`.
+  - 5,652 golden read rows, agreed by two separate models, replay on four targets. Two rows are accepted under
+    ADR-005 row 5: a usize of 2⁶³ or more, which Rust reads and sangha refuses.
+  - error.rs's last two tests are ported. `tests/pool.tcyr` adds 50 assertions; `tests/json.tcyr` grows to 84, with
+    fault injection at every allocation of a decode and a 10⁵-decode soak. `tests/sangha.fcyr` fuzzes 20,000
+    documents twice under `--poison --bounds`.
+  - Upstream ledger: row L11 is new, and rows L4, L5 and L7 now point at their stand-ins in `src/`.
 
 ### Changed
 

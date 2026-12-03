@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 16 ported; 1 at M1 part 3b (the JSON readers), 1 at M1 part 4 (the pool), 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 18 ported; 55 at M2a, 59 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -14,7 +14,7 @@
 | `src/collective.rs` | 45 | 0 | 0 | 45 (M4a) |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
-| `src/error.rs` | 11 | 9 | 0 | 1 (M1 part 3b (the JSON readers)), 1 (M1 part 4 (the pool)) |
+| `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
 | `src/group.rs` | 16 | 0 | 0 | 16 (M2a) |
 | `src/inequality.rs` | 18 | 0 | 0 | 18 (M2b) |
@@ -25,17 +25,19 @@
 | `src/population.rs` | 21 | 0 | 0 | 21 (M2a) |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
 | `tests/integration.rs` | 14 | 0 | 0 | 3 (M2a), 2 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **16** | **0** | |
+| **Total** | **425** | **18** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
 | `src/error.rs` `test_error_display` | `tests/error.tcyr` `test_error_display` |
+| `src/error.rs` `test_error_serde_roundtrip` | `tests/json.tcyr` `test_error_serde_roundtrip` |
 | `src/error.rs` `test_finite_result` | `tests/error.tcyr` `test_finite_result` |
 | `src/error.rs` `test_indexed_validators_name_the_element` | `tests/error.tcyr` `test_indexed_validators_name_the_element` |
 | `src/error.rs` `test_node_out_of_bounds_variant` | `tests/error.tcyr` `test_node_out_of_bounds_variant` |
 | `src/error.rs` `test_non_finite_reported_as_finite_by_range_validators` | `tests/error.tcyr` `test_non_finite_reported_as_finite` |
+| `src/error.rs` `test_try_filled_vec` | `tests/pool.tcyr` `test_try_filled_vec` |
 | `src/error.rs` `test_validate_finite` | `tests/error.tcyr` `test_validate_finite` |
 | `src/error.rs` `test_validate_non_negative` | `tests/error.tcyr` `test_validate_non_negative` |
 | `src/error.rs` `test_validate_positive` | `tests/error.tcyr` `test_validate_positive` |

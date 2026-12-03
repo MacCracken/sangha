@@ -10,12 +10,14 @@
 # function. Until then, the Cyrius-only rows time the foundation the twins build on: the Lcg draws that seed the
 # network generators (M3), `mean` and `clamp01` (M1 part 2a), and the correctly rounded shims `exp`, `exp_m1`, `ln`,
 # `ln_1p` and `powi` (M1 part 2b), with the stdlib's f64_exp and f64_ln builtins beside them for scale (within 1 ulp,
-# not correctly rounded, and target-dependent: ADR-006), and the JSON writers (M1 part 3a): an f64 in serde_json's
-# form and an error document. 1.1.0 has no benchmark of these.
+# not correctly rounded, and target-dependent: ADR-006), the JSON writers (M1 part 3a: an f64 in serde_json's form
+# and an error document), the readers (M1 part 3b: the same two read back, each a pre-pass, a pool claim, bayan's
+# parse, the reader and the release) and a pool claim. 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
+include "src/pool.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
@@ -244,6 +246,62 @@ fn bench_json_error(): i64 {
     return 0;
 }
 
+# 10^5 error documents read back into a record, from `{"ComputationError":"bids[3] must be in [0, 1], got -0.5"}`.
+fn bench_json_error_read(): i64 {
+    var doc = "{\"ComputationError\":\"bids[3] must be in [0, 1], got -0.5\"}";
+    var n = strlen(doc);
+    var rec: SngError;
+    var buf[64];
+    var b = bench_new("json/error_from_json");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        _bn_sink = _bn_sink + sng_error_from_json(doc, n, &rec, &buf, 64);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    _bn_sink = _bn_sink + rec.index;
+    return 0;
+}
+
+# 10^5 f64 documents read: `0.30000000000000004`.
+fn bench_json_f64_read(): i64 {
+    var doc = "0.30000000000000004";
+    var n = strlen(doc);
+    var d[_SNG_JSON_DOC_SIZE];
+    var w[8];
+    var b = bench_new("json/read_f64");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        var e = _sng_json_open(&d, doc, n);
+        if (e == SNG_ERR_NONE) { e = _sng_json_f64(_sng_json_root(&d), &w); }
+        _sng_json_close(&d);
+        _bn_sink = _bn_sink + e + load64(&w);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    return 0;
+}
+
+# 10^6 pool claims and releases of 4 KiB (a slot already big enough).
+fn bench_pool_claim(): i64 {
+    var b = bench_new("pool/claim_release_4k");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var p, s = _sng_scratch_take(4096);
+        _bn_sink = _bn_sink + s;
+        _sng_scratch_give(p, s);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -255,6 +313,9 @@ fn main(): i64 {
     bench_shims();
     bench_json_f64();
     bench_json_error();
+    bench_json_error_read();
+    bench_json_f64_read();
+    bench_pool_claim();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

@@ -11,3 +11,10 @@ non-aborting, freeing `vec` would need to match:
 - `fl_alloc` returning 0 for 2⁴⁰, 2⁶² and 2⁶³ − 1 bytes.
 
 A `vec_push` that returns a failure, a `vec_free`, and growth that frees the outgrown buffer would let sangha use `vec`.
+
+**Since then** (M1 part 3b, 2026-12-02). sangha's JSON readers meet the third abort pramana reported: bayan's arrays
+grow through `vec_push_a`, which ends the process past `VEC_CAP_MAX`. `sangha/src/json.cyr` refuses a document long
+enough to reach it as out of memory, before parsing. Its pool (`sangha/src/pool.cyr`, pramana's design) and counted
+freelist wrapper are the stand-ins for the rest. They passed a 10⁵-decode soak with the bump heap, the freelist's arena
+and the live blocks unchanged, and a refused allocation at every point of a decode surfaced as `SNG_ERR_OUT_OF_MEMORY`
+with nothing leaked.

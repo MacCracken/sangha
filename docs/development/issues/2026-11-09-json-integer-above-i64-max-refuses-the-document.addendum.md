@@ -13,3 +13,10 @@ and `1e±1000000`.
 sangha's stand-in is pramana's pre-pass, cut to what its readers need: `-0` and any integer of 2⁶³ or more get `.0`
 appended before bayan parses them. With it, all 44 and every one of 1,040 documents of sangha's 26 serde types read
 back exactly. A tree that keeps a signed zero and reads a large integer as a float (or as u64) would retire it.
+
+**Since then** (M1 part 3b, 2026-12-02). sangha's readers, `sangha/src/json.cyr`, carry the pre-pass as
+`_sng_json_lift`. Reading untrusted documents found a third gap: bayan's tree accepts a raw control byte (below 0x20)
+inside a string. serde_json refuses it ("control character (\u0000-\u001F) found while parsing a string"), so the
+pre-pass refuses it too. bayan also accepts invalid UTF-8 inside a string; sangha's String reader checks for that, as
+serde_json does when it reads one. With these, the readers agree with serde_json on all of sangha's 5,652 golden read
+rows (numbers, usizes and `SanghaError` documents), and on 20,000 fuzzed documents with no crash.

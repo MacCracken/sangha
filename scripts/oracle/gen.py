@@ -23,7 +23,11 @@ Modules (in tests/golden/modules.txt order):
   `mean` (B), each read from a pinned snippet;
 - json: serde_json 1.0.154's bytes (ADR-007) for the leaves of sangha's serde types, class A: an f64 (`json::f64`),
   a usize (`json::usize`), a String (`json::str`), and `SanghaError` as serde's derive writes it
-  (`SanghaError::to_json`, its derive line pinned and error.rs free of `#[serde]` attributes).
+  (`SanghaError::to_json`, its derive line pinned and error.rs free of `#[serde]` attributes); and documents read
+  as serde_json reads them (M1 part 3b): an f64 (`json::read_f64`), a usize (`json::read_usize`) and a
+  `SanghaError` (`SanghaError::from_json`), each the value or `E:Deserialize`. The reading model is Python's json
+  module with hooks for what serde_json does differently (`-0` and an underflowing integer are floats, NaN and
+  lone surrogates refuse), and the accurate value where serde_json's float parse can be an ulp off (ADR-004).
 """
 import decimal
 import math
@@ -664,6 +668,108 @@ JSON_STRINGS = ["", "node index 9 out of bounds for 3 nodes", "x must be finite,
                 "weight must be in [0, 1], got -0.000001", "</script>", "\u2028 line separator \u2029"]
 
 
+class Refuse(Exception):
+    """serde_json refuses the document."""
+
+
+def serde_parse(raw):
+    """The document's value as serde_json's parser sees it: numbers stay tokens (`("num", text)`), objects are lists
+    of (key, value) pairs. Raises Refuse for what serde_json refuses: invalid UTF-8 (every string of these documents
+    is read, so all of the text must be UTF-8), a lone surrogate escape, NaN or Infinity, and anything Python's strict
+    reader refuses (raw control characters in strings, leading zeros, trailing commas or text, ...)."""
+    import json as pyjson
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refuse()
+
+    def constant(_):
+        raise Refuse()
+    try:
+        v = pyjson.loads(text, parse_constant=constant, parse_int=lambda t: ("num", t),
+                         parse_float=lambda t: ("num", t), object_pairs_hook=lambda pairs: ["obj", pairs])
+    except (ValueError, RecursionError):
+        raise Refuse()
+    check_value(v)
+    return v
+
+
+def check_value(v):
+    """Refuse a lone surrogate anywhere in the value (Python decodes one; serde_json refuses it)."""
+    if isinstance(v, str):
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):
+            raise Refuse()
+    elif isinstance(v, list) and v[:1] == ["obj"]:
+        for k, x in v[1]:
+            check_value(k)
+            check_value(x)
+    elif isinstance(v, list):
+        for x in v:
+            check_value(x)
+
+
+def int_to_f64(n):
+    """An integer correctly rounded to a double, ±inf past the range."""
+    try:
+        return float(n)
+    except OverflowError:
+        return INF if n > 0 else -INF
+
+
+def serde_number(tok):
+    """serde_json's number (its `parse_number`): ("u64", n), ("i64", n) or ("f64", x). `-0` and an integer below
+    i64's range are f64 ("convert into a float if we underflow, or on `-0`"), so is one past u64's, and so is every
+    token with a fraction or an exponent; each correctly rounded, ±inf past the range."""
+    t = tok[1]
+    if any(c in t for c in ".eE"):
+        return ("f64", float(t))
+    n = int(t)
+    if t.startswith("-"):
+        if n == 0:
+            return ("f64", -0.0)
+        if n < -(1 << 63):
+            return ("f64", int_to_f64(n))
+        return ("i64", n)
+    if n < (1 << 64):
+        return ("u64", n)
+    return ("f64", int_to_f64(n))
+
+
+def is_num(v):
+    return isinstance(v, tuple) and v[:1] == ("num",)
+
+
+def read_f64(raw):
+    v = serde_parse(raw)
+    if not is_num(v):
+        raise Refuse()
+    kind, x = serde_number(v)
+    x = float(x)
+    if math.isinf(x):
+        raise Refuse()                      # serde_json's "number out of range"
+    return x
+
+
+def read_usize(raw):
+    v = serde_parse(raw)
+    if not is_num(v):
+        raise Refuse()
+    kind, n = serde_number(v)
+    if kind != "u64":
+        raise Refuse()                      # a float, or a negative integer: "invalid type" / "invalid value"
+    return n
+
+
+def read_error(raw):
+    v = serde_parse(raw)
+    if not (isinstance(v, list) and v[:1] == ["obj"] and len(v[1]) == 1):
+        raise Refuse()
+    variant, payload = v[1][0]
+    if variant not in ERROR_PREFIX or not isinstance(payload, str):
+        raise Refuse()
+    return variant, payload
+
+
 def gen_json():
     m = g.Module("json")
     # SanghaError derives serde with no attribute that would change its form: externally tagged newtype variants.
@@ -694,10 +800,70 @@ def gen_json():
     texts += ["\x01" * 40 + "\"" * 40, "é" * 300 + "\n" * 300, ("long " + chr(rng.int(0, 31))) * 400]
     for t in texts:
         m.row("json::str", "A", [g.s(t)], [g.s(json_str(t))])
+    docs = []
     for variant in ERROR_PREFIX:
         for payload in JSON_STRINGS + ["x" * 2000]:
-            m.row("SanghaError::to_json", "A", [g.e("SanghaError", variant), g.s(payload)],
-                  [g.s("{" + json_str(variant) + ":" + json_str(payload) + "}")])
+            doc = "{" + json_str(variant) + ":" + json_str(payload) + "}"
+            docs.append(doc.encode("utf-8"))
+            m.row("SanghaError::to_json", "A", [g.e("SanghaError", variant), g.s(payload)], [g.s(doc)])
+    refuse = [g.err("Deserialize")]
+    # Reading an f64: every finite text the writer rows wrote reads back to its double, and the number grammar's edges.
+    texts = [json_f64(x).encode() for x in xs if math.isfinite(x)]
+    texts += [t.encode() for t in (
+        "0", "-0", "0.0", "-0.0", "1", "1.0", "0.1", "1e-7", "1E-7", "1.5e-7", "1e+16", "1E16", "1e16", "100.0",
+        "0.00001", "1e-5", "9007199254740993", "9007199254740993.0", "5e-324", "4.9406564584124654e-324",
+        "2.4703282292062327e-324", "2.4703282292062328e-324", "2.2250738585072011e-308", "2.2250738585072012e-308",
+        "2.2250738585072014e-308", "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308",
+        "1e308", "123456789012345678901234567890", "-123456789012345678901234567890", "0.30000000000000004",
+        "0.3000000000000000444089209850062616169452667236328125",
+        "3.141592653589793238462643383279502884197169399375105820974944", "1e0", "1.0e0", "12e-1",
+        "0.000000000000000000000000000000000000000000001", "1234567.8901234567e-3", "1e-300", "1e-320", "-1.5e-7",
+        "2.5", "1e400", "-1e400", "1e-400", "-1e-400", "1e1000000", "1e-1000000", "-1e-1000000", "0e1000000",
+        "1e0000001", "1.5e+0000300", "123.456e-0000005", "9223372036854775807", "9223372036854775808",
+        "-9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616",
+        "1" + "0" * 400, "-" + "9" * 309, " 1 ", "\t1\n", "\r\n 2.5 \t", "",
+        " ", "-", "+1", "01", "-01", "00", "1.", ".5", "1e", "1e+", "1e-", "NaN", "-NaN", "Infinity", "-Infinity",
+        "null", "true", "false", '"1"', "[1]", "{}", "1 2", "0x10", "1_000", "1,5", "\x0b1", "1\x00", "\u00a01",
+        "1/2", "--1", "1ee5", "1.e5", "1.5.5", "٣")]
+    for t in texts:
+        try:
+            outs = [g.f(read_f64(t))]
+        except Refuse:
+            outs = refuse
+        m.row("json::read_f64", "A", [g.sb(t)], outs)
+    # Reading a usize: the integers serde accepts for a 64-bit usize (Rust reads up to 2^64 - 1; sangha refuses 2^63
+    # and up, ADR-005 row 5), and what it refuses.
+    texts = [str(n).encode() for n in ns] + [t.encode() for t in (
+        "0", "-0", "1", "42", " 7 ", "9223372036854775807", "9223372036854775808", "18446744073709551615",
+        "18446744073709551616", "-1", "1.0", "1e3", "0.0", "-9223372036854775808", "01", "", "null", '"5"', "[5]",
+        "5 5", "1" + "0" * 30)]
+    for t in texts:
+        try:
+            n = read_usize(t)
+            outs = [g.i(n if n < (1 << 63) else n - (1 << 64))]
+        except Refuse:
+            outs = refuse
+        m.row("json::read_usize", "A", [g.sb(t)], outs)
+    # Reading a SanghaError: every document the writer rows wrote reads back, then the forms serde accepts and refuses.
+    texts = docs + [t.encode("utf-8") for t in (
+        ' { "InvalidNetwork" : "bad\\u0020edge\\n" } ', '{"Computation\\u0045rror":"x"}',
+        '{"SimulationFailed":"\\ud83d\\ude00 \\uD83D\\uDE00 \\/ \\u00e9"}', '{"InvalidPopulation":"\\u0000"}',
+        '"ComputationError"', '{"ComputationError":5}', '{"ComputationError":null}', '{"ComputationError":["x"]}',
+        '{"ComputationError":{"x":"y"}}', '{"computationError":"x"}', '{"OutOfMemory":"x"}', '{"Deserialize":"x"}',
+        '{"BufferTooSmall":""}', '{"ComputationError":"x","y":1}', '{"ComputationError":"x","ComputationError":"y"}',
+        "{}", '["ComputationError","x"]', '{"ComputationError":"x",}', '{"ComputationError":"x"} x',
+        '{"ComputationError":"a\x01b"}', '{"ComputationError":"\\ud800"}', '{"ComputationError":"\\udc00"}',
+        '{"ComputationError":"\\x41"}', '{"ComputationError":"x"', "", "null", '{"ComputationError" "x"}',
+        "{'ComputationError':'x'}", '{"ComputationError":"x"}\n\t ', '\ufeff{"ComputationError":"x"}')]
+    texts += [b'{"ComputationError":"' + raw + b'"}'
+              for raw in (b"\xff", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"caf\xc3\xa9")]
+    for t in texts:
+        try:
+            variant, payload = read_error(t)
+            outs = [g.e("SanghaError", variant), g.s(payload)]
+        except Refuse:
+            outs = refuse
+        m.row("SanghaError::from_json", "A", [g.sb(t)], outs)
     return m
 
 

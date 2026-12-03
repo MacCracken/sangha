@@ -20,8 +20,10 @@
 #   a defect (-1, so the row fails), never a pending row: every constant is generated;
 # - `error` rows (M1 part 1): src/error.cyr's validators, finite_result, node_out_of_bounds, allocation_failed and
 #   SanghaError's Display, class A: the code, and the message text byte for byte;
-# - `json` rows (M1 part 3a): src/json.cyr's writers, f64, usize and String, and `sng_error_to_json`, class A: the
-#   text byte for byte;
+# - `json` rows (M1 parts 3a, 3b): src/json.cyr's writers, f64, usize and String, and `sng_error_to_json`, class A:
+#   the text byte for byte; its readers, an f64, a usize and `sng_error_from_json`, class A: the value, or the
+#   refusal (`E:Deserialize`). A usize of 2^63 or more, which Rust reads, is refused (ADR-005 row 5: accepted), and
+#   every read must leave no pool slot claimed;
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -32,6 +34,7 @@ include "tests/ulp.cyr"
 include "src/constants.cyr"
 include "src/fmtf.cyr"
 include "src/error.cyr"
+include "src/pool.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
@@ -381,8 +384,56 @@ fn _par_in_bytes(k, lenp): i64 {
     return out;
 }
 
+var _par_msg[4096];
+
+# One `json` read row: the decoded value, or the refusal's code; -1 when a pool slot is left claimed.
+fn _par_json_read(fp, fl): i64 {
+    var n = 0;
+    var p = _par_in_bytes(0, &n);
+    if (p == 0) { return 0 - 1; }
+    var e = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "SanghaError::from_json") == 1) {
+        var rec: SngError;
+        e = sng_error_from_json(p, n, &rec, &_par_msg, 4096);
+        if (e == SNG_ERR_NONE) {
+            _par_got_e(_par_variant_token(rec.kind));
+            _par_got_text(rec.name, rec.index);
+        }
+    } else {
+        var doc[_SNG_JSON_DOC_SIZE];
+        var w[8];
+        e = _sng_json_open(&doc, p, n);
+        if (e == SNG_ERR_NONE) {
+            if (_par_eq(fp, fl, "json::read_f64") == 1) {
+                e = _sng_json_f64(_sng_json_root(&doc), &w);
+                if (e == SNG_ERR_NONE) { _par_got_f(load64(&w)); }
+            } else {
+                e = _sng_json_usize(_sng_json_root(&doc), &w);
+                if (e == SNG_ERR_NONE) { _par_got_i(load64(&w)); }
+            }
+        }
+        _sng_json_close(&doc);
+    }
+    if (e != SNG_ERR_NONE) { _par_got_err(e); }
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return 1;
+}
+
+# The golden `e:` text of a SanghaError code ("SanghaError.ComputationError").
+fn _par_variant_token(code): i64 {
+    if (code == SNG_ERR_INVALID_NETWORK) { return "SanghaError.InvalidNetwork"; }
+    if (code == SNG_ERR_INVALID_POPULATION) { return "SanghaError.InvalidPopulation"; }
+    if (code == SNG_ERR_SIMULATION_FAILED) { return "SanghaError.SimulationFailed"; }
+    if (code == SNG_ERR_COMPUTATION_ERROR) { return "SanghaError.ComputationError"; }
+    return "SanghaError.Unknown";
+}
+
 # One `json` row: the writer's text, or -1 when the writer refuses.
 fn _par_json(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::read_f64") == 1 || _par_eq(fp, fl, "json::read_usize") == 1 ||
+        _par_eq(fp, fl, "SanghaError::from_json") == 1) {
+        return _par_json_read(fp, fl);
+    }
     if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
     var sb = _par_jsb;
     store64(sb + 8, 0);                                # clear the reused builder (its length word)
@@ -435,8 +486,13 @@ fn _par_c_bound(fp, fl): i64 {
     return 0 - 1;
 }
 
-# No ADR-005 row accepts a divergence yet.
+# The ADR-005 row accepting a row that fails its comparison: row 5 for a usize of 2^63 or more (json::read_usize).
 fn _par_accepted(fp, fl, ip, il): i64 {
+    # ADR-005 row 5: a usize of 2^63 or more, which Rust 1.1.0 reads, is refused. The row's document is a plain
+    # integer (whitespace around it) past 9223372036854775807 and at most 2^64 - 1, so its golden value is negative.
+    if (_par_eq(fp, fl, "json::read_usize") == 1 && load64(_par_want_k) == 105 && load64(_par_want_v) < 0) {
+        return 5;
+    }
     return 0;
 }
 

@@ -41,10 +41,10 @@ TYPES = {
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
     "error::SanghaError: Serialize": ["fn sng_error_to_json"],
+    "error::SanghaError: Deserialize": ["fn sng_error_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
 WAITING = {
-    "error::SanghaError: Deserialize": "M1 part 3b (the JSON readers)",
 }
 
 
