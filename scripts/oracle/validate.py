@@ -2742,6 +2742,198 @@ def trust_model(fn, ins):
         return f.toks
 
 
+# ── contagion (M6 part 1), modelled separately from gen.py ──
+
+def vq_text(literal):
+    if literal not in lib_text("contagion"):
+        raise ValueError(f"validate: contagion.rs has no {literal!r}")
+    return literal
+
+
+def vq_fail(text, variant="ComputationError"):
+    raise VFail([f"E:{variant}", s_tok(text)])
+
+
+def vq_range(x, name, lo, hi):
+    """`!(lo..=hi).contains(&x)` refused with contagion.rs's own format string."""
+    if not (lo <= x <= hi):
+        vq_fail(vq_text(f"{name} must be in [0, 1], got {{{name}}}").replace("{" + name + "}", display_f64(x)))
+
+
+def vq_state(v, su):
+    vp_check(v, "valence", "validate_finite")
+    vp_check(su, "susceptibility", "validate_finite")
+    vq_range(v, "valence", 0.0, 1.0)
+    vq_range(su, "susceptibility", 0.0, 1.0)
+
+
+def vq_sis(s_, i_):
+    vp_check(s_, "s", "validate_non_negative")
+    vp_check(i_, "i", "validate_non_negative")
+    total = s_ + i_
+    if abs(total - 1.0) > 1e-6:
+        vq_fail(vq_text("s + i must equal 1.0, got {total}").replace("{total}", display_f64(total)))
+
+
+def vq_config(rate, strength):
+    vp_check(rate, "mimicry_rate", "validate_non_negative")
+    vp_check(strength, "feedback_strength", "validate_non_negative")
+
+
+def vq_neighbour(j, n):
+    if not j < n:
+        text = vq_text("neighbor index {j} out of bounds for {n} agents")
+        vq_fail(text.replace("{j}", str(j)).replace("{n}", str(n)), "InvalidNetwork")
+
+
+class VqToks:
+    """A cursor over a row's input tokens."""
+
+    def __init__(self, ins):
+        self.ins, self.at = ins, 0
+
+    def take(self):
+        self.at += 1
+        return self.ins[self.at - 1]
+
+    def f(self):
+        return tok_f(self.take())
+
+    def count(self):
+        return int(self.take()[2:])
+
+    def states(self):
+        return [(self.f(), self.f()) for _ in range(self.count())]
+
+    def adjacency(self):
+        return [[(tok_i(self.take()) % TWO64, self.f()) for _ in range(self.count())] for _ in range(self.count())]
+
+
+def vq_hatfield(states, adj, rate, strength, dt):
+    vp_check(dt, "dt", "validate_positive")
+    vq_config(rate, strength)
+    if len(states) != len(adj):
+        vq_fail(vq_text('"states length {} != adjacency length {}"').strip('"').format(len(states), len(adj)))
+    for v, su in states:
+        vq_state(v, su)
+    valences = [v for v, _ in states]
+    result = []
+    for i, links in enumerate(adj):
+        v, su = states[i]
+        ws = wv = 0.0
+        for j, w in links:
+            vq_neighbour(j, len(states))
+            vo_at(w, "adjacency weight of agent", i, "validate_finite")
+            ws += w
+            wv += w * valences[j]
+        pull = wv - v * ws
+        expressed = (wv / ws) if ws > 0.0 else v
+        dv = (su * rate) * pull + strength * (expressed - v)
+        result.append((r_clamp(vp_finite_result(v + dt * dv, "valence"), 0.0, 1.0), su))
+    return result
+
+
+def vq_sis_step(s_, i_, beta, gamma, dt):
+    for x, name, rule in ((s_, "s", "validate_non_negative"), (i_, "i", "validate_non_negative"),
+                          (beta, "beta", "validate_positive"), (gamma, "gamma", "validate_positive"),
+                          (dt, "dt", "validate_positive")):
+        vp_check(x, name, rule)
+    recover = gamma * i_
+    ds = ((-beta) * s_) * i_ + recover
+    di = (beta * s_) * i_ - recover
+    ns = r_max(vp_finite_result(s_ + ds * dt, "s"), 0.0)
+    ni = r_max(vp_finite_result(i_ + di * dt, "i"), 0.0)
+    total = ns + ni
+    return (ns / total, ni / total) if total > 0.0 else (1.0, 0.0)
+
+
+def vq_mood(moods, adj, decay, dt):
+    vp_check(decay, "decay", "validate_non_negative")
+    vp_check(dt, "dt", "validate_positive")
+    if len(moods) != len(adj):
+        vq_fail(vq_text('"moods length {} != adjacency length {}"').strip('"').format(len(moods), len(adj)))
+    for i, m in enumerate(moods):
+        vo_at(m, "moods", i, "validate_finite")
+    result = []
+    for i, links in enumerate(adj):
+        m = moods[i]
+        acc = 0.0
+        for j, w in links:
+            vq_neighbour(j, len(moods))
+            vo_at(w, "adjacency weight of agent", i, "validate_finite")
+            acc += w * (moods[j] - m)
+        moved = (m + dt * acc) - dt * (decay * (m - 0.5))
+        result.append(r_clamp(vp_finite_result(moved, "mood"), 0.0, 1.0))
+    return result
+
+
+def vq_converged(states, eps):
+    vp_check(eps, "epsilon", "validate_positive")
+    if len(states) < 2:
+        return 1
+    total = -0.0
+    for v, _ in states:
+        total += v
+    mean = total / len(states)
+    for v, _ in states:
+        if not abs(v - mean) < eps:
+            return 0
+    return 1
+
+
+def vq_doc(text, k0, k1, check):
+    try:
+        d = VDoc(text)
+        got = v_struct(d.value(0), (k0, k1))
+        a, b = v_f64_field(got[k0]), v_f64_field(got[k1])
+        check(a, b)
+        d.skip_ws()
+        if d.i != len(d.b):
+            raise VRefuse()
+        return [f_tok(a), f_tok(b)]
+    except VRefuse:
+        return ["E:Deserialize"]
+
+
+def contagion_model(fn, ins):
+    pairs = {"EmotionalState": (vq_state, "valence", "susceptibility"), "SisState": (vq_sis, "s", "i"),
+             "HatfieldConfig": (vq_config, "mimicry_rate", "feedback_strength")}
+    try:
+        kind, _, method = fn.partition("::")
+        if kind in pairs:
+            check, k0, k1 = pairs[kind]
+            if method == "from_json":
+                return vq_doc(tok_raw(ins[0]), k0, k1, check)
+            a, b = tok_f(ins[0]), tok_f(ins[1])
+            if method == "to_json":
+                return [s_tok('{"' + k0 + '":' + vg_num(a) + ',"' + k1 + '":' + vg_num(b) + "}")]
+            check(a, b)
+            return list(ins) if method == "new" else []
+        c = VqToks(ins)
+        if fn == "hatfield_contagion_step":
+            states, adj = c.states(), c.adjacency()
+            out = vq_hatfield(states, adj, c.f(), c.f(), c.f())
+            return [f"v:{len(out)}"] + [f_tok(x) for st in out for x in st]
+        if fn == "sis_step":
+            return [f_tok(x) for x in vq_sis_step(*(tok_f(t) for t in ins))]
+        if fn == "sis_endemic_equilibrium":
+            beta, gamma = tok_f(ins[0]), tok_f(ins[1])
+            vp_check(beta, "beta", "validate_positive")
+            vp_check(gamma, "gamma", "validate_positive")
+            return [f_tok(1.0 - gamma / beta if beta > gamma else 0.0)]
+        if fn == "mood_propagation":
+            moods = [c.f() for _ in range(c.count())]
+            adj = c.adjacency()
+            out = vq_mood(moods, adj, c.f(), c.f())
+            return [f"v:{len(out)}"] + [f_tok(x) for x in out]
+        if fn == "emotional_convergence":
+            states = c.states()
+            return [f"i:{vq_converged(states, c.f())}"]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -2823,6 +3015,9 @@ def model(fn, ins, consts):
     trust_rows = trust_model(fn, ins)
     if trust_rows is not None:
         return trust_rows
+    cont_rows = contagion_model(fn, ins)
+    if cont_rows is not None:
+        return cont_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

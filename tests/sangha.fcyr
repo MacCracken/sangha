@@ -1,9 +1,9 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
 # part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a),
-# coordination's five (M4b), coalition's four (M5a) and trust's three (M5b), on documents mutated from valid ones by a
-# seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut; the text truncated;
-# two documents spliced; deep nesting).
+# coordination's five (M4b), coalition's four (M5a), trust's three (M5b) and contagion's three (M6), on documents
+# mutated from valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span
+# doubled or cut; the text truncated; two documents spliced; deep nesting).
 #
 # For each it checks:
 # - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, (for the error reader) SNG_ERR_BUFFER_TOO_SMALL or (for
@@ -33,6 +33,7 @@ include "src/collective.cyr"
 include "src/coordination.cyr"
 include "src/coalition.cyr"
 include "src/trust.cyr"
+include "src/contagion.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -670,6 +671,65 @@ fn fz_trust(p, n) {
     return 0;
 }
 
+# contagion's three validating readers on one document: a refusal is fz_refusal's and leaves the value untouched; an
+# accepted one passes its own check and round-trips, the two texts the same bytes and the two values the same bits.
+fn fz_contagion(p, n) {
+    var e: SngError;
+    var rec[16];
+    var back[16];
+    var kind = 0;
+    while (kind < 3) {
+        store64(&rec, 0 - 7);
+        store64(&rec + 8, 0 - 7);
+        var c = 0;
+        if (kind == 0) {
+            c = sng_emotional_state_from_json(p, n, &rec, &e);
+        } elif (kind == 1) {
+            c = sng_sis_state_from_json(p, n, &rec, &e);
+        } else {
+            c = sng_hatfield_config_from_json(p, n, &rec, &e);
+        }
+        fz_fold(c * 4 + kind);
+        fz_refusal(c, &e, "contagion code or message", p, n);
+        if (c == SNG_ERR_NONE) {
+            fz_accepted = fz_accepted + 1;
+            store64(fz_sb + 8, 0);
+            store64(fz_sb2 + 8, 0);
+            var w1 = 0;
+            var r1 = 0;
+            var w2 = 0;
+            var ok = 0;
+            var a: f64 = load64(&rec);
+            var b: f64 = load64(&rec + 8);
+            if (kind == 0) {
+                ok = sng_emotional_state_validate(&rec);
+                w1 = sng_emotional_state_to_json(&rec, fz_sb);
+                r1 = sng_emotional_state_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+                w2 = sng_emotional_state_to_json(&back, fz_sb2);
+            } elif (kind == 1) {
+                ok = sng_sis_state_new(&back, a, b);
+                w1 = sng_sis_state_to_json(&rec, fz_sb);
+                r1 = sng_sis_state_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+                w2 = sng_sis_state_to_json(&back, fz_sb2);
+            } else {
+                ok = sng_hatfield_config_validate(&rec);
+                w1 = sng_hatfield_config_to_json(&rec, fz_sb);
+                r1 = sng_hatfield_config_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+                w2 = sng_hatfield_config_to_json(&back, fz_sb2);
+            }
+            if (ok != 0 || w1 != 0 || r1 != 0 || w2 != 0 || fz_same_text() != 1 || load64(&back) != load64(&rec) ||
+              load64(&back + 8) != load64(&rec + 8)) {
+                fz_bad("contagion round trip", p, n);
+            }
+            fz_fold(load64(&rec) ^ load64(&rec + 8));
+        } elif (load64(&rec) != 0 - 7 || load64(&rec + 8) != 0 - 7) {
+            fz_bad("a refused contagion value left filled", p, n);
+        }
+        kind = kind + 1;
+    }
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -731,6 +791,7 @@ fn fz_pass(seed, count) {
         fz_coordination(fz_doc, n);
         fz_coalition(fz_doc, n);
         fz_trust(fz_doc, n);
+        fz_contagion(fz_doc, n);
         if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
         fz_cases = fz_cases + 1;
         k = k + 1;
@@ -748,6 +809,7 @@ fn fuzz_main(data, len) {
     fz_coordination(data, len);
     fz_coalition(data, len);
     fz_trust(data, len);
+    fz_contagion(data, len);
     return 0;
 }
 
@@ -794,7 +856,10 @@ fn main() {
     fz_seeds[32] = "{\"truster\":0,\"trustee\":1,\"trust_level\":0.7} {\"agent\":2,\"score\":0.75}";
     fz_seeds[33] = "{\"agent_count\":3,\"relations\":[[[1,0.5]],[],[[0,-1.0]]]}";
     fz_seeds[34] = " [3, [[[1, 0.5], [2, -0.25]], [], [[0, 1e0]]]] [7, -0.0, 2.0] ";
-    fz_nseeds = 35;
+    fz_seeds[35] = "{\"valence\":0.7,\"susceptibility\":0.3} {\"s\":0.9,\"i\":0.1}";
+    fz_seeds[36] = " [0.25, 1e0] [1, 0] ";
+    fz_seeds[37] = "{\"mimicry_rate\":0.5,\"feedback_strength\":-0.0,\"x\":[{}]}";
+    fz_nseeds = 38;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

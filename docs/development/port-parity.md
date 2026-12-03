@@ -2343,3 +2343,85 @@ and the pool unmoved, propagation among them since M5b part 2.
 - coverage is 174 of 174 public functions;
 - surface parity, the ledgers (378 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 34. M6 part 1: contagion's types and steps (2026-12-03)
+
+M6 is split in two by subject. This part ports contagion.rs's three types and five functions; part 2 ports
+`contagion_threshold`, the power iteration with its shifted retry, and its 9 tests.
+
+**The types.** `EmotionalState`, `SisState` and `HatfieldConfig` hold two f64s each, so they are plain structs filled
+by validated constructors (ADR-005 row 4). The checks run in 1.1.0's order:
+- `EmotionalState`: both fields finite, then the valence, then the susceptibility, in [0, 1];
+- `SisState`: s, then i, non-negative and finite, then `s + i must equal 1.0, got {total}` past 10⁻⁶ (error form 12's
+  `{f}`);
+- `HatfieldConfig`: each field non-negative and finite.
+
+Their validating readers share one pair reader and writer (ADR-007 amended); with them all ten of 1.1.0's validating
+types are ported.
+
+**The steps.**
+- The adjacency is an `SngAdjacency`. A step's results go into the caller's buffer (ADR-005 row 3):
+  - a null out or a short cap is refused after 1.1.0's up-front checks and before anything is written;
+  - an out that overlaps the input is refused;
+  - a later agent's refusal (a neighbour out of range as `InvalidNetwork`, a weight that is not finite, an overflow)
+    leaves the earlier agents written, as `sir_trajectory` does.
+- `hatfield_contagion_step` makes one pass per agent for Σw and Σw·v_j, then the mimicry, the expressed mean (v_i when
+  Σw ≤ 0) and the feedback, in 1.1.0's operation order, then the clamp.
+- `mood_propagation` sums w·(m_j − m_i) from +0, then `m + dt·Σ − dt·(decay·(m − ½))`, then the clamp.
+- `sis_step` computes `−β·s·i + γ·i` and `β·s·i − γ·i`, checks each compartment finite, clamps at 0 with `max`, then
+  renormalises, with (1, 0) for an empty state.
+- `emotional_convergence` folds the valences from −0, divides by n, and tests each strictly. Its states are unchecked,
+  as in 1.1.0.
+
+**Golden `contagion`: 743 rows**, both models in agreement:
+
+| Function | Rows | Class |
+|---|---:|---|
+| `EmotionalState::new` / `validate` / `to_json` / `from_json` | 51 / 51 / 4 / 14 | A |
+| `SisState::new` / `to_json` / `from_json` | 53 / 4 / 13 | A |
+| `HatfieldConfig::new` / `validate` / `to_json` / `from_json` | 45 / 45 / 3 / 11 | A |
+| `hatfield_contagion_step` | 83 | B |
+| `sis_step` | 166 | B |
+| `sis_endemic_equilibrium` | 74 | B |
+| `mood_propagation` | 65 | B |
+| `emotional_convergence` | 61 | A |
+
+gen.py transcribes 1.1.0, with every function's body pinned to its text. validate.py reads the tokens with a cursor,
+validates with its own helpers and reads documents with its own reader. Every row replays on four targets, bit for
+bit, on the first run.
+
+**The accuracy report** (exact rationals for every formula) finds four things in 1.1.0's arithmetic (roadmap):
+- Subnormal weights collapse the Hatfield step's expressed mean: w·v_j underflows, so the mean of 0.8 comes out 1.0.
+  Other weights stay within 3.5 ulp.
+- The endemic equilibrium's 1 − γ/β cancels near β = γ (6.7 ulp).
+- The mood step's sum cancels (17 ulp).
+- The SIS step's flow cancels (5.6 ulp).
+
+**Tests:** 37 of contagion.rs's tests and `test_hatfield_emotions_converge` (`tests/contagion.tcyr`, 572 assertions;
+416 of 425 Rust tests in all). The port's own tests cover:
+- each message, in order;
+- the buffer: too small, null, overlapping, and partly written on a later refusal;
+- a usize neighbour;
+- null pointers and malformed slices;
+- the empty network;
+- the strict convergence test and unchecked NaN valences;
+- the JSON forms;
+- a 10³-round soak of every function with the heap and the pool unmoved.
+
+The fuzz harness runs the three readers, with three new seeds.
+
+**Twins** (♠, load 3.5, three pinned runs within 2 %):
+- `hatfield_100` takes 6.91 µs (Rust 788 ns, 8.8×);
+- `sis_step` takes 46 ns (9.23 ns, 5.0×);
+- `mood_propagation_100` takes 3.67 µs (439 ns, 8.4×).
+
+Stepped pointers and an inline clamp measured −5 % on the Hatfield step and nothing on mood, inside the noise, and
+were not kept.
+
+**Surface.** contagion.rs's public items are all mapped but `contagion_threshold`, which waits for part 2.
+
+**Gates:** all steps exit 0 in 411 s, at load 5, on the first run:
+- the twenty test files pass on four targets, with one parity summary line on all four (61,249 ok, 25 accepted);
+- coverage is 190 of 190 public functions;
+- surface parity, the ledgers (416 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

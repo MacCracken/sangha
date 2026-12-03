@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**106 functions, 43,506 rows, 170,342 float outputs; 144,052 correctly rounded, 26,290 not.**
+**116 functions, 43,840 rows, 171,954 float outputs; 145,569 correctly rounded, 26,385 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -123,13 +123,23 @@ validate.py checks each of them against the Rust text.
 | `trust` | `trust_decay` | C | trust · e^(−rate·steps) (MPFR) | 178 | 178 | 114 | 0 | 49.768 | trust.tsv:801 |
 | `trust` | `betrayal_impact` | B | max(−1, t − s·\|t\|), exact | 260 | 260 | 214 | 0 | 6.080 | trust.tsv:1024 |
 | `trust` | `trust_propagation` | B | max over walks of ≤ h relations of Π t·d^k, exact; 1 for s = t, 0 for none | 305 | 305 | 254 | 4 | 1.592 | trust.tsv:1193 |
+| `contagion` | `EmotionalState::new` | A | the fields given | 18 | 36 | 36 | 0 | 0.000 | contagion.tsv:6 [0] |
+| `contagion` | `EmotionalState::from_json` | A | the decimals the document spells | 4 | 8 | 8 | 0 | 0.400 | contagion.tsv:112 [0] |
+| `contagion` | `SisState::new` | A | the fields given | 9 | 18 | 18 | 0 | 0.000 | contagion.tsv:126 [0] |
+| `contagion` | `SisState::from_json` | A | the decimals the document spells | 4 | 8 | 8 | 0 | 0.400 | contagion.tsv:183 [1] |
+| `contagion` | `HatfieldConfig::new` | A | the fields given | 23 | 46 | 46 | 0 | 0.000 | contagion.tsv:196 [0] |
+| `contagion` | `HatfieldConfig::from_json` | A | the decimals the document spells | 4 | 8 | 8 | 0 | 0.200 | contagion.tsv:289 [1] |
+| `contagion` | `hatfield_contagion_step` | B | clamp(v + dt·(s·r·Σw(v_j − v) + f·(expressed − v)), 0, 1), exact | 61 | 838 | 819 | 0 | 3.603e+14 | contagion.tsv:338 [0] |
+| `contagion` | `sis_step` | B | one Euler step, clamped at 0, S + I scaled to 1, exact | 111 | 222 | 185 | 0 | 5.640 | contagion.tsv:500 [1] |
+| `contagion` | `sis_endemic_equilibrium` | B | 1 − γ/β when β > γ, else 0, exact | 51 | 51 | 46 | 0 | 6.719 | contagion.tsv:616 |
+| `contagion` | `mood_propagation` | B | clamp(m + dt·Σw(m_j − m) − dt·decay·(m − ½), 0, 1), exact | 49 | 377 | 343 | 0 | 17.053 | contagion.tsv:675 [5] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-26,258 outputs, the 40 farthest first.
+26,353 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
@@ -163,6 +173,7 @@ golden value unless it is listed below with distance ∞.
 | 2.162e+15 | opinion.tsv:567 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.3) -> 0.9, 0.1 |
 | 1.801e+15 | opinion.tsv:564 [1] | deffuant_interaction(0.1, 0.9, 0.8, 0.25) -> 0.1, 0.9 |
 | 1.801e+15 | opinion.tsv:565 [0] | deffuant_interaction(0.9, 0.1, 0.8, 0.25) -> 0.9, 0.1 |
+| 3.603e+14 | contagion.tsv:338 [0] | hatfield_contagion_step(2 agents, 2 links, (0.5, 0.5), 0.1) -> [2], 0.24000000000000002... |
 | 5.858e+05 | collective.tsv:1620 | jury_theorem(0.5000000000000001, 5000) -> 0.49435838628478573 |
 | 9.192e+04 | collective.tsv:1623 | jury_theorem(0.51, 2001) -> 0.8145669094575622 |
 | 3.005e+04 | collective.tsv:1387 | jury_theorem(0.6, 1000) -> 0.9999999999018562 |
@@ -172,4 +183,3 @@ golden value unless it is listed below with distance ∞.
 | 2.216e+04 | collective.tsv:1353 | jury_theorem(0.55, 500) -> 0.9860275353483025 |
 | 2.077e+04 | collective.tsv:1386 | jury_theorem(0.6, 500) -> 0.9999961839538974 |
 | 1.518e+04 | collective.tsv:1320 | jury_theorem(0.51, 500) -> 0.6564399889615888 |
-| 1.484e+04 | collective.tsv:1354 | jury_theorem(0.55, 1000) -> 0.9991534507850279 |

@@ -4944,11 +4944,443 @@ def gen_trust_propagation(m, t, row):
             prop(net, rng.int(0, n - 1), rng.int(0, n - 1), rng.int(1, 8), rng.choice([1.0, 0.9, 0.5, 0.3]))
 
 
+# ── contagion (M6 part 1): the types and the steps, transcribed from contagion.rs ──
+
+CONTAGION_SNIPPETS = (
+    'SanghaError::InvalidNetwork(format!("neighbor index {j} out of bounds for {n} agents"))',
+    'validate_finite(valence, "valence")?; validate_finite(susceptibility, "susceptibility")?; if '
+    '!(0.0..=1.0).contains(&valence) { return Err(SanghaError::ComputationError(format!( "valence must be in [0, 1], '
+    'got {valence}" ))); } if !(0.0..=1.0).contains(&susceptibility) { return '
+    'Err(SanghaError::ComputationError(format!( "susceptibility must be in [0, 1], got {susceptibility}" ))); } '
+    'Ok(Self { valence, susceptibility, })',
+    'validate_finite(self.valence, "valence")?; validate_finite(self.susceptibility, "susceptibility")?; if '
+    '!(0.0..=1.0).contains(&self.valence) {',
+    'validate_non_negative(s, "s")?; validate_non_negative(i, "i")?; let total = s + i; if (total - 1.0).abs() > 1e-6 '
+    '{ return Err(SanghaError::ComputationError(format!( "s + i must equal 1.0, got {total}" ))); } Ok(Self { s, i })',
+    'validate_non_negative(mimicry_rate, "mimicry_rate")?; validate_non_negative(feedback_strength, '
+    '"feedback_strength")?; Ok(Self {',
+    'validate_non_negative(self.mimicry_rate, "mimicry_rate")?; validate_non_negative(self.feedback_strength, '
+    '"feedback_strength") }',
+    'validate_positive(dt, "dt")?; config.validate()?; if states.len() != adjacency.len() { return '
+    'Err(SanghaError::ComputationError(format!( "states length {} != adjacency length {}", states.len(), '
+    'adjacency.len() ))); } for state in states { state.validate()?; }',
+    'let mut weight_sum = 0.0; let mut weighted_valence = 0.0; for &(j, w) in neighbors { let neighbor = '
+    'states.get(j).ok_or_else(|| neighbor_out_of_bounds(j, n))?; validate_finite_at(w, "adjacency weight of agent", '
+    'i)?; weight_sum += w; weighted_valence += w * neighbor.valence; } let influence_sum = weighted_valence - '
+    'state.valence * weight_sum; let mimicry = state.susceptibility * config.mimicry_rate * influence_sum; let '
+    'expressed = if weight_sum > 0.0 { weighted_valence / weight_sum } else { state.valence }; let feedback = '
+    'config.feedback_strength * (expressed - state.valence); let dv = mimicry + feedback; let new_valence = '
+    'finite_result(state.valence + dt * dv, "valence")?.clamp(0.0, 1.0);',
+    'validate_non_negative(s, "s")?; validate_non_negative(i, "i")?; validate_positive(beta, "beta")?; '
+    'validate_positive(gamma, "gamma")?; validate_positive(dt, "dt")?; let ds = -beta * s * i + gamma * i; let di = '
+    'beta * s * i - gamma * i; let new_s = finite_result(s + ds * dt, "s")?.max(0.0); let new_i = finite_result(i + di '
+    '* dt, "i")?.max(0.0); let total = new_s + new_i; if total > 0.0 { Ok(SisState { s: new_s / total, i: new_i / '
+    'total, }) } else { Ok(SisState { s: 1.0, i: 0.0 }) }',
+    'validate_positive(beta, "beta")?; validate_positive(gamma, "gamma")?; if beta > gamma { Ok(1.0 - gamma / beta) } '
+    'else { Ok(0.0) }',
+    'validate_non_negative(decay, "decay")?; validate_positive(dt, "dt")?; if moods.len() != adjacency.len() { return '
+    'Err(SanghaError::ComputationError(format!( "moods length {} != adjacency length {}", moods.len(), adjacency.len() '
+    '))); } let n = moods.len(); for (i, &mood) in moods.iter().enumerate() { validate_finite_at(mood, "moods", i)?; }',
+    'let mut diffusion = 0.0; for &(j, w) in neighbors { let other = *moods.get(j).ok_or_else(|| '
+    'neighbor_out_of_bounds(j, n))?; validate_finite_at(w, "adjacency weight of agent", i)?; diffusion += w * (other - '
+    'mood); } let decay_term = decay * (mood - 0.5); let new_mood = finite_result(mood + dt * diffusion - dt * '
+    'decay_term, "mood")?; new_moods.push(new_mood.clamp(0.0, 1.0));',
+    'validate_positive(epsilon, "epsilon")?; if states.len() <= 1 { return Ok(true); } let mean: f64 = '
+    'states.iter().map(|s| s.valence).sum::<f64>() / states.len() as f64; Ok(states.iter().all(|s| (s.valence - '
+    'mean).abs() < epsilon))',
+)
+
+
+def ct_es_check(t, v, su):
+    v_finite(v, "valence", t)
+    v_finite(su, "susceptibility", t)
+    if not 0.0 <= v <= 1.0:
+        fail(f"valence must be in [0, 1], got {rust_display(v)}")
+    if not 0.0 <= su <= 1.0:
+        fail(f"susceptibility must be in [0, 1], got {rust_display(su)}")
+
+
+def ct_sis_check(t, s, i, tol):
+    v_non_negative(s, "s", t)
+    v_non_negative(i, "i", t)
+    total = s + i
+    if abs(total - 1.0) > tol:
+        fail(f"s + i must equal 1.0, got {rust_display(total)}")
+
+
+def ct_hc_check(t, rate, strength):
+    v_non_negative(rate, "mimicry_rate", t)
+    v_non_negative(strength, "feedback_strength", t)
+
+
+def ct_oob(j, n):
+    fail(f"neighbor index {j} out of bounds for {n} agents", "InvalidNetwork")
+
+
+def ct_hatfield(t, states, adj, cfg, dt):
+    """hatfield_contagion_step, transcribed: the checks in order, then one pass per agent."""
+    v_positive(dt, "dt", t)
+    ct_hc_check(t, *cfg)
+    if len(states) != len(adj):
+        fail(f"states length {len(states)} != adjacency length {len(adj)}")
+    for v, su in states:
+        ct_es_check(t, v, su)
+    n = len(states)
+    out = []
+    for i, ((v, su), neighbors) in enumerate(zip(states, adj)):
+        weight_sum, weighted = 0.0, 0.0
+        for j, w in neighbors:
+            if j >= n:
+                ct_oob(j, n)
+            v_range_at(w, "adjacency weight of agent", i, math.isfinite, "finite", t)
+            weight_sum = weight_sum + w
+            weighted = weighted + w * states[j][0]
+        influence = weighted - v * weight_sum
+        mimicry = su * cfg[0] * influence
+        expressed = weighted / weight_sum if weight_sum > 0.0 else v
+        feedback = cfg[1] * (expressed - v)
+        dv = mimicry + feedback
+        out.append((rclamp(finite_result(v + dt * dv, "valence", t), 0.0, 1.0), su))
+    return out
+
+
+def ct_sis_step(t, s, i, beta, gamma, dt):
+    v_non_negative(s, "s", t)
+    v_non_negative(i, "i", t)
+    v_positive(beta, "beta", t)
+    v_positive(gamma, "gamma", t)
+    v_positive(dt, "dt", t)
+    ds = -beta * s * i + gamma * i
+    di = beta * s * i - gamma * i
+    new_s = rmax(finite_result(s + ds * dt, "s", t), 0.0)
+    new_i = rmax(finite_result(i + di * dt, "i", t), 0.0)
+    total = new_s + new_i
+    if total > 0.0:
+        return new_s / total, new_i / total
+    return 1.0, 0.0
+
+
+def ct_endemic(t, beta, gamma):
+    v_positive(beta, "beta", t)
+    v_positive(gamma, "gamma", t)
+    return 1.0 - gamma / beta if beta > gamma else 0.0
+
+
+def ct_mood(t, moods, adj, decay, dt):
+    v_non_negative(decay, "decay", t)
+    v_positive(dt, "dt", t)
+    if len(moods) != len(adj):
+        fail(f"moods length {len(moods)} != adjacency length {len(adj)}")
+    n = len(moods)
+    for i, m in enumerate(moods):
+        v_range_at(m, "moods", i, math.isfinite, "finite", t)
+    out = []
+    for i, (mood, neighbors) in enumerate(zip(moods, adj)):
+        diffusion = 0.0
+        for j, w in neighbors:
+            if j >= n:
+                ct_oob(j, n)
+            v_range_at(w, "adjacency weight of agent", i, math.isfinite, "finite", t)
+            diffusion = diffusion + w * (moods[j] - mood)
+        decay_term = decay * (mood - 0.5)
+        out.append(rclamp(finite_result(mood + dt * diffusion - dt * decay_term, "mood", t), 0.0, 1.0))
+    return out
+
+
+def ct_converged(t, states, eps):
+    v_positive(eps, "epsilon", t)
+    if len(states) <= 1:
+        return True
+    mean = rsum([v for v, _ in states]) / float(len(states))
+    return all(abs(v - mean) < eps for v, _ in states)
+
+
+def ct_states_toks(states):
+    return [g.v(len(states))] + [x for v, su in states for x in (g.f(v), g.f(su))]
+
+
+def ct_adj_toks(adj):
+    toks = [g.v(len(adj))]
+    for lst in adj:
+        toks.append(g.v(len(lst)))
+        for j, w in lst:
+            toks += [g.i(i64(j)), g.f(w)]
+    return toks
+
+
+def ct_pair_doc(k0, x, k1, y):
+    return '{"' + k0 + '":' + json_f64(x) + ',"' + k1 + '":' + json_f64(y) + "}"
+
+
+def read_ct_pair(t, raw, k0, k1, check):
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), [k0, k1])
+    a, b = read_f64_node(got[k0]), read_f64_node(got[k1])
+    check(a, b)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return a, b
+
+
+def ct_ring(n, w=1.0):
+    return [[((i + 1) % n, w), ((i + n - 1) % n, w)] for i in range(n)]
+
+
+def gen_contagion():
+    m = g.Module("contagion")
+    t = error_templates()
+    for snippet in CONTAGION_SNIPPETS:
+        rustsrc.require("contagion", snippet)
+    tol = rustsrc.pinned("contagion", "if (total - 1.0).abs() > 1e-6 {", "1e-6")
+    rng = Rng(0x636F6E74)                     # "cont"
+
+    def row(fn, cls, ins, compute, text):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        m.row(fn, cls, ins, outs, text=f"{text} -> {g.human_list(outs[:12])}")
+
+    def from_json(fn, docs, keys, check):
+        for d in docs:
+            raw = d.encode()
+            try:
+                a, b = read_ct_pair(t, raw, keys[0], keys[1], check)
+                outs = [g.f(a), g.f(b)]
+            except Refuse:
+                outs = [g.err("Deserialize")]
+            except Fail as f:
+                outs = f.toks
+            m.row(fn, "A", [g.sb(raw)], outs)
+
+    # EmotionalState: each check's edges and order, the special values in each field.
+    pairs = [(0.5, 0.8), (1.5, 0.5), (0.5, -0.1), (NAN, 0.5), (0.5, NAN), (1.5, NAN), (NAN, 1.5), (-0.5, 1.5),
+             (0.0, 1.0), (1.0, 0.0), (-0.0, -0.0), (1.0000000000000002, 0.5), (0.5, 1.0000000000000002),
+             (-SUB, 0.5), (0.5, -SUB), (SUB, SUB), (0.7, 0.3)]
+    for x in SPECIAL:
+        pairs += [(x, 0.5), (0.5, x)]
+    for v, su in pairs:
+        row("EmotionalState::new", "A", [g.f(v), g.f(su)],
+            lambda v=v, su=su: ct_es_check(t, v, su) or [g.f(v), g.f(su)], f"EmotionalState::new({v!r}, {su!r})")
+        row("EmotionalState::validate", "A", [g.f(v), g.f(su)], lambda v=v, su=su: ct_es_check(t, v, su) or [],
+            f"EmotionalState::validate({v!r}, {su!r})")
+    for v, su in [(0.7, 0.3), (NAN, 0.5), (-0.0, 1.0), (1e300, -INF)]:
+        m.row("EmotionalState::to_json", "A", [g.f(v), g.f(su)], [g.s(ct_pair_doc("valence", v, "susceptibility", su))])
+    from_json("EmotionalState::from_json",
+              ['{"valence":0.7,"susceptibility":0.3}', ' [0.25, 1] ', '{"valence":1.5,"susceptibility":0.5}',
+               '{"valence":1.5,"susceptibility":0.5} x', '{"valence":0.5,"susceptibility":0.5} x',
+               '{"susceptibility":0.5,"valence":0,"x":[1,{}]}', '{"valence":-0.0,"susceptibility":1e0}',
+               '{"valence":0.5}', '{"valence":null,"susceptibility":0.5}', '{"valence":1e400,"susceptibility":0.5}',
+               '{"valence":0.5,"susceptibility":-1e-320}', '[0.5]', '{}', '"x"'],
+              ("valence", "susceptibility"), lambda a, b: ct_es_check(t, a, b))
+    # SisState: each check, the sum's tolerance either side, an overflowing sum.
+    sis = [(0.9, 0.1), (0.5, 0.6), (-0.1, 1.1), (NAN, 0.5), (0.5, NAN), (1.0, 0.0), (0.0, 1.0), (-0.0, 1.0),
+           (0.5, 0.500001), (0.5, 0.5000011), (1.0, 0.000001), (1.0, 0.0000010000000001), (0.4999995, 0.5),
+           (0.4999989, 0.5), (MAX, MAX), (MAX, 0.0), (0.0, 0.0), (0.3, 0.7), (0.1, 0.2)]
+    for x in SPECIAL:
+        sis += [(x, 0.5), (0.5, x)]
+    for s_, i_ in sis:
+        row("SisState::new", "A", [g.f(s_), g.f(i_)],
+            lambda s_=s_, i_=i_: ct_sis_check(t, s_, i_, tol) or [g.f(s_), g.f(i_)], f"SisState::new({s_!r}, {i_!r})")
+    for s_, i_ in [(0.9, 0.1), (NAN, INF), (-0.0, 1.0), (0.25, 0.75)]:
+        m.row("SisState::to_json", "A", [g.f(s_), g.f(i_)], [g.s(ct_pair_doc("s", s_, "i", i_))])
+    from_json("SisState::from_json",
+              ['{"s":0.9,"i":0.1}', ' [1, 0] ', '{"s":0.5,"i":0.8}', '{"s":0.5,"i":0.8} [', '{"s":0.5,"i":0.5} [',
+               '{"i":0.75,"s":0.25,"r":3}', '{"s":-0.0,"i":1}', '{"s":-0.1,"i":1.1}', '{"s":0.5}', '{"s":1,"i":null}',
+               '{"s":1e400,"i":0}', '[0.5,0.5,0]', '{}'],
+              ("s", "i"), lambda a, b: ct_sis_check(t, a, b, tol))
+    # HatfieldConfig: each check's edges and order, the special values in each field.
+    cfgs = [(0.5, 0.3), (-0.5, 0.1), (0.5, -0.1), (NAN, -1.0), (0.0, 0.0), (-0.0, -0.0), (MAX, MAX), (INF, 0.0),
+            (0.0, INF), (-SUB, 0.0), (SUB, SUB)]
+    for x in SPECIAL:
+        cfgs += [(x, 0.5), (0.5, x)]
+    for r_, f_ in cfgs:
+        row("HatfieldConfig::new", "A", [g.f(r_), g.f(f_)],
+            lambda r_=r_, f_=f_: ct_hc_check(t, r_, f_) or [g.f(r_), g.f(f_)], f"HatfieldConfig::new({r_!r}, {f_!r})")
+        row("HatfieldConfig::validate", "A", [g.f(r_), g.f(f_)], lambda r_=r_, f_=f_: ct_hc_check(t, r_, f_) or [],
+            f"HatfieldConfig::validate({r_!r}, {f_!r})")
+    for r_, f_ in [(0.5, 0.3), (NAN, -1.0), (0.0, 1e-300)]:
+        m.row("HatfieldConfig::to_json", "A", [g.f(r_), g.f(f_)],
+              [g.s(ct_pair_doc("mimicry_rate", r_, "feedback_strength", f_))])
+    from_json("HatfieldConfig::from_json",
+              ['{"mimicry_rate":0.5,"feedback_strength":0.3}', ' [2, 0] ',
+               '{"mimicry_rate":-0.5,"feedback_strength":0.1}',
+               '{"mimicry_rate":-0.5,"feedback_strength":0.1} x', '{"mimicry_rate":0.5,"feedback_strength":0.1} x',
+               '{"feedback_strength":0,"mimicry_rate":1e308}', '{"mimicry_rate":-0.0,"feedback_strength":-0}',
+               '{"mimicry_rate":0.5}', '{"mimicry_rate":1e400,"feedback_strength":0}', '[1]', 'null'],
+              ("mimicry_rate", "feedback_strength"), lambda a, b: ct_hc_check(t, a, b))
+
+    # hatfield_contagion_step (B): 1.1.0's tests' and benchmark's calls, the integration test's run, each check's
+    # order, out-of-range neighbours and non-finite weights at each agent, negative and cancelling weights, overflow
+    # before a later refusal, edited states and configs, and seeded networks.
+    def hat(states, adj, cfg, dt, label=None):
+        ins = ct_states_toks(states) + ct_adj_toks(adj) + [g.f(cfg[0]), g.f(cfg[1]), g.f(dt)]
+
+        def compute():
+            out = ct_hatfield(t, states, adj, cfg, dt)
+            return [g.v(len(out))] + [x for v, su in out for x in (g.f(v), g.f(su))]
+        row("hatfield_contagion_step", "B", ins, compute,
+            label or f"hatfield_contagion_step({len(states)} agents, {sum(len(x) for x in adj)} links, {cfg}, {dt!r})")
+    two = [[(1, 1.0)], [(0, 1.0)]]
+    hat([(0.8, 1.0), (0.2, 1.0)], two, (0.5, 0.0), 0.1)
+    hat([(0.5, 1.0)], [[]], (0.5, 0.0), 0.1)
+    hat([(0.8, 0.0), (0.2, 1.0)], two, (1.0, 0.0), 0.1)
+    hat([(0.5, 1.0)] * 3, [[(1, 1.0), (2, 1.0)], [(0, 1.0)], [(0, 1.0)]], (0.5, 0.0), 0.1)
+    hat([(0.5, 1.0)], [[], []], (0.5, 0.0), 0.1)
+    hat([(0.5, 1.0)], [[(5, 1.0)]], (0.5, 0.0), 0.1)
+    hat([(0.5, 1.0)], [[]], (0.5, 0.0), 0.0)
+    hat([(0.2, 1.0), (0.8, 1.0)], two, (0.5, 0.0), 0.1)
+    hat([(0.2, 1.0), (0.8, 1.0)], two, (0.5, 0.5), 0.1)
+    ref = [(0.2, 0.8), (0.9, 0.5), (0.4, 0.5)]
+    hat(ref, [[(1, 2.0), (2, 0.5)], [], []], (0.3, 0.6), 0.1)
+    hat([(0.2, 0.8), (0.9, 0.5)], [[(1, NAN)], []], (0.3, 0.6), 0.1)
+    hat([(0.2, 0.8)], [[]], (-1.0, 0.6), 0.1)
+    hat([(NAN, 0.8)], [[]], (0.3, 0.6), 0.1)
+    ring = [(i / 100.0, 0.8) for i in range(100)]
+    hat(ring, ct_ring(100), (0.5, 0.0), 0.01, "hatfield_contagion_step(the benchmark's 100-agent ring)")
+    states = [(0.9, 1.0), (0.1, 1.0)]
+    for k in range(200):
+        if k in (0, 1, 50, 199):
+            hat(states, two, (0.5, 0.0), 0.1, f"hatfield_contagion_step(the integration run, step {k})")
+        states = ct_hatfield(t, states, two, (0.5, 0.0), 0.1)
+    # The checks' order: dt, then the config, then the lengths, then each state; neighbours and weights in turn.
+    hat([(NAN, 2.0)], [[], []], (NAN, -1.0), NAN)
+    hat([(NAN, 2.0)], [[], []], (NAN, -1.0), 0.1)
+    hat([(NAN, 2.0)], [[], []], (0.5, -1.0), 0.1)
+    hat([(NAN, 2.0)], [[], []], (0.5, 0.0), 0.1)
+    hat([(0.5, 0.5), (1.5, 0.5), (NAN, 0.5)], [[], [], []], (0.5, 0.0), 0.1)
+    hat([(0.5, 0.5), (0.5, 0.5), (0.5, 0.5)], [[(1, 1.0)], [(0, INF), (7, 1.0)], [(M64, 1.0)]], (0.5, 0.0), 0.1)
+    hat([(0.5, 0.5), (0.5, 0.5), (0.5, 0.5)], [[(1, 1.0)], [(7, NAN)], [(M64, 1.0)]], (0.5, 0.0), 0.1)
+    hat([(0.5, 0.5), (0.5, 0.5)], [[(1, -INF)], [(9, 1.0)]], (0.5, 0.0), 0.1)
+    hat([(0.5, 0.5), (0.5, 0.5)], [[(1 << 63, 1.0)], []], (0.5, 0.0), 0.1)
+    for dt in [SUB, 1e-300, 1.0, 10.0, MAX, -0.0, -1.0, INF]:
+        hat([(0.2, 1.0), (0.8, 1.0)], two, (0.5, 0.5), dt)
+    # Weights: negative, cancelling to 0, huge (an overflow at agent 0 before a refusal at agent 1), subnormal.
+    hat([(0.2, 1.0), (0.8, 1.0), (0.5, 0.5)], [[(1, -1.0), (2, 1.0)], [(0, -2.0)], [(0, 1.0), (1, -1.0)]],
+        (0.5, 0.5), 0.1)
+    hat([(0.2, 1.0), (0.8, 1.0)], [[(1, 1e308), (1, 1e308)], [(5, 1.0)]], (0.5, 0.5), 0.1)
+    hat([(0.2, 1.0), (0.8, 1.0)], [[(1, 1e308)], [(0, 1e308)]], (MAX, 0.0), 1.0)
+    hat([(0.2, 1.0), (0.8, 1.0)], [[(1, SUB)], [(0, -SUB)]], (0.5, 0.5), 0.1)
+    hat([(0.0, 1.0), (1.0, 1.0)], two, (1e300, 1e300), 1e300)
+    hat([(-0.0, 1.0), (0.0, 1.0)], two, (0.5, 0.5), 0.1)
+    hat([], [], (0.5, 0.5), 0.1)
+    hat([(0.3, 0.6), (0.7, 0.2), (0.1, 0.9)], [[(0, 1.0), (0, 0.5)], [(1, 2.0)], [(0, 0.25), (1, 0.25), (2, 0.25)]],
+        (0.4, 0.2), 0.05)
+    for _ in range(40):
+        n = rng.int(1, 12)
+        st = [(rng.choice([0.0, 1.0, 0.5, rng.unit()]), rng.choice([0.0, 1.0, rng.unit()])) for _ in range(n)]
+        adj = [[(rng.int(0, n - 1), rng.choice([1.0, 0.5, -0.5, 2.0, rng.unit() * 3.0 - 1.0]))
+                for _ in range(rng.int(0, 4))] for _ in range(n)]
+        hat(st, adj, (rng.choice([0.0, 0.5, 1.0, rng.unit()]), rng.choice([0.0, 0.3, rng.unit()])),
+            rng.choice([0.01, 0.1, 1.0, rng.unit()]))
+    # sis_step (B): 1.1.0's tests' and benchmark's calls, each check's order, the clamp and renormalisation, the
+    # empty state, overflow, signed zeros, a grid and seeded calls.
+
+    def sis_row(args):
+        row("sis_step", "B", [g.f(x) for x in args], lambda: [g.f(x) for x in ct_sis_step(t, *args)],
+            f"sis_step{tuple(args)!r}")
+    calls = [(0.9, 0.1, 0.5, 0.2, 0.01), (0.9, 0.1, 0.1, 0.5, 0.1), (0.01, 0.99, 0.5, 10.0, 1.0),
+             (0.0, 0.0, 1.0, 1.0, 1.0), (NAN, -1.0, 0.0, 0.0, 0.0), (0.5, -1.0, 0.0, 0.0, 0.0),
+             (0.5, 0.5, 0.0, 0.0, 0.0), (0.5, 0.5, 1.0, -0.0, 0.0), (0.5, 0.5, 1.0, 1.0, INF),
+             (-0.0, -0.0, 1.0, 1.0, 1.0), (1.0, 0.0, 1.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0, 1.0),
+             (0.5, 0.5, MAX, 1.0, MAX), (1e300, 1e300, 1e300, 1.0, 1.0), (0.5, 0.5, 1.0, 1e300, 1e10),
+             (0.999, 0.001, 3.0, 0.1, 0.5), (SUB, SUB, SUB, SUB, SUB)]
+    for x in SPECIAL:
+        calls += [(x, 0.1, 0.5, 0.2, 0.01), (0.9, x, 0.5, 0.2, 0.01), (0.9, 0.1, x, 0.2, 0.01),
+                  (0.9, 0.1, 0.5, x, 0.01), (0.9, 0.1, 0.5, 0.2, x)]
+    for s_ in (0.0, 0.3, 1.0):
+        for b in (0.1, 2.0):
+            for gm in (0.05, 1.5):
+                for dt in (0.01, 1.0):
+                    calls.append((s_, 1.0 - s_, b, gm, dt))
+    for _ in range(40):
+        s_ = rng.unit()
+        calls.append((s_, 1.0 - s_, rng.unit() * 3.0, rng.unit() * 3.0, rng.unit()))
+    for c in calls:
+        sis_row(c)
+    # sis_endemic_equilibrium (B): 1.1.0's tests', β = γ and either side, each check, the special values, seeded.
+    eqs = [(0.5, 0.2), (0.2, 0.5), (0.5, 0.5), (0.5000000000000001, 0.5), (MAX, SUB), (SUB, MAX), (1e-300, 1e-301),
+           (NAN, -1.0), (0.5, -0.0), (-0.0, 0.5)]
+    for x in SPECIAL:
+        eqs += [(x, 0.5), (0.5, x)]
+    for _ in range(30):
+        eqs.append((rng.unit() * 2.0, rng.unit() * 2.0))
+    for b, gm in eqs:
+        row("sis_endemic_equilibrium", "B", [g.f(b), g.f(gm)], lambda b=b, gm=gm: [g.f(ct_endemic(t, b, gm))],
+            f"sis_endemic_equilibrium({b!r}, {gm!r})")
+
+    # mood_propagation (B): 1.1.0's tests' and benchmark's calls, each check's order, neighbours and weights at each
+    # agent, the clamp, overflow, signed zeros and seeded networks.
+    def mood(moods, adj, decay, dt, label=None):
+        ins = [g.v(len(moods))] + [g.f(x) for x in moods] + ct_adj_toks(adj) + [g.f(decay), g.f(dt)]
+
+        def compute():
+            out = ct_mood(t, moods, adj, decay, dt)
+            return [g.v(len(out))] + [g.f(x) for x in out]
+        row("mood_propagation", "B", ins, compute,
+            label or f"mood_propagation({len(moods)} moods, {sum(len(x) for x in adj)} links, {decay!r}, {dt!r})")
+    mood([0.8, 0.2], two, 0.0, 0.1)
+    mood([0.9], [[]], 1.0, 0.1)
+    mood([0.5, 0.5, 0.5], [[(1, 1.0)], [(0, 1.0), (2, 1.0)], [(1, 1.0)]], 0.0, 0.1)
+    mood([0.5], [[(5, 1.0)]], 0.0, 0.1)
+    mood([0.7], [[]], 0.0, 0.1)
+    mood([0.2, 0.8], [[(1, INF)], []], 0.0, 0.1)
+    mood([i / 100.0 for i in range(100)], ct_ring(100), 0.1, 0.01, "mood_propagation(the benchmark's 100-agent ring)")
+    mood([NAN, 0.5], [[], []], NAN, NAN)
+    mood([NAN, 0.5], [[], []], 0.1, NAN)
+    mood([NAN, 0.5], [[], [], []], 0.1, 0.1)
+    mood([0.5, INF], [[], []], 0.1, 0.1)
+    mood([0.5, 0.5, 0.5], [[(1, 1.0)], [(0, NAN), (7, 1.0)], [(M64, 1.0)]], 0.1, 0.1)
+    mood([0.5, 0.5], [[(1 << 63, 1.0)], []], 0.1, 0.1)
+    mood([0.0, 1.0], [[(1, 1e308), (1, 1e308)], [(9, 1.0)]], 0.0, 1.0)
+    mood([0.0, 1.0], two, MAX, MAX)
+    mood([1e300, -1e300], two, 0.5, 0.1)
+    mood([-0.0, 0.5], [[], []], 0.0, 0.1)
+    mood([0.5, -0.0], [[(1, -1.0)], [(0, 2.0)]], 1.0, 0.5)
+    mood([], [], 0.1, 0.1)
+    for decay, dt in [(-0.0, SUB), (-SUB, 0.1), (0.0, -0.0), (1e308, 1e308), (INF, 1.0), (0.5, INF)]:
+        mood([0.3, 0.6], two, decay, dt)
+    for _ in range(40):
+        n = rng.int(1, 12)
+        ms = [rng.choice([0.0, 1.0, 0.5, rng.unit(), rng.unit() * 4.0 - 2.0]) for _ in range(n)]
+        adj = [[(rng.int(0, n - 1), rng.choice([1.0, 0.5, -0.5, 2.0, rng.unit() * 3.0 - 1.0]))
+                for _ in range(rng.int(0, 4))] for _ in range(n)]
+        mood(ms, adj, rng.choice([0.0, 0.1, 1.0, rng.unit()]), rng.choice([0.01, 0.1, 1.0, rng.unit()]))
+
+    # emotional_convergence (A, its boolean): 1.1.0's tests', the strict `<` at epsilon, the checks, unchecked states.
+    def conv(states, eps, label=None):
+        row("emotional_convergence", "A", ct_states_toks(states) + [g.f(eps)],
+            lambda: [g.i(1 if ct_converged(t, states, eps) else 0)],
+            label or f"emotional_convergence({states[:3]}{'…' if len(states) > 3 else ''}, {eps!r})")
+    conv([(0.5, 1.0), (0.5, 0.5)], 0.01)
+    conv([(0.1, 1.0), (0.9, 1.0)], 0.01)
+    conv([(0.5, 1.0)], 0.01)
+    conv([(0.5, 1.0)], 0.0)
+    conv([], 0.01)
+    conv([], NAN)
+    conv(states, 0.01, "emotional_convergence(the integration run after 200 steps, 0.01)")
+    conv([(0.25, 1.0), (0.75, 1.0)], 0.25)
+    conv([(0.25, 1.0), (0.75, 1.0)], 0.25000000000000006)
+    conv([(0.1, 1.0), (0.2, 1.0), (0.3, 1.0)], 0.1)
+    conv([(NAN, 1.0), (0.5, 1.0)], 1.0)
+    conv([(2.0, -1.0), (2.0, 5.0)], 0.5)
+    conv([(MAX, 1.0), (MAX, 1.0)], 1.0)
+    conv([(-0.0, 1.0), (0.0, 1.0)], SUB)
+    for eps in SPECIAL:
+        conv([(0.4, 1.0), (0.6, 1.0)], eps)
+    for _ in range(30):
+        n = rng.int(2, 9)
+        base = rng.unit()
+        conv([(base + rng.unit() * 0.02, rng.unit()) for _ in range(n)], rng.choice([0.01, 0.02, 0.05]))
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
               "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective,
-              "coordination": gen_coordination, "coalition": gen_coalition, "trust": gen_trust}
+              "coordination": gen_coordination, "coalition": gen_coalition, "trust": gen_trust,
+              "contagion": gen_contagion}
 
 
 def render_all():

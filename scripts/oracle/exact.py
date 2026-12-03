@@ -1053,6 +1053,77 @@ def t_doc_last(toks, names):
     return e_doc_fields(unquote(toks[0][2:]), names)[-1:]
 
 
+# ── contagion (M6 part 1): the documented formulas, exactly. The rows' inputs are raw tokens (adjacency lists nest) ──
+
+class CToks:
+    def __init__(self, toks):
+        self.toks, self.at = toks, 0
+
+    def take(self):
+        self.at += 1
+        return self.toks[self.at - 1]
+
+    def f(self):
+        return t_f(self.take())
+
+    def count(self):
+        return int(self.take()[2:])
+
+    def states(self):
+        return [(self.f(), self.f()) for _ in range(self.count())]
+
+    def adjacency(self):
+        return [[(int(self.take()[2:]) % 2 ** 64, self.f()) for _ in range(self.count())] for _ in range(self.count())]
+
+
+def c_clamp01(q):
+    return min(max(q, Fraction(0)), Fraction(1))
+
+
+def c_hatfield(toks):
+    """v' = clamp(v + dt·(s·r·Σ w(v_j − v) + f·(expressed − v)), 0, 1), expressed = Σ w·v_j / Σ w when Σ w > 0, else v;
+    the susceptibility kept."""
+    c = CToks(toks)
+    states, adj = c.states(), c.adjacency()
+    rate, strength, dt = (Fraction(c.f()) for _ in range(3))
+    out = []
+    for (v, su), links in zip(states, adj):
+        v, su = Fraction(v), Fraction(su)
+        ws = sum((Fraction(w) for _, w in links), Fraction(0))
+        wv = sum((Fraction(w) * Fraction(states[j][0]) for j, w in links), Fraction(0))
+        expressed = wv / ws if ws > 0 else v
+        dv = su * rate * (wv - v * ws) + strength * (expressed - v)
+        out += [c_clamp01(v + dt * dv), su]
+    return out
+
+
+def c_sis(a):
+    """One Euler step of dS = −βSI + γI, dI = βSI − γI, each clamped at 0, then S + I scaled to 1 (S = 1 when both
+    are 0)."""
+    s_, i_, beta, gamma, dt = (fr(x) for x in a)
+    flow = beta * s_ * i_ - gamma * i_
+    ns, ni = max(s_ - flow * dt, Fraction(0)), max(i_ + flow * dt, Fraction(0))
+    total = ns + ni
+    return [ns / total, ni / total] if total > 0 else [Fraction(1), Fraction(0)]
+
+
+def c_mood(toks):
+    """m' = clamp(m + dt·Σ w(m_j − m) − dt·decay·(m − 1/2), 0, 1)."""
+    c = CToks(toks)
+    moods = [c.f() for _ in range(c.count())]
+    adj = c.adjacency()
+    decay, dt = Fraction(c.f()), Fraction(c.f())
+    out = []
+    for m, links in zip(moods, adj):
+        m = Fraction(m)
+        diffusion = sum((Fraction(w) * (Fraction(moods[j]) - m) for j, w in links), Fraction(0))
+        out.append(c_clamp01(m + dt * diffusion - dt * decay * (m - Fraction(1, 2))))
+    return out
+
+
+def c_doc(toks, k0, k1):
+    return e_doc_fields(unquote(toks[0][2:]), [k0, k1])
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -1175,6 +1246,18 @@ def models(root):
     table["trust_propagation"] = ("max over walks of ≤ h relations of Π t·d^k, exact; 1 for s = t, 0 for none",
                                   t_propagation)
     table["reputation_aggregate"] = ("Σ t·|t| / Σ |t| over the relations to it, 0 for none, exact", t_reputation)
+    # contagion (M6 part 1): raw tokens, as a network's.
+    for kind, k0, k1 in [("EmotionalState", "valence", "susceptibility"), ("SisState", "s", "i"),
+                         ("HatfieldConfig", "mimicry_rate", "feedback_strength")]:
+        table[kind + "::new"] = ("the fields given", lambda a: [ext(t_f(a[0])), ext(t_f(a[1]))])
+        table[kind + "::from_json"] = ("the decimals the document spells", lambda a, k0=k0, k1=k1: c_doc(a, k0, k1))
+    table["hatfield_contagion_step"] = ("clamp(v + dt·(s·r·Σw(v_j − v) + f·(expressed − v)), 0, 1), exact",
+                                        c_hatfield)
+    table["sis_step"] = ("one Euler step, clamped at 0, S + I scaled to 1, exact", lambda a: c_sis([t_f(x) for x in a]))
+    table["sis_endemic_equilibrium"] = ("1 − γ/β when β > γ, else 0, exact",
+                                        lambda a: [1 - fr(t_f(a[1])) / fr(t_f(a[0])) if t_f(a[0]) > t_f(a[1])
+                                                   else Fraction(0)])
+    table["mood_propagation"] = ("clamp(m + dt·Σw(m_j − m) − dt·decay·(m − ½), 0, 1), exact", c_mood)
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",
@@ -1262,9 +1345,9 @@ def rows(golden):
             fn, cls, ins, outs, note = line.split("\t")
             in_toks = [] if ins == "-" else ins.split(" ")
             floats = [from_bits(int(t[2:], 16)) for t in ([] if outs == "-" else outs.split(" ")) if t[:2] == "f:"]
-            # A network's tokens nest pairs in its lists, which read_values can't take: its models (and trust's, whose
-            # networks are the same form) read the raw tokens.
-            raw = module in ("network", "trust")
+            # A network's tokens nest pairs in its lists, which read_values can't take: its models (and trust's and
+            # contagion's, whose lists are the same form) read the raw tokens.
+            raw = module in ("network", "trust", "contagion")
             yield module, n, fn, cls, in_toks if raw else read_values(in_toks), floats, note
 
 

@@ -1,0 +1,907 @@
+# contagion.tcyr — rust-old/src/contagion.rs's unit tests for what M6 part 1 ports (the emotional state, the SIS state,
+# the Hatfield config, the Hatfield and SIS steps, the endemic equilibrium, mood propagation and convergence) and
+# tests/integration.rs's Hatfield run, each naming the Rust test it carries; the threshold's tests port in part 2. Then
+# the port's own: the messages and their order, the caller buffer (too small, overlapping, partly written on a later
+# failure), null pointers, the JSON forms, and a soak.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/adjacency.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/contagion.cyr"
+
+# |a − b| < tol.
+fn tc_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tc_msg(e: *SngError, want): i64 {
+    var msg[1024];
+    var mt, mn = sng_error_message(e, &msg, 1024);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tc_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# Sets state k of the array at p (16 bytes each).
+fn tc_st(p, k, v: f64, su: f64): i64 {
+    store64(p + k * 16, load64(&v));
+    store64(p + k * 16 + 8, load64(&su));
+    return 0;
+}
+
+# Valence k of the array at p.
+fn tc_v(p, k): f64 {
+    var v: f64 = load64(p + k * 16);
+    return v;
+}
+
+# f64 k of the array at p.
+fn tc_at(p, k): f64 {
+    var v: f64 = load64(p + k * 8);
+    return v;
+}
+
+# An adjacency of n empty lists, asserted.
+fn tc_adj(a: *SngAdjacency, n): i64 {
+    assert_eq(sng_adjacency_new(a, n), SNG_ERR_NONE, "an adjacency");
+    return 0;
+}
+
+# (j, w) appended to list i, asserted.
+fn tc_link(a: *SngAdjacency, i, j, w: f64): i64 {
+    assert_eq(sng_adjacency_push(a, i, j, w), SNG_ERR_NONE, "a link");
+    return 0;
+}
+
+# The two-agent adjacency 0 ↔ 1 at weight 1.
+fn tc_pair(a: *SngAdjacency): i64 {
+    tc_adj(a, 2);
+    tc_link(a, 0, 1, 1.0);
+    tc_link(a, 1, 0, 1.0);
+    return 0;
+}
+
+# A Hatfield config, asserted.
+fn tc_cfg(c: *SngHatfieldConfig, rate: f64, strength: f64): i64 {
+    assert_eq(sng_hatfield_config_new(c, rate, strength), SNG_ERR_NONE, "a config");
+    return 0;
+}
+
+# The value of a Result-of-f64 call, asserting it is Ok (NaN otherwise).
+fn tc_f(t, v): f64 {
+    assert_eq(is_ok(t), 1, "Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# hatfield_contagion_step into out, asserting Ok(n).
+fn tc_hat(states, n, a: *SngAdjacency, c: *SngHatfieldConfig, dt: f64, out): i64 {
+    var t, v = sng_hatfield_contagion_step(states, n, a, c, dt, out, n);
+    assert(is_ok(t) == 1 && v == n, "the step");
+    return 0;
+}
+
+# mood_propagation into out, asserting Ok(n).
+fn tc_mood(moods, n, a: *SngAdjacency, decay: f64, dt: f64, out): i64 {
+    var t, v = sng_mood_propagation(moods, n, a, decay, dt, out, n);
+    assert(is_ok(t) == 1 && v == n, "the step");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_state_valid
+fn test_emotional_state_valid() {
+    test_group("emotional_state_valid");
+    var s: SngEmotionalState;
+    assert_eq(sng_emotional_state_new(&s, 0.5, 0.8), SNG_ERR_NONE, "made");
+    assert(tc_near(s.valence, 0.5, 0.0000000001) == 1 && tc_near(s.susceptibility, 0.8, 0.0000000001) == 1, "fields");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_state_out_of_range
+fn test_emotional_state_out_of_range() {
+    test_group("emotional_state_out_of_range");
+    var s: SngEmotionalState;
+    assert(sng_emotional_state_new(&s, 1.5, 0.5) != SNG_ERR_NONE, "valence 1.5");
+    assert(sng_emotional_state_new(&s, 0.5, -0.1) != SNG_ERR_NONE, "susceptibility -0.1");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_state_nan
+fn test_emotional_state_nan() {
+    test_group("emotional_state_nan");
+    var s: SngEmotionalState;
+    var nan: f64 = 0x7FF8000000000000;
+    assert(sng_emotional_state_new(&s, nan, 0.5) != SNG_ERR_NONE, "NaN valence");
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_convergence
+fn test_hatfield_convergence() {
+    test_group("hatfield_convergence");
+    var st[32];
+    var out[32];
+    tc_st(&st, 0, 0.8, 1.0);
+    tc_st(&st, 1, 0.2, 1.0);
+    var a: SngAdjacency;
+    tc_pair(&a);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    tc_hat(&st, 2, &a, &c, 0.1, &out);
+    var v0: f64 = tc_v(&out, 0);
+    var v1: f64 = tc_v(&out, 1);
+    assert(v0 < 0.8 && v1 > 0.2, "toward each other");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_isolated_no_change
+fn test_hatfield_isolated_no_change() {
+    test_group("hatfield_isolated_no_change");
+    var st[16];
+    var out[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    tc_hat(&st, 1, &a, &c, 0.1, &out);
+    assert(tc_near(tc_v(&out, 0), 0.5, 0.0000000001) == 1, "unchanged");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_zero_susceptibility
+fn test_hatfield_zero_susceptibility() {
+    test_group("hatfield_zero_susceptibility");
+    var st[32];
+    var out[32];
+    tc_st(&st, 0, 0.8, 0.0);
+    tc_st(&st, 1, 0.2, 1.0);
+    var a: SngAdjacency;
+    tc_pair(&a);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 1.0, 0.0);
+    tc_hat(&st, 2, &a, &c, 0.1, &out);
+    var v1: f64 = tc_v(&out, 1);
+    assert(tc_near(tc_v(&out, 0), 0.8, 0.0000000001) == 1, "the immune agent unchanged");
+    assert(v1 > 0.2, "the other moves toward 0.8");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_uniform_no_change
+fn test_hatfield_uniform_no_change() {
+    test_group("hatfield_uniform_no_change");
+    var st[48];
+    var out[48];
+    var k = 0;
+    while (k < 3) {
+        tc_st(&st, k, 0.5, 1.0);
+        k = k + 1;
+    }
+    var a: SngAdjacency;
+    tc_adj(&a, 3);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 0, 2, 1.0);
+    tc_link(&a, 1, 0, 1.0);
+    tc_link(&a, 2, 0, 1.0);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    tc_hat(&st, 3, &a, &c, 0.1, &out);
+    var same = 1;
+    k = 0;
+    while (k < 3) {
+        if (tc_near(tc_v(&out, k), 0.5, 0.0000000001) == 0) { same = 0; }
+        k = k + 1;
+    }
+    assert(same == 1, "all stay at 0.5");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_length_mismatch
+fn test_hatfield_length_mismatch() {
+    test_group("hatfield_length_mismatch");
+    var st[16];
+    var out[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    var t, v = sng_hatfield_contagion_step(&st, 1, &a, &c, 0.1, &out, 1);
+    assert(is_err_result(t) == 1, "one state, two lists");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_out_of_bounds_neighbor
+fn test_hatfield_out_of_bounds_neighbor() {
+    test_group("hatfield_out_of_bounds_neighbor");
+    var st[16];
+    var out[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    tc_link(&a, 0, 5, 1.0);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    var t, v = sng_hatfield_contagion_step(&st, 1, &a, &c, 0.1, &out, 1);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "neighbour 5 of 1");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_conservation
+fn test_sis_conservation() {
+    test_group("sis_conservation");
+    var s: SngSisState;
+    assert_eq(sng_sis_step(0.9, 0.1, 0.5, 0.2, 0.01, &s), SNG_ERR_NONE, "a step");
+    var total: f64 = s.s + s.i;
+    assert(tc_near(total, 1.0, 0.01) == 1, "S + I stays 1");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_declining_epidemic
+fn test_sis_declining_epidemic() {
+    test_group("sis_declining_epidemic");
+    var s: SngSisState;
+    assert_eq(sng_sis_step(0.9, 0.1, 0.1, 0.5, 0.1, &s), SNG_ERR_NONE, "a step");
+    var i: f64 = s.i;
+    assert(i < 0.1, "beta < gamma: the infection declines");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_endemic_above_threshold
+fn test_sis_endemic_above_threshold() {
+    test_group("sis_endemic_above_threshold");
+    var t, v = sng_sis_endemic_equilibrium(0.5, 0.2);
+    assert(tc_near(tc_f(t, v), 0.6, 0.0000000001) == 1, "1 - 0.2/0.5");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_endemic_below_threshold
+fn test_sis_endemic_below_threshold() {
+    test_group("sis_endemic_below_threshold");
+    var t, v = sng_sis_endemic_equilibrium(0.2, 0.5);
+    assert(tc_near(tc_f(t, v), 0.0, 0.0000000001) == 1, "dies out");
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_converges
+fn test_mood_propagation_converges() {
+    test_group("mood_propagation_converges");
+    var m[16];
+    var out[16];
+    store64(&m, 0x3FE999999999999A);
+    store64(&m + 8, 0x3FC999999999999A);
+    var a: SngAdjacency;
+    tc_pair(&a);
+    tc_mood(&m, 2, &a, 0.0, 0.1, &out);
+    var m0: f64 = tc_at(&out, 0);
+    var m1: f64 = tc_at(&out, 1);
+    assert(m0 < 0.8 && m1 > 0.2, "toward each other");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_decay_to_neutral
+fn test_mood_propagation_decay_to_neutral() {
+    test_group("mood_propagation_decay_to_neutral");
+    var m[8];
+    var out[8];
+    var x: f64 = 0.9;
+    store64(&m, load64(&x));
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    tc_mood(&m, 1, &a, 1.0, 0.1, &out);
+    var m0: f64 = tc_at(&out, 0);
+    assert(m0 < 0.9, "decayed toward 0.5");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_uniform
+fn test_mood_propagation_uniform() {
+    test_group("mood_propagation_uniform");
+    var m[24];
+    var out[24];
+    var half: f64 = 0.5;
+    var k = 0;
+    while (k < 3) {
+        store64(&m + k * 8, load64(&half));
+        k = k + 1;
+    }
+    var a: SngAdjacency;
+    tc_adj(&a, 3);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 1, 0, 1.0);
+    tc_link(&a, 1, 2, 1.0);
+    tc_link(&a, 2, 1, 1.0);
+    tc_mood(&m, 3, &a, 0.0, 0.1, &out);
+    var same = 1;
+    k = 0;
+    while (k < 3) {
+        if (tc_near(tc_at(&out, k), 0.5, 0.0000000001) == 0) { same = 0; }
+        k = k + 1;
+    }
+    assert(same == 1, "all stay at 0.5");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_convergence_true
+fn test_emotional_convergence_true() {
+    test_group("emotional_convergence_true");
+    var st[32];
+    tc_st(&st, 0, 0.5, 1.0);
+    tc_st(&st, 1, 0.5, 0.5);
+    var t, v = sng_emotional_convergence(&st, 2, 0.01);
+    assert(is_ok(t) == 1 && v == 1, "converged");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_convergence_false
+fn test_emotional_convergence_false() {
+    test_group("emotional_convergence_false");
+    var st[32];
+    tc_st(&st, 0, 0.1, 1.0);
+    tc_st(&st, 1, 0.9, 1.0);
+    var t, v = sng_emotional_convergence(&st, 2, 0.01);
+    assert(is_ok(t) == 1 && v == 0, "not converged");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_convergence_single
+fn test_emotional_convergence_single() {
+    test_group("emotional_convergence_single");
+    var st[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var t, v = sng_emotional_convergence(&st, 1, 0.01);
+    assert(is_ok(t) == 1 && v == 1, "one state");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_convergence_invalid_epsilon
+fn test_emotional_convergence_invalid_epsilon() {
+    test_group("emotional_convergence_invalid_epsilon");
+    var st[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var t, v = sng_emotional_convergence(&st, 1, 0.0);
+    assert(is_err_result(t) == 1, "epsilon 0");
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_state_serde_roundtrip
+fn test_emotional_state_serde_roundtrip() {
+    test_group("emotional_state_serde_roundtrip");
+    var s: SngEmotionalState;
+    var back: SngEmotionalState;
+    assert_eq(sng_emotional_state_new(&s, 0.7, 0.3), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_emotional_state_to_json(&s, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"valence\":0.7,\"susceptibility\":0.3}") == 1, "serde's text");
+    assert_eq(sng_emotional_state_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read back");
+    assert(back.valence == s.valence && back.susceptibility == s.susceptibility, "equal");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_state_serde_roundtrip
+fn test_sis_state_serde_roundtrip() {
+    test_group("sis_state_serde_roundtrip");
+    var s: SngSisState;
+    var back: SngSisState;
+    assert_eq(sng_sis_state_new(&s, 0.9, 0.1), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_sis_state_to_json(&s, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"s\":0.9,\"i\":0.1}") == 1, "serde's text");
+    assert_eq(sng_sis_state_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read back");
+    assert(back.s == s.s && back.i == s.i, "equal");
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_config_serde_roundtrip
+fn test_hatfield_config_serde_roundtrip() {
+    test_group("hatfield_config_serde_roundtrip");
+    var c: SngHatfieldConfig;
+    var back: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.3);
+    var sb = str_builder_new();
+    assert_eq(sng_hatfield_config_to_json(&c, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"mimicry_rate\":0.5,\"feedback_strength\":0.3}") == 1, "serde's text");
+    assert_eq(sng_hatfield_config_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read back");
+    assert(back.mimicry_rate == c.mimicry_rate && back.feedback_strength == c.feedback_strength, "equal");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_step_clamp_negative
+fn test_sis_step_clamp_negative() {
+    test_group("sis_step_clamp_negative");
+    var s: SngSisState;
+    assert_eq(sng_sis_step(0.01, 0.99, 0.5, 10.0, 1.0, &s), SNG_ERR_NONE, "a step");
+    var ss: f64 = s.s;
+    var si: f64 = s.i;
+    var total: f64 = ss + si;
+    assert(ss >= 0.0 && si >= 0.0, "clamped at 0");
+    assert(tc_near(total, 1.0, 0.0000000001) == 1, "renormalised");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_state_invalid
+fn test_sis_state_invalid() {
+    test_group("sis_state_invalid");
+    var s: SngSisState;
+    var nan: f64 = 0x7FF8000000000000;
+    assert(sng_sis_state_new(&s, 0.5, 0.6) != SNG_ERR_NONE, "a sum past 1");
+    assert(sng_sis_state_new(&s, -0.1, 1.1) != SNG_ERR_NONE, "negative");
+    assert(sng_sis_state_new(&s, nan, 0.5) != SNG_ERR_NONE, "NaN");
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_oob_error
+fn test_mood_propagation_oob_error() {
+    test_group("mood_propagation_oob_error");
+    var m[8];
+    var out[8];
+    var half: f64 = 0.5;
+    store64(&m, load64(&half));
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    tc_link(&a, 0, 5, 1.0);
+    var t, v = sng_mood_propagation(&m, 1, &a, 0.0, 0.1, &out, 1);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_INVALID_NETWORK, "neighbour 5 of 1");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_dt_zero_error
+fn test_hatfield_dt_zero_error() {
+    test_group("hatfield_dt_zero_error");
+    var st[16];
+    var out[16];
+    tc_st(&st, 0, 0.5, 1.0);
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    var t, v = sng_hatfield_contagion_step(&st, 1, &a, &c, 0.0, &out, 1);
+    assert(is_err_result(t) == 1, "dt 0");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_single_no_decay
+fn test_mood_propagation_single_no_decay() {
+    test_group("mood_propagation_single_no_decay");
+    var m[8];
+    var out[8];
+    var x: f64 = 0.7;
+    store64(&m, load64(&x));
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    tc_mood(&m, 1, &a, 0.0, 0.1, &out);
+    assert(tc_near(tc_at(&out, 0), 0.7, 0.0000000001) == 1, "unchanged");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_feedback_strength
+fn test_hatfield_feedback_strength() {
+    test_group("hatfield_feedback_strength");
+    var st[32];
+    var no[32];
+    var yes[32];
+    tc_st(&st, 0, 0.2, 1.0);
+    tc_st(&st, 1, 0.8, 1.0);
+    var a: SngAdjacency;
+    tc_pair(&a);
+    var without: SngHatfieldConfig;
+    var with: SngHatfieldConfig;
+    tc_cfg(&without, 0.5, 0.0);
+    tc_cfg(&with, 0.5, 0.5);
+    tc_hat(&st, 2, &a, &without, 0.1, &no);
+    tc_hat(&st, 2, &a, &with, 0.1, &yes);
+    var vy: f64 = tc_v(&yes, 0);
+    var vn: f64 = tc_v(&no, 0);
+    assert(vy > vn, "feedback moves agent 0 further toward agent 1");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_emotional_state_deserialize_rejects_invalid
+fn test_emotional_state_deserialize_rejects_invalid() {
+    test_group("emotional_state_deserialize_rejects_invalid");
+    var s: SngEmotionalState;
+    var doc = "{\"valence\":1.5,\"susceptibility\":0.5}";
+    assert(sng_emotional_state_from_json(doc, strlen(doc), &s) != SNG_ERR_NONE, "valence 1.5");
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_state_deserialize_rejects_invalid
+fn test_sis_state_deserialize_rejects_invalid() {
+    test_group("sis_state_deserialize_rejects_invalid");
+    var s: SngSisState;
+    var doc = "{\"s\":0.5,\"i\":0.8}";
+    assert(sng_sis_state_from_json(doc, strlen(doc), &s) != SNG_ERR_NONE, "s + i = 1.3");
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_config_deserialize_rejects_invalid
+fn test_hatfield_config_deserialize_rejects_invalid() {
+    test_group("hatfield_config_deserialize_rejects_invalid");
+    var c: SngHatfieldConfig;
+    var doc = "{\"mimicry_rate\":-0.5,\"feedback_strength\":0.1}";
+    assert(sng_hatfield_config_from_json(doc, strlen(doc), &c) != SNG_ERR_NONE, "a negative rate");
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_matches_reference_formula
+fn test_hatfield_matches_reference_formula() {
+    test_group("hatfield_matches_reference_formula");
+    var st[48];
+    var out[48];
+    tc_st(&st, 0, 0.2, 0.8);
+    tc_st(&st, 1, 0.9, 0.5);
+    tc_st(&st, 2, 0.4, 0.5);
+    var a: SngAdjacency;
+    tc_adj(&a, 3);
+    tc_link(&a, 0, 1, 2.0);
+    tc_link(&a, 0, 2, 0.5);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.3, 0.6);
+    tc_hat(&st, 3, &a, &c, 0.1, &out);
+    var d1: f64 = 0.9 - 0.2;
+    var d2: f64 = 0.4 - 0.2;
+    var i1: f64 = 2.0 * d1;
+    var i2: f64 = 0.5 * d2;
+    var influence: f64 = i1 + i2;
+    var e1: f64 = 2.0 * 0.9;
+    var e2: f64 = 0.5 * 0.4;
+    var esum: f64 = e1 + e2;
+    var expressed: f64 = esum / 2.5;
+    var m1: f64 = 0.8 * 0.3;
+    var mim: f64 = m1 * influence;
+    var gap: f64 = expressed - 0.2;
+    var fb: f64 = 0.6 * gap;
+    var dv: f64 = mim + fb;
+    var step: f64 = 0.1 * dv;
+    var want: f64 = 0.2 + step;
+    assert(tc_near(tc_v(&out, 0), want, 0.000000000000001) == 1, "the documented formula");
+    assert(memeq(&out + 16, &st + 16, 32) == 1, "isolated agents unchanged");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_non_finite_weight_error
+fn test_hatfield_non_finite_weight_error() {
+    test_group("hatfield_non_finite_weight_error");
+    var st[32];
+    var out[32];
+    tc_st(&st, 0, 0.2, 0.8);
+    tc_st(&st, 1, 0.9, 0.5);
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    var nan: f64 = 0x7FF8000000000000;
+    tc_link(&a, 0, 1, nan);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.3, 0.6);
+    var t, v = sng_hatfield_contagion_step(&st, 2, &a, &c, 0.1, &out, 2);
+    assert(is_err_result(t) == 1, "a NaN weight");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_hatfield_rejects_edited_state_and_config
+fn test_hatfield_rejects_edited_state_and_config() {
+    test_group("hatfield_rejects_edited_state_and_config");
+    var st[16];
+    var out[16];
+    tc_st(&st, 0, 0.2, 0.8);
+    var a: SngAdjacency;
+    tc_adj(&a, 1);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.3, 0.6);
+    c.mimicry_rate = -1.0;
+    var t, v = sng_hatfield_contagion_step(&st, 1, &a, &c, 0.1, &out, 1);
+    assert(is_err_result(t) == 1, "an edited config");
+    c.mimicry_rate = 0.3;
+    var nan: f64 = 0x7FF8000000000000;
+    tc_st(&st, 0, nan, 0.8);
+    t, v = sng_hatfield_contagion_step(&st, 1, &a, &c, 0.1, &out, 1);
+    assert(is_err_result(t) == 1, "an edited state");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_mood_propagation_non_finite_weight_error
+fn test_mood_propagation_non_finite_weight_error() {
+    test_group("mood_propagation_non_finite_weight_error");
+    var m[16];
+    var out[16];
+    store64(&m, 0x3FC999999999999A);
+    store64(&m + 8, 0x3FE999999999999A);
+    var a: SngAdjacency;
+    tc_adj(&a, 2);
+    var inf: f64 = 0x7FF0000000000000;
+    tc_link(&a, 0, 1, inf);
+    var t, v = sng_mood_propagation(&m, 2, &a, 0.0, 0.1, &out, 2);
+    assert(is_err_result(t) == 1, "an infinite weight");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/contagion.rs: test_sis_step_overflow_error
+fn test_sis_step_overflow_error() {
+    test_group("sis_step_overflow_error");
+    var s: SngSisState;
+    var big: f64 = 1.0;
+    var k = 0;
+    while (k < 300) {
+        big = big * 10.0;
+        k = k + 1;
+    }
+    assert(sng_sis_step(big, big, 10000000000.0, 0.1, 1.0, &s) != SNG_ERR_NONE, "1e300 · 1e300 overflows");
+    return 0;
+}
+
+# rust tests/integration.rs: test_hatfield_emotions_converge
+fn test_hatfield_emotions_converge() {
+    test_group("hatfield_emotions_converge");
+    var st[32];
+    var nx[32];
+    tc_st(&st, 0, 0.9, 1.0);
+    tc_st(&st, 1, 0.1, 1.0);
+    var a: SngAdjacency;
+    tc_pair(&a);
+    var c: SngHatfieldConfig;
+    tc_cfg(&c, 0.5, 0.0);
+    var k = 0;
+    while (k < 200) {
+        tc_hat(&st, 2, &a, &c, 0.1, &nx);
+        memcpy(&st, &nx, 32);
+        k = k + 1;
+    }
+    var t, v = sng_emotional_convergence(&st, 2, 0.01);
+    assert(is_ok(t) == 1 && v == 1, "converged after 200 steps");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# The port's own: the messages and their order, the caller buffer, null pointers.
+fn test_messages_and_buffers() {
+    test_group("messages_and_buffers");
+    var e: SngError;
+    var nan: f64 = 0x7FF8000000000000;
+    var inf: f64 = 0x7FF0000000000000;
+    var s: SngEmotionalState;
+    assert(sng_emotional_state_new(&s, 1.5, nan, &e) != 0 &&
+      tc_msg(&e, "computation error: susceptibility must be finite, got NaN") == 1, "both finite before a range");
+    assert(sng_emotional_state_new(&s, 1.5, 2.0, &e) != 0 &&
+      tc_msg(&e, "computation error: valence must be in [0, 1], got 1.5") == 1, "the valence's range first");
+    var ss: SngSisState;
+    assert(sng_sis_state_new(&ss, 0.5, 0.6, &e) != 0 &&
+      tc_msg(&e, "computation error: s + i must equal 1.0, got 1.1") == 1, "the sum, displayed");
+    assert(sng_sis_state_new(&ss, 1.0, 0.000001, &e) == 0, "a sum 10⁻⁶ off is still 1");
+    var c: SngHatfieldConfig;
+    assert(sng_hatfield_config_new(&c, inf, -1.0, &e) != 0 &&
+      tc_msg(&e, "computation error: mimicry_rate must be finite, got inf") == 1, "the rate first");
+    tc_cfg(&c, 0.5, 0.5);
+    var st[48];
+    var out[48];
+    tc_st(&st, 0, 0.2, 1.0);
+    tc_st(&st, 1, 0.8, 1.0);
+    tc_st(&st, 2, 0.5, 1.0);
+    var a: SngAdjacency;
+    tc_adj(&a, 3);
+    tc_link(&a, 0, 1, 1.0);
+    tc_link(&a, 1, 0, 1.0);
+    tc_link(&a, 2, 0 - 1, 1.0);
+    var t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, &out, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "invalid network: neighbor index 18446744073709551615 out of bounds for 3 agents") == 1,
+      "a usize neighbour, InvalidNetwork");
+    assert(tc_near(tc_v(&out, 0), 0.26, 0.0000000001) == 1 && tc_near(tc_v(&out, 1), 0.74, 0.0000000001) == 1,
+      "the agents before it written");
+    t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, &out, 2, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL, "cap 2 for 3");
+    t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, 0, 3, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_BUFFER_TOO_SMALL, "a null out");
+    t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, &st + 16, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: sng_hatfield_contagion_step's out overlaps its states") == 1, "an overlap");
+    t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, nan, 0, 0, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: dt must be finite, got NaN") == 1,
+      "1.1.0's checks before the buffer");
+    t, v = sng_hatfield_contagion_step(0, 0 - 1, &a, &c, 0.1, &out, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: states.len() must be non-negative, got -1") == 1,
+      "a malformed slice first");
+    t, v = sng_hatfield_contagion_step(&st, 3, 0, &c, 0.1, &out, 3, &e);
+    assert(is_err_result(t) == 1, "a null adjacency");
+    var m[24];
+    var mo[24];
+    store64(&m, 0x3FC999999999999A);
+    store64(&m + 8, load64(&inf));
+    t, v = sng_mood_propagation(&m, 3, &a, 0.1, 0.1, &mo, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: moods[1] must be finite, got inf") == 1,
+      "each mood checked first");
+    store64(&m + 8, 0x3FE999999999999A);
+    store64(&m + 16, 0);
+    t, v = sng_mood_propagation(&m, 3, &a, 0.1, 0.1, &m + 8, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: sng_mood_propagation's out overlaps its moods") == 1, "an overlap");
+    t, v = sng_mood_propagation(&m, 0, &a, 0.1, 0.1, 0, 0, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: moods length 0 != adjacency length 3") == 1,
+      "the lengths");
+    var empty: SngAdjacency;
+    tc_adj(&empty, 0);
+    t, v = sng_mood_propagation(0, 0, &empty, 0.1, 0.1, 0, 0);
+    assert(is_ok(t) == 1 && v == 0, "no agents: Ok(0), no buffer needed");
+    t, v = sng_hatfield_contagion_step(0, 0, &empty, &c, 0.1, 0, 0);
+    assert(is_ok(t) == 1 && v == 0, "no agents: Ok(0)");
+    sng_adjacency_drop(&empty);
+    var sis: SngSisState;
+    assert(sng_sis_step(-0.0, 0.5, 1.0, 1.0, 0.0, &sis, &e) != 0 &&
+      tc_msg(&e, "computation error: dt must be positive, got 0") == 1, "-0 is non-negative; dt last");
+    assert(sng_sis_step(0.0, 0.0, 1.0, 1.0, 1.0, &sis) == 0 && sis.s == 1.0 && sis.i == 0.0, "an empty state: (1, 0)");
+    assert(sng_sis_step(0.5, 0.5, 1.0, 1.0, 1.0, 0, &e) != 0, "a null out");
+    t, v = sng_emotional_convergence(&st, 3, -0.0, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: epsilon must be positive, got -0") == 1, "epsilon");
+    tc_st(&st, 0, nan, 1.0);
+    t, v = sng_emotional_convergence(&st, 2, 1.0);
+    assert(is_ok(t) == 1 && v == 0, "states unchecked: a NaN valence is not converged");
+    tc_st(&st, 0, 0.25, 1.0);
+    tc_st(&st, 1, 0.75, 1.0);
+    t, v = sng_emotional_convergence(&st, 2, 0.25);
+    assert(is_ok(t) == 1 && v == 0, "strict: a gap of exactly epsilon is not converged");
+    t, v = sng_emotional_convergence(0, 0, 0.1);
+    assert(is_ok(t) == 1 && v == 1, "no states converge");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# The port's own: the JSON forms, the validating readers' order (ADR-005 row 15) and a soak.
+fn test_json_and_soak() {
+    test_group("json_and_soak");
+    var e: SngError;
+    var s: SngEmotionalState;
+    s.valence = 0.5;
+    var seq = " [0.25, 1] ";
+    assert(sng_emotional_state_from_json(seq, strlen(seq), &s) == 0 && s.valence == 0.25 && s.susceptibility == 1.0,
+      "the sequence form");
+    var bad_tail = "{\"valence\":1.5,\"susceptibility\":0.5} x";
+    assert(sng_emotional_state_from_json(bad_tail, strlen(bad_tail), &s, &e) == SNG_ERR_COMPUTATION_ERROR &&
+      tc_msg(&e, "computation error: valence must be in [0, 1], got 1.5") == 1 && s.valence == 0.25,
+      "the check before the tail, out untouched");
+    var good_tail = "{\"valence\":0.5,\"susceptibility\":0.5} x";
+    assert(sng_emotional_state_from_json(good_tail, strlen(good_tail), &s) == SNG_ERR_DESERIALIZE, "then the tail");
+    var ss: SngSisState;
+    var sis_doc = "{\"i\":0.75,\"s\":0.25,\"r\":3}";
+    assert(sng_sis_state_from_json(sis_doc, strlen(sis_doc), &ss) == 0 && ss.s == 0.25 && ss.i == 0.75,
+      "any order, unknown members skipped");
+    var nan: f64 = 0x7FF8000000000000;
+    var sb = str_builder_new();
+    ss.s = nan;
+    assert(sng_sis_state_to_json(&ss, sb) == 0 && tc_text(sb, "{\"s\":null,\"i\":0.75}") == 1, "NaN as null");
+    var c: SngHatfieldConfig;
+    var big = "{\"mimicry_rate\":1e400,\"feedback_strength\":0}";
+    assert(sng_hatfield_config_from_json(big, strlen(big), &c) == SNG_ERR_DESERIALIZE, "past f64's range");
+    assert(sng_hatfield_config_from_json(0, 1, &c) == SNG_ERR_COMPUTATION_ERROR, "a null text");
+    # A soak: 10³ rounds of every function, the heap and the pool unmoved.
+    var st[1600];
+    var nx[1600];
+    var m[800];
+    var mo[800];
+    var a: SngAdjacency;
+    tc_adj(&a, 100);
+    var k = 0;
+    while (k < 100) {
+        var fk: f64 = f64_from(k);
+        var v: f64 = fk / 100.0;
+        tc_st(&st, k, v, 0.8);
+        store64(&m + k * 8, load64(&v));
+        tc_link(&a, k, (k + 1) % 100, 1.0);
+        tc_link(&a, k, (k + 99) % 100, 1.0);
+        k = k + 1;
+    }
+    tc_cfg(&c, 0.5, 0.25);
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var first = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var t1, v1 = sng_hatfield_contagion_step(&st, 100, &a, &c, 0.01, &nx, 100);
+        var t2, v2 = sng_mood_propagation(&m, 100, &a, 0.1, 0.01, &mo, 100);
+        var sis: SngSisState;
+        var code = sng_sis_step(0.9, 0.1, 0.5, 0.2, 0.01, &sis);
+        var t3, v3 = sng_sis_endemic_equilibrium(0.5, 0.2);
+        var t4, v4 = sng_emotional_convergence(&nx, 100, 0.01);
+        store64(sb + 8, 0);
+        code = code + sng_emotional_state_to_json(&nx, sb);
+        code = code + sng_emotional_state_from_json(load64(sb), load64(sb + 8), &s);
+        var check = load64(&nx + 800) ^ load64(&mo + 400) ^ v3 ^ v4;
+        if (round <= 0) { first = check; }
+        if (is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) != 4 || code != 0 || check != first) { same = 0; }
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_emotional_state_valid();
+    test_emotional_state_out_of_range();
+    test_emotional_state_nan();
+    test_hatfield_convergence();
+    test_hatfield_isolated_no_change();
+    test_hatfield_zero_susceptibility();
+    test_hatfield_uniform_no_change();
+    test_hatfield_length_mismatch();
+    test_hatfield_out_of_bounds_neighbor();
+    test_sis_conservation();
+    test_sis_declining_epidemic();
+    test_sis_endemic_above_threshold();
+    test_sis_endemic_below_threshold();
+    test_mood_propagation_converges();
+    test_mood_propagation_decay_to_neutral();
+    test_mood_propagation_uniform();
+    test_emotional_convergence_true();
+    test_emotional_convergence_false();
+    test_emotional_convergence_single();
+    test_emotional_convergence_invalid_epsilon();
+    test_emotional_state_serde_roundtrip();
+    test_sis_state_serde_roundtrip();
+    test_hatfield_config_serde_roundtrip();
+    test_sis_step_clamp_negative();
+    test_sis_state_invalid();
+    test_mood_propagation_oob_error();
+    test_hatfield_dt_zero_error();
+    test_mood_propagation_single_no_decay();
+    test_hatfield_feedback_strength();
+    test_emotional_state_deserialize_rejects_invalid();
+    test_sis_state_deserialize_rejects_invalid();
+    test_hatfield_config_deserialize_rejects_invalid();
+    test_hatfield_matches_reference_formula();
+    test_hatfield_non_finite_weight_error();
+    test_hatfield_rejects_edited_state_and_config();
+    test_mood_propagation_non_finite_weight_error();
+    test_sis_step_overflow_error();
+    test_hatfield_emotions_converge();
+    test_messages_and_buffers();
+    test_json_and_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

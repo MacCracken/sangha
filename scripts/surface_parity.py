@@ -28,10 +28,8 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective", "coordination", "coalition", "trust"]
-SCHEDULED = {
-    "contagion": "M6",
-}
+          "network", "collective", "coordination", "coalition", "trust", "contagion"]
+SCHEDULED = {}
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
 # Rust type -> (Cyrius type, the `sng_<t>_` prefix of its functions). Each module adds its types at its milestone.
 TYPES = {
@@ -57,6 +55,9 @@ TYPES = {
     "TrustRelation": ("SngTrustRelation", "trust_relation"),
     "TrustNetwork": ("SngTrustNetwork", "trust_network"),
     "ReputationScore": ("SngReputationScore", "reputation_score"),
+    "EmotionalState": ("SngEmotionalState", "emotional_state"),
+    "SisState": ("SngSisState", "sis_state"),
+    "HatfieldConfig": ("SngHatfieldConfig", "hatfield_config"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -69,7 +70,10 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {}
+WAITING = {
+    # contagion (M6 part 1 ported the types and the steps): the epidemic threshold in part 2.
+    "contagion::contagion_threshold": "M6 part 2",
+}
 
 
 def snake(camel):

@@ -115,6 +115,12 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       term.
     - The other four are within 2 % of their parts' readings, but for M5b part 1's two (taken at load 5), 5 % lower
       here; no code they run changed in between.
+  - ♠ The contagion step twins (M6 part 1, 2026-12-03): the lowest of three pinned runs at load 3.5, all three within
+    2 %.
+    - The Hatfield and mood steps are per-agent float arithmetic, about 69 and 37 ns an agent against Rust's 8 and
+      4. Stepped pointers and an inline clamp measured −5 % on the Hatfield step and nothing on mood, inside the noise,
+      and were not kept.
+    - `sis_step` is 5.0× Rust, as `sir_step` is 6.5×.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -150,9 +156,9 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `coordination/folk_theorem` | 8.26 ns | B | 18 ns ◊ | 2.2× |
 | `coordination/repeated_discount` | 11.4 ns | B | 169 ns ◊ | 15× |
 | `coordination/repeated_discount_near_one` | 27.2 ns | A | 264 ns ◊ | 9.7× |
-| `contagion/hatfield_100` | 788 ns | A | — | — |
-| `contagion/sis_step` | 9.23 ns | A | — | — |
-| `contagion/mood_propagation_100` | 439 ns | A | — | — |
+| `contagion/hatfield_100` | 788 ns | A | 6.91 µs ♠ | 8.8× |
+| `contagion/sis_step` | 9.23 ns | A | 46 ns ♠ | 5.0× |
+| `contagion/mood_propagation_100` | 439 ns | A | 3.67 µs ♠ | 8.4× |
 | `contagion/contagion_threshold_ws_200` | 96.4 µs | A | — | — |
 | `trust/propagation_100_chain` | 890 ns | A | 3.13 µs ※ | 3.5× |
 | `trust/propagation_signed_50` | 1.17 µs | A | 5.67 µs ※ | 4.8× |

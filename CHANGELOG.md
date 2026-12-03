@@ -467,6 +467,35 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     a refused scratch, and propagation in the soak.
   - The Rust twins at load 4: `propagation_100_chain` 3.15 µs (Rust 890 ns) and `propagation_signed_50` 5.79 µs
     (1.17 µs).
+- M6 part 1, `contagion`'s types and steps.
+  - `src/contagion.cyr` holds `SngEmotionalState`, `SngSisState` and `SngHatfieldConfig`, each with a validated
+    constructor and a validating JSON reader; the state and the config have `_validate` too. It also holds:
+    - `sng_hatfield_contagion_step` and `sng_mood_propagation` on an `SngAdjacency`, into a caller buffer;
+    - `sng_sis_step` and `sng_sis_endemic_equilibrium`;
+    - `sng_emotional_convergence`.
+
+    1.1.0's checks run in its order, a neighbour out of range is `InvalidNetwork`, and the formulas keep 1.1.0's
+    operation order (ADR-005, ADR-007 amended). The ten validating types of 1.1.0 are now all ported.
+  - Golden `contagion`, 743 rows agreed by both models, replays on four targets. They cover:
+    - 1.1.0's tests' and benchmarks' calls, and the integration test's 200-step run;
+    - each check's order and edges;
+    - out-of-range neighbours and non-finite weights at each agent;
+    - negative, cancelling, huge and subnormal weights, and an overflow before a later refusal;
+    - edited states and configs, signed zeros, the SIS tolerance either side of 10⁻⁶;
+    - seeded networks;
+    - the three types' JSON.
+
+    The accuracy report finds four things in 1.1.0's arithmetic (roadmap):
+    - subnormal weights collapse the Hatfield step's expressed mean (0.8·w rounds to w, so the mean is 1.0);
+    - the endemic equilibrium's 1 − γ/β cancels near β = γ (6.7 ulp);
+    - the mood step's sum cancels (17 ulp);
+    - the SIS step's flow cancels (5.6 ulp).
+  - 37 of contagion.rs's tests and `test_hatfield_emotions_converge` are ported (416 of 425 in all), with the port's
+    own: the messages and their order, the buffer (too small, overlapping, partly written on a later refusal), null
+    pointers, the JSON forms and a soak. The threshold's 9 tests port with it in part 2. The fuzz harness runs the
+    three new readers.
+  - The Rust twins at load 3.5: `hatfield_100` 6.9 µs (Rust 788 ns), `sis_step` 46 ns (9.23 ns) and
+    `mood_propagation_100` 3.67 µs (439 ns).
 
 ### Changed
 

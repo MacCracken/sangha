@@ -361,3 +361,15 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   bounds for {} agents`, the target printed unsigned.
 - **Row 6.** The search's scratch (10n words, ADR-008 amended) is one pool claim. Where 1.1.0's `vec!` would panic,
   the port returns `SNG_ERR_OUT_OF_MEMORY`.
+
+**Amended 2026-12-03 (M6 part 1): contagion's types and steps.**
+- **Adjacency.** contagion.rs's `&[Vec<(usize, f64)>]` is an `SngAdjacency`, a network's `edges` or one built with
+  `sng_adjacency_*`, a neighbour a usize's bits. A neighbour out of range is refused as `InvalidNetwork` (`neighbor
+  index {} out of bounds for {} agents`, unsigned) when its agent's turn comes.
+- **Row 3.** `hatfield_contagion_step` and `mood_propagation` return a `Vec` of n results; the port writes them into the
+  caller's buffer of cap entries and returns Ok(n). A null out or a cap below n is `SNG_ERR_BUFFER_TOO_SMALL`, after
+  1.1.0's up-front checks and before anything is written. A later agent's refusal (a neighbour out of range, a weight
+  that is not finite, an overflow) leaves the earlier agents written, as `sir_trajectory` does; 1.1.0 returns no
+  vector. An out overlapping the input is refused (ADR-008: an output is never its own input).
+- **Row 4.** `EmotionalState`, `SisState` and `HatfieldConfig` hold no vector: plain structs in the caller's storage,
+  filled by validated constructors, compared field by field. A slice of states is n `SngEmotionalState`s.

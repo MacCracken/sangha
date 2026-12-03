@@ -6,13 +6,13 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 378 ported; 47 at M6.
+**425 Rust tests:** 416 ported; 9 at M6 part 2.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
 | `src/coalition.rs` | 32 | 32 | 0 | — |
 | `src/collective.rs` | 45 | 45 | 0 | — |
-| `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
+| `src/contagion.rs` | 46 | 37 | 0 | 9 (M6 part 2) |
 | `src/coordination.rs` | 60 | 60 | 0 | — |
 | `src/error.rs` | 11 | 11 | 0 | — |
 | `src/game_theory.rs` | 16 | 16 | 0 | — |
@@ -24,8 +24,8 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 39 | 0 | — |
-| `tests/integration.rs` | 14 | 13 | 0 | 1 (M6) |
-| **Total** | **425** | **378** | **0** | |
+| `tests/integration.rs` | 14 | 14 | 0 | — |
+| **Total** | **425** | **416** | **0** | |
 
 ## Where each is ported
 
@@ -108,6 +108,43 @@
 | `src/collective.rs` `test_wisdom_single_estimate` | `tests/collective.tcyr` `test_wisdom_single_estimate` |
 | `src/collective.rs` `test_wisdom_trimmed_mean` | `tests/collective.tcyr` `test_wisdom_trimmed_mean` |
 | `src/collective.rs` `test_wisdom_trimmed_mean_small_input` | `tests/collective.tcyr` `test_wisdom_trimmed_mean_small_input` |
+| `src/contagion.rs` `test_emotional_convergence_false` | `tests/contagion.tcyr` `test_emotional_convergence_false` |
+| `src/contagion.rs` `test_emotional_convergence_invalid_epsilon` | `tests/contagion.tcyr` `test_emotional_convergence_invalid_epsilon` |
+| `src/contagion.rs` `test_emotional_convergence_single` | `tests/contagion.tcyr` `test_emotional_convergence_single` |
+| `src/contagion.rs` `test_emotional_convergence_true` | `tests/contagion.tcyr` `test_emotional_convergence_true` |
+| `src/contagion.rs` `test_emotional_state_deserialize_rejects_invalid` | `tests/contagion.tcyr` `test_emotional_state_deserialize_rejects_invalid` |
+| `src/contagion.rs` `test_emotional_state_nan` | `tests/contagion.tcyr` `test_emotional_state_nan` |
+| `src/contagion.rs` `test_emotional_state_out_of_range` | `tests/contagion.tcyr` `test_emotional_state_out_of_range` |
+| `src/contagion.rs` `test_emotional_state_serde_roundtrip` | `tests/contagion.tcyr` `test_emotional_state_serde_roundtrip` |
+| `src/contagion.rs` `test_emotional_state_valid` | `tests/contagion.tcyr` `test_emotional_state_valid` |
+| `src/contagion.rs` `test_hatfield_config_deserialize_rejects_invalid` | `tests/contagion.tcyr` `test_hatfield_config_deserialize_rejects_invalid` |
+| `src/contagion.rs` `test_hatfield_config_serde_roundtrip` | `tests/contagion.tcyr` `test_hatfield_config_serde_roundtrip` |
+| `src/contagion.rs` `test_hatfield_convergence` | `tests/contagion.tcyr` `test_hatfield_convergence` |
+| `src/contagion.rs` `test_hatfield_dt_zero_error` | `tests/contagion.tcyr` `test_hatfield_dt_zero_error` |
+| `src/contagion.rs` `test_hatfield_feedback_strength` | `tests/contagion.tcyr` `test_hatfield_feedback_strength` |
+| `src/contagion.rs` `test_hatfield_isolated_no_change` | `tests/contagion.tcyr` `test_hatfield_isolated_no_change` |
+| `src/contagion.rs` `test_hatfield_length_mismatch` | `tests/contagion.tcyr` `test_hatfield_length_mismatch` |
+| `src/contagion.rs` `test_hatfield_matches_reference_formula` | `tests/contagion.tcyr` `test_hatfield_matches_reference_formula` |
+| `src/contagion.rs` `test_hatfield_non_finite_weight_error` | `tests/contagion.tcyr` `test_hatfield_non_finite_weight_error` |
+| `src/contagion.rs` `test_hatfield_out_of_bounds_neighbor` | `tests/contagion.tcyr` `test_hatfield_out_of_bounds_neighbor` |
+| `src/contagion.rs` `test_hatfield_rejects_edited_state_and_config` | `tests/contagion.tcyr` `test_hatfield_rejects_edited_state_and_config` |
+| `src/contagion.rs` `test_hatfield_uniform_no_change` | `tests/contagion.tcyr` `test_hatfield_uniform_no_change` |
+| `src/contagion.rs` `test_hatfield_zero_susceptibility` | `tests/contagion.tcyr` `test_hatfield_zero_susceptibility` |
+| `src/contagion.rs` `test_mood_propagation_converges` | `tests/contagion.tcyr` `test_mood_propagation_converges` |
+| `src/contagion.rs` `test_mood_propagation_decay_to_neutral` | `tests/contagion.tcyr` `test_mood_propagation_decay_to_neutral` |
+| `src/contagion.rs` `test_mood_propagation_non_finite_weight_error` | `tests/contagion.tcyr` `test_mood_propagation_non_finite_weight_error` |
+| `src/contagion.rs` `test_mood_propagation_oob_error` | `tests/contagion.tcyr` `test_mood_propagation_oob_error` |
+| `src/contagion.rs` `test_mood_propagation_single_no_decay` | `tests/contagion.tcyr` `test_mood_propagation_single_no_decay` |
+| `src/contagion.rs` `test_mood_propagation_uniform` | `tests/contagion.tcyr` `test_mood_propagation_uniform` |
+| `src/contagion.rs` `test_sis_conservation` | `tests/contagion.tcyr` `test_sis_conservation` |
+| `src/contagion.rs` `test_sis_declining_epidemic` | `tests/contagion.tcyr` `test_sis_declining_epidemic` |
+| `src/contagion.rs` `test_sis_endemic_above_threshold` | `tests/contagion.tcyr` `test_sis_endemic_above_threshold` |
+| `src/contagion.rs` `test_sis_endemic_below_threshold` | `tests/contagion.tcyr` `test_sis_endemic_below_threshold` |
+| `src/contagion.rs` `test_sis_state_deserialize_rejects_invalid` | `tests/contagion.tcyr` `test_sis_state_deserialize_rejects_invalid` |
+| `src/contagion.rs` `test_sis_state_invalid` | `tests/contagion.tcyr` `test_sis_state_invalid` |
+| `src/contagion.rs` `test_sis_state_serde_roundtrip` | `tests/contagion.tcyr` `test_sis_state_serde_roundtrip` |
+| `src/contagion.rs` `test_sis_step_clamp_negative` | `tests/contagion.tcyr` `test_sis_step_clamp_negative` |
+| `src/contagion.rs` `test_sis_step_overflow_error` | `tests/contagion.tcyr` `test_sis_step_overflow_error` |
 | `src/coordination.rs` `test_auction_empty_error` | `tests/coordination.tcyr` `test_auction_empty_error` |
 | `src/coordination.rs` `test_auction_negative_bid_error` | `tests/coordination.tcyr` `test_auction_negative_bid_error` |
 | `src/coordination.rs` `test_auction_result_serde_roundtrip` | `tests/coordination.tcyr` `test_auction_result_serde_roundtrip` |
@@ -399,6 +436,7 @@
 | `tests/integration.rs` `test_barabasi_albert_small_world_property` | `tests/network.tcyr` `test_barabasi_albert_small_world_property` |
 | `tests/integration.rs` `test_borda_elects_broadly_preferred` | `tests/collective.tcyr` `test_borda_elects_broadly_preferred` |
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
+| `tests/integration.rs` `test_hatfield_emotions_converge` | `tests/contagion.tcyr` `test_hatfield_emotions_converge` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `tests/integration.rs` `test_jury_theorem_increases_with_size` | `tests/collective.tcyr` `test_jury_theorem_increases_with_size` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |

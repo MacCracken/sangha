@@ -38,6 +38,7 @@ include "src/collective.cyr"
 include "src/coordination.cyr"
 include "src/coalition.cyr"
 include "src/trust.cyr"
+include "src/contagion.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -973,6 +974,65 @@ fn bench_coordination(): i64 {
     return 0;
 }
 
+# contagion/hatfield_100: the Hatfield step on Rust's 100-agent ring (states i/100 at susceptibility 0.8, links to both
+# neighbours at 1, config (0.5, 0), dt 0.01), 10^5 times; contagion/sis_step: sis_step(0.9, 0.1, 0.5, 0.2, 0.01), 10^6
+# times; contagion/mood_propagation_100: the moods i/100 on the same ring, decay 0.1, dt 0.01, 10^5 times (Rust's
+# twins).
+fn bench_contagion(): i64 {
+    var st = alloc(100 * 16);
+    var nx = alloc(100 * 16);
+    var moods = alloc(100 * 8);
+    var mo = alloc(100 * 8);
+    var ring: SngAdjacency;
+    _bn_sink = _bn_sink + sng_adjacency_new(&ring, 100);
+    var i = 0;
+    while (i < 100) {
+        var fi: f64 = f64_from(i);
+        var v: f64 = fi / 100.0;
+        var su: f64 = 0.8;
+        store64(st + i * 16, load64(&v));
+        store64(st + i * 16 + 8, load64(&su));
+        store64(moods + i * 8, load64(&v));
+        _bn_sink = _bn_sink + sng_adjacency_push(&ring, i, (i + 1) % 100, 1.0);
+        _bn_sink = _bn_sink + sng_adjacency_push(&ring, i, (i + 99) % 100, 1.0);
+        i = i + 1;
+    }
+    var cfg: SngHatfieldConfig;
+    _bn_sink = _bn_sink + sng_hatfield_config_new(&cfg, 0.5, 0.0);
+    var hb = bench_new("contagion/hatfield_100");
+    bench_batch_start(hb);
+    i = 0;
+    while (i < 100000) {
+        var th, vh = sng_hatfield_contagion_step(st, 100, &ring, &cfg, 0.01, nx, 100);
+        _bn_sink = _bn_sink + th + vh;
+        i = i + 1;
+    }
+    bench_batch_stop(hb, 100000);
+    bench_report(hb);
+    var sis: SngSisState;
+    var sb = bench_new("contagion/sis_step");
+    bench_batch_start(sb);
+    i = 0;
+    while (i < 1000000) {
+        _bn_sink = _bn_sink + sng_sis_step(0.9, 0.1, 0.5, 0.2, 0.01, &sis);
+        i = i + 1;
+    }
+    bench_batch_stop(sb, 1000000);
+    bench_report(sb);
+    var mb = bench_new("contagion/mood_propagation_100");
+    bench_batch_start(mb);
+    i = 0;
+    while (i < 100000) {
+        var tm, vm = sng_mood_propagation(moods, 100, &ring, 0.1, 0.01, mo, 100);
+        _bn_sink = _bn_sink + tm + vm;
+        i = i + 1;
+    }
+    bench_batch_stop(mb, 100000);
+    bench_report(mb);
+    sng_adjacency_drop(&ring);
+    return 0;
+}
+
 # trust/reputation_aggregate_100: the 100-agent network whose agents 0..98 each trust agent 99 at i/50 − 1, aggregated
 # for agent 99, 10^6 times; trust/trust_decay: trust_decay(0.8, 10, 0.1), 10^6 times; trust/propagation_100_chain:
 # the 100-agent chain i → i + 1 at 0.8, from 0 to 50 within 60 hops at 0.9, 10^5 times; trust/propagation_signed_50:
@@ -1209,6 +1269,7 @@ fn main(): i64 {
     bench_coordination();
     bench_coalition();
     bench_trust();
+    bench_contagion();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

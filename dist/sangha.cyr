@@ -11788,3 +11788,563 @@ fn sng_trust_propagation(net: *SngTrustNetwork, source, target, max_hops, decay:
     }
     return Ok(load64(&result));
 }
+
+# --- contagion.cyr ---
+
+# contagion.cyr — sangha 1.1.0's src/contagion.rs: emotional and behavioral contagion. M6 part 1 ports the types and
+# the steps: `EmotionalState`, `SisState` and `HatfieldConfig` (validated, each with its validating serde JSON), the
+# Hatfield step, the SIS step and its endemic equilibrium, mood propagation and emotional convergence; part 2 the
+# epidemic threshold (power iteration).
+#
+# 1.1.0's adjacency `&[Vec<(usize, f64)>]` is an SngAdjacency: a network's (`sng_network_edges`) or one built with
+# `sng_adjacency_*`, a neighbour a usize's bits. A slice of states is n SngEmotionalStates, 16 bytes each, and a step's
+# result goes into the caller's buffer of cap of them (ADR-005 row 3), agent by agent: a later agent's failure leaves
+# the earlier ones written, as `sir_trajectory` does. The buffer may not overlap the input (ADR-008: an output is never
+# its own input). The three types hold no vector, so each is a plain struct in the caller's storage, filled by its
+# constructor and compared field by field.
+
+# 1.1.0's `EmotionalState`: valence (0 very negative … 1 very positive) and susceptibility (0 immune … 1 fully).
+struct SngEmotionalState {
+    valence: f64;
+    susceptibility: f64;
+}
+
+# 1.1.0's `SisState`: the susceptible and infected fractions.
+struct SngSisState {
+    s: f64;
+    i: f64;
+}
+
+# 1.1.0's `HatfieldConfig`: the mimicry rate and the feedback strength, both non-negative.
+struct SngHatfieldConfig {
+    mimicry_rate: f64;
+    feedback_strength: f64;
+}
+
+# ── the types' checks ──────────────────────────────────────────────────────────────────
+
+# `EmotionalState::new`'s (and `validate`'s) checks, in 1.1.0's order: both finite, then the valence in [0, 1], then the
+# susceptibility. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded; the ranges are tested inline
+# first.
+#must_use
+fn _sng_es_check(valence: f64, susceptibility: f64, err: *SngError = 0): i64 {
+    if (valence >= 0.0 && valence <= 1.0 && susceptibility >= 0.0 && susceptibility <= 1.0) { return SNG_ERR_NONE; }
+    var c = _sng_validate_finite(valence, "valence", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_finite(susceptibility, "susceptibility", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_unit(valence, "valence", err); }
+    if (c == SNG_ERR_NONE) { c = _sng_validate_unit(susceptibility, "susceptibility", err); }
+    return c;
+}
+
+# `SisState::new`'s checks: s, then i, non-negative and finite, then `s + i must equal 1.0, got {total}` when the sum is
+# more than 10⁻⁶ from 1. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_sis_check(s: f64, i: f64, err: *SngError = 0): i64 {
+    if (!(s >= 0.0 && s < _SNG_F64_INF && i >= 0.0 && i < _SNG_F64_INF)) {
+        var c = _sng_validate_non_negative(s, "s", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(i, "i", err); }
+        if (c != SNG_ERR_NONE) { return c; }
+    }
+    var total: f64 = s + i;
+    var off: f64 = total - 1.0;
+    var aoff: f64 = f64_abs(off);
+    if (aoff > _SNG_SIS_SUM_TOLERANCE) {
+        return _sng_fail_tfmt(err, SNG_ERR_COMPUTATION_ERROR, "s + i must equal 1.0, got {f}", 0, total, 0.0);
+    }
+    return SNG_ERR_NONE;
+}
+
+# `HatfieldConfig::new`'s (and `validate`'s) checks: the mimicry rate, then the feedback strength, non-negative and
+# finite. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_hc_check(mimicry_rate: f64, feedback_strength: f64, err: *SngError = 0): i64 {
+    if (mimicry_rate >= 0.0 && mimicry_rate < _SNG_F64_INF && feedback_strength >= 0.0 &&
+      feedback_strength < _SNG_F64_INF) {
+        return SNG_ERR_NONE;
+    }
+    var c = _sng_validate_non_negative(mimicry_rate, "mimicry_rate", err);
+    if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(feedback_strength, "feedback_strength", err); }
+    return c;
+}
+
+# ── the types' JSON ────────────────────────────────────────────────────────────────────
+
+# Appends `{"<k0>":x,"<k1>":y}`, serde's derive of a two-f64 struct (`null` for a value that is not finite). Room is
+# reserved first, so sb gets all of it or nothing. SNG_ERR_NONE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_ct_w_pair(sb, k0, x: f64, k1, y: f64): i64 {
+    var e = _sng_json_w_reserve(sb, 2 * _SNG_JSON_F64_ROOM + strlen(k0) + strlen(k1) + 16);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, k0, 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, x); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, k1, 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, y); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    return e;
+}
+
+# Reads a two-f64 struct's fields k0 and k1 from text[0, end), serde's derive (the map form, any order, unknown members
+# skipped, or the sequence form), into the words at a and b. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_ct_r_pair(text, end, k0, k1, a, b): i64 {
+    var names[16];
+    store64(&names, k0);
+    store64(&names + 8, k1);
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[16];
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots), a); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), b); }
+    _sng_json_close(&doc);
+    return e;
+}
+
+# ── EmotionalState ─────────────────────────────────────────────────────────────────────
+
+# `EmotionalState::new(valence, susceptibility)`: fills *out. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_COMPUTATION_ERROR, in 1.1.0's order, for a value that is not finite (valence first), then a valence, then a
+# susceptibility, outside [0, 1]; or a null out.
+#must_use
+fn sng_emotional_state_new(out: *SngEmotionalState, valence: f64, susceptibility: f64, err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_emotional_state_new needs a state");
+    }
+    var c = _sng_es_check(valence, susceptibility, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.valence = valence;
+    out.susceptibility = susceptibility;
+    return SNG_ERR_NONE;
+}
+
+# `EmotionalState::validate()`: the constructor's checks on a state whose fields may have been edited. SNG_ERR_NONE, or
+# SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null state included).
+#must_use
+fn sng_emotional_state_validate(st: *SngEmotionalState, err: *SngError = 0): i64 {
+    if (st == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_emotional_state_validate needs a state");
+    }
+    return _sng_es_check(st.valence, st.susceptibility, err);
+}
+
+# Appends `{"valence":0.5,"susceptibility":0.8}`, serde's derive (as it stands, `null` for a value that is not finite).
+# SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null state or builder.
+#must_use
+fn sng_emotional_state_to_json(st: *SngEmotionalState, sb, err: *SngError = 0): i64 {
+    if (st == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_emotional_state_to_json needs a state and a builder");
+    }
+    var e = _sng_ct_w_pair(sb, "valence", st.valence, "susceptibility", st.susceptibility);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads an EmotionalState document, text[0, n), into *out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"valence": …, "susceptibility": …}` (or `[valence, susceptibility]`), then
+# `EmotionalState::new` checks it, then only whitespace may follow. SNG_ERR_NONE, or (out untouched) the check's code
+# and record (ADR-005 row 15) even with malformed text after the document; SNG_ERR_DESERIALIZE for what serde_json
+# refuses itself, or text after a valid document; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or
+# text, or a negative n.
+#must_use
+fn sng_emotional_state_from_json(text, n, out: *SngEmotionalState, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_emotional_state_from_json needs a state and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var a[8];
+    var b[8];
+    var e = _sng_ct_r_pair(text, end, "valence", "susceptibility", &a, &b);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var valence: f64 = load64(&a);
+    var susceptibility: f64 = load64(&b);
+    var c = _sng_es_check(valence, susceptibility, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.valence = valence;
+    out.susceptibility = susceptibility;
+    return SNG_ERR_NONE;
+}
+
+# ── SisState ───────────────────────────────────────────────────────────────────────────
+
+# `SisState::new(s, i)`: fills *out. SNG_ERR_NONE, or (out untouched) SNG_ERR_COMPUTATION_ERROR, in 1.1.0's order, for
+# an s, then an i, that is negative or not finite, then `s + i must equal 1.0, got {total}` when s + i is more than
+# 10⁻⁶ from 1; or a null out.
+#must_use
+fn sng_sis_state_new(out: *SngSisState, s: f64, i: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sis_state_new needs a state"); }
+    var c = _sng_sis_check(s, i, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.s = s;
+    out.i = i;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"s":0.9,"i":0.1}`, serde's derive (as it stands, `null` for a value that is not finite). SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null state or builder.
+#must_use
+fn sng_sis_state_to_json(st: *SngSisState, sb, err: *SngError = 0): i64 {
+    if (st == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sis_state_to_json needs a state and a builder");
+    }
+    var e = _sng_ct_w_pair(sb, "s", st.s, "i", st.i);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a SisState document, text[0, n), into *out as 1.1.0's validating `Deserialize` does: serde's derive reads
+# `{"s": …, "i": …}` (or `[s, i]`), then `SisState::new` checks it, then only whitespace may follow. The codes as
+# `sng_emotional_state_from_json`'s.
+#must_use
+fn sng_sis_state_from_json(text, n, out: *SngSisState, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sis_state_from_json needs a state and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var a[8];
+    var b[8];
+    var e = _sng_ct_r_pair(text, end, "s", "i", &a, &b);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var s: f64 = load64(&a);
+    var i: f64 = load64(&b);
+    var c = _sng_sis_check(s, i, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.s = s;
+    out.i = i;
+    return SNG_ERR_NONE;
+}
+
+# ── HatfieldConfig ─────────────────────────────────────────────────────────────────────
+
+# `HatfieldConfig::new(mimicry_rate, feedback_strength)`: fills *out. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_COMPUTATION_ERROR for a mimicry rate, then a feedback strength, that is negative or not finite; or a null out.
+#must_use
+fn sng_hatfield_config_new(out: *SngHatfieldConfig, mimicry_rate: f64, feedback_strength: f64,
+  err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_hatfield_config_new needs a config"); }
+    var c = _sng_hc_check(mimicry_rate, feedback_strength, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.mimicry_rate = mimicry_rate;
+    out.feedback_strength = feedback_strength;
+    return SNG_ERR_NONE;
+}
+
+# `HatfieldConfig::validate()`: the constructor's checks on a config whose fields may have been edited. SNG_ERR_NONE,
+# or SNG_ERR_COMPUTATION_ERROR with the first failure's message (a null config included).
+#must_use
+fn sng_hatfield_config_validate(cfg: *SngHatfieldConfig, err: *SngError = 0): i64 {
+    if (cfg == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_hatfield_config_validate needs a config");
+    }
+    return _sng_hc_check(cfg.mimicry_rate, cfg.feedback_strength, err);
+}
+
+# Appends `{"mimicry_rate":0.5,"feedback_strength":0.3}`, serde's derive (as it stands, `null` for a value that is not
+# finite). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null config or builder.
+#must_use
+fn sng_hatfield_config_to_json(cfg: *SngHatfieldConfig, sb, err: *SngError = 0): i64 {
+    if (cfg == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_hatfield_config_to_json needs a config and a builder");
+    }
+    var e = _sng_ct_w_pair(sb, "mimicry_rate", cfg.mimicry_rate, "feedback_strength", cfg.feedback_strength);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a HatfieldConfig document, text[0, n), into *out as 1.1.0's validating `Deserialize` does: serde's derive reads
+# `{"mimicry_rate": …, "feedback_strength": …}` (or the sequence form), then `HatfieldConfig::new` checks it, then only
+# whitespace may follow. The codes as `sng_emotional_state_from_json`'s.
+#must_use
+fn sng_hatfield_config_from_json(text, n, out: *SngHatfieldConfig, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_hatfield_config_from_json needs a config and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var a[8];
+    var b[8];
+    var e = _sng_ct_r_pair(text, end, "mimicry_rate", "feedback_strength", &a, &b);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var rate: f64 = load64(&a);
+    var strength: f64 = load64(&b);
+    var c = _sng_hc_check(rate, strength, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.mimicry_rate = rate;
+    out.feedback_strength = strength;
+    return SNG_ERR_NONE;
+}
+
+# ── the steps ──────────────────────────────────────────────────────────────────────────
+
+# 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive).
+#must_use
+fn _sng_ct_overlap(a, an, b, bn): i64 {
+    if (an <= 0 || bn <= 0) { return 0; }
+    if (a < b + bn && b < a + an) { return 1; }
+    return 0;
+}
+
+# `hatfield_contagion_step(states, adjacency, config, dt)`: for each agent i, with its neighbours' Σw and Σw·v_j in one
+# pass, `mimicry = susceptibility · mimicry_rate · (Σw·v_j − v_i·Σw)`, `feedback = feedback_strength · (expressed −
+# v_i)` (expressed the weighted neighbour mean, or v_i when Σw ≤ 0), and `v_i' = clamp(v_i + dt · (mimicry +
+# feedback), 0, 1)`, the susceptibility kept; 1.1.0's operation order throughout. The n states at states go into the
+# caller's buffer out of cap SngEmotionalStates. Ok(n), or Err, in 1.1.0's order after a malformed slice (a null
+# adjacency or config too):
+# - ComputationError: dt not positive and finite; the config's check; `states length {} != adjacency length {}`;
+#   each state's check in turn;
+# - SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n) or ComputationError for an out overlapping the states, before
+#   anything is written;
+# - then agent by agent, its earlier agents written: InvalidNetwork `neighbor index {} out of bounds for {} agents`,
+#   ComputationError `adjacency weight of agent[{i}] must be finite`, then `valence is not finite (overflow)`.
+#must_use
+fn sng_hatfield_contagion_step(states, n, adjacency: *SngAdjacency, config: *SngHatfieldConfig, dt: f64, out, cap,
+  err: *SngError = 0): Result {
+    if (adjacency == 0 || config == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+            "sng_hatfield_contagion_step needs an adjacency and a config"));
+    }
+    var c = _sng_validate_slice(states, n, "states.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var rate: f64 = config.mimicry_rate;
+    var strength: f64 = config.feedback_strength;
+    if (!(dt > 0.0 && dt < _SNG_F64_INF)) {
+        return Err(_sng_validate_positive(dt, "dt", err));
+    }
+    c = _sng_hc_check(rate, strength, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n != adjacency.n) {
+        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "states length {} != adjacency length {}", n,
+            adjacency.n));
+    }
+    var sp = states;
+    var s_end = states + n * 16;
+    while (sp < s_end) {
+        var v: f64 = load64(sp);
+        var su: f64 = load64(sp + 8);
+        if (!(v >= 0.0 && v <= 1.0 && su >= 0.0 && su <= 1.0)) {
+            return Err(_sng_es_check(v, su, err));
+        }
+        sp = sp + 16;
+    }
+    if (n == 0) { return Ok(0); }
+    if (out == 0 || cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    if (_sng_ct_overlap(out, n * 16, states, n * 16) == 1) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+            "sng_hatfield_contagion_step's out overlaps its states"));
+    }
+    var rec = adjacency.table;
+    var i = 0;
+    while (i < n) {
+        var valence: f64 = load64(states + i * 16);
+        var sus: f64 = load64(states + i * 16 + 8);
+        var weight_sum: f64 = 0.0;
+        var weighted: f64 = 0.0;
+        var q = load64(rec);
+        var q_end = q + load64(rec + 8) * 16;
+        while (q < q_end) {
+            var j = load64(q);
+            if (j < 0 || j >= n) {
+                return Err(_sng_fail_ufmt(err, SNG_ERR_INVALID_NETWORK, "neighbor index {} out of bounds for {} agents",
+                    j, n));
+            }
+            var w: f64 = load64(q + 8);
+            if (!(w - w == 0.0)) { return Err(_sng_validate_finite_at(w, "adjacency weight of agent", i, err)); }
+            weight_sum = weight_sum + w;
+            var nv: f64 = load64(states + j * 16);
+            var wv: f64 = w * nv;
+            weighted = weighted + wv;
+            q = q + 16;
+        }
+        var vs: f64 = valence * weight_sum;
+        var influence: f64 = weighted - vs;
+        var sr: f64 = sus * rate;
+        var mimicry: f64 = sr * influence;
+        var expressed: f64 = valence;
+        if (weight_sum > 0.0) { expressed = weighted / weight_sum; }
+        var gap: f64 = expressed - valence;
+        var feedback: f64 = strength * gap;
+        var dv: f64 = mimicry + feedback;
+        var step: f64 = dt * dv;
+        var moved: f64 = valence + step;
+        if (!(moved - moved == 0.0)) { return Err(_sng_finite_result(moved, "valence", err)); }
+        var clamped: f64 = _sng_clamp(moved, 0.0, 1.0);
+        store64(out + i * 16, load64(&clamped));
+        store64(out + i * 16 + 8, load64(&sus));
+        rec = rec + 24;
+        i = i + 1;
+    }
+    return Ok(n);
+}
+
+# `sis_step(s, i, beta, gamma, dt)`: one explicit Euler step of dS = −βSI + γI, dI = βSI − γI, each compartment clamped
+# at zero (`.max(0.0)`), then renormalised so S + I = 1 (S = 1, I = 0 when both are 0); 1.1.0's operation order. Fills
+# *out and returns SNG_ERR_NONE, or the first failure in 1.1.0's order: s, i non-negative; beta, gamma, dt positive;
+# then S, I finite (`… is not finite (overflow)`). out is written only on success; a null out is
+# SNG_ERR_COMPUTATION_ERROR, checked first.
+#must_use
+fn sng_sis_step(s: f64, i: f64, beta: f64, gamma: f64, dt: f64, out: *SngSisState, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_sis_step needs a state"); }
+    if (!(s >= 0.0 && s < _SNG_F64_INF && i >= 0.0 && i < _SNG_F64_INF && beta > 0.0 && beta < _SNG_F64_INF &&
+        gamma > 0.0 && gamma < _SNG_F64_INF && dt > 0.0 && dt < _SNG_F64_INF)) {
+        var c = _sng_validate_non_negative(s, "s", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(i, "i", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(beta, "beta", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(dt, "dt", err); }
+        if (c != SNG_ERR_NONE) { return c; }
+    }
+    var nb: f64 = -beta;
+    var nbs: f64 = nb * s;
+    var nbsi: f64 = nbs * i;
+    var gi: f64 = gamma * i;
+    var ds: f64 = nbsi + gi;
+    var bs: f64 = beta * s;
+    var bsi: f64 = bs * i;
+    var di: f64 = bsi - gi;
+    var dsdt: f64 = ds * dt;
+    var s1: f64 = s + dsdt;
+    if (!(s1 - s1 == 0.0)) { return _sng_finite_result(s1, "s", err); }
+    var didt: f64 = di * dt;
+    var i1: f64 = i + didt;
+    if (!(i1 - i1 == 0.0)) { return _sng_finite_result(i1, "i", err); }
+    var ns: f64 = _sng_max(s1, 0.0);
+    var ni: f64 = _sng_max(i1, 0.0);
+    var total: f64 = ns + ni;
+    if (total > 0.0) {
+        var rs: f64 = ns / total;
+        var ri: f64 = ni / total;
+        out.s = rs;
+        out.i = ri;
+    } else {
+        out.s = 1.0;
+        out.i = 0.0;
+    }
+    return SNG_ERR_NONE;
+}
+
+# `sis_endemic_equilibrium(beta, gamma)`: I* = 1 − γ/β when β > γ, else 0. Ok(its bits), or Err(ComputationError) for a
+# beta, then a gamma, that is not positive and finite.
+#must_use
+fn sng_sis_endemic_equilibrium(beta: f64, gamma: f64, err: *SngError = 0): Result {
+    if (!(beta > 0.0 && beta < _SNG_F64_INF && gamma > 0.0 && gamma < _SNG_F64_INF)) {
+        var c = _sng_validate_positive(beta, "beta", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(gamma, "gamma", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var r: f64 = 0.0;
+    if (beta > gamma) {
+        var q: f64 = gamma / beta;
+        r = 1.0 - q;
+    }
+    return Ok(load64(&r));
+}
+
+# `mood_propagation(moods, adjacency, decay, dt)`: for each agent i, `m_i' = clamp(m_i + dt · Σ w·(m_j − m_i) − dt ·
+# decay · (m_i − 0.5), 0, 1)`, the sum from +0 over its neighbours in order; 1.1.0's operation order. The n moods at
+# moods (f64s) go into the caller's buffer out of cap f64s. Ok(n), or Err, in 1.1.0's order after a malformed slice (a
+# null adjacency too):
+# - ComputationError: decay not non-negative and finite; dt not positive and finite; `moods length {} != adjacency
+#   length {}`; the first mood that is not finite (`moods[{i}]`);
+# - SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n) or ComputationError for an out overlapping the moods, before
+#   anything is written;
+# - then agent by agent, its earlier agents written: InvalidNetwork `neighbor index {} out of bounds for {} agents`,
+#   ComputationError `adjacency weight of agent[{i}] must be finite`, then `mood is not finite (overflow)`.
+#must_use
+fn sng_mood_propagation(moods, n, adjacency: *SngAdjacency, decay: f64, dt: f64, out, cap, err: *SngError = 0): Result {
+    if (adjacency == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation needs an adjacency"));
+    }
+    var c = _sng_validate_slice(moods, n, "moods.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(decay >= 0.0 && decay < _SNG_F64_INF && dt > 0.0 && dt < _SNG_F64_INF)) {
+        c = _sng_validate_non_negative(decay, "decay", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_positive(dt, "dt", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    if (n != adjacency.n) {
+        return Err(_sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "moods length {} != adjacency length {}", n,
+            adjacency.n));
+    }
+    var k = 0;
+    while (k < n) {
+        var m: f64 = load64(moods + k * 8);
+        if (!(m - m == 0.0)) { return Err(_sng_validate_finite_at(m, "moods", k, err)); }
+        k = k + 1;
+    }
+    if (n == 0) { return Ok(0); }
+    if (out == 0 || cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    if (_sng_ct_overlap(out, n * 8, moods, n * 8) == 1) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation's out overlaps its moods"));
+    }
+    var rec = adjacency.table;
+    var i = 0;
+    while (i < n) {
+        var mood: f64 = load64(moods + i * 8);
+        var diffusion: f64 = 0.0;
+        var q = load64(rec);
+        var q_end = q + load64(rec + 8) * 16;
+        while (q < q_end) {
+            var j = load64(q);
+            if (j < 0 || j >= n) {
+                return Err(_sng_fail_ufmt(err, SNG_ERR_INVALID_NETWORK, "neighbor index {} out of bounds for {} agents",
+                    j, n));
+            }
+            var w: f64 = load64(q + 8);
+            if (!(w - w == 0.0)) { return Err(_sng_validate_finite_at(w, "adjacency weight of agent", i, err)); }
+            var other: f64 = load64(moods + j * 8);
+            var d: f64 = other - mood;
+            var wd: f64 = w * d;
+            diffusion = diffusion + wd;
+            q = q + 16;
+        }
+        var centred: f64 = mood - 0.5;
+        var decay_term: f64 = decay * centred;
+        var pull: f64 = dt * diffusion;
+        var drift: f64 = dt * decay_term;
+        var up: f64 = mood + pull;
+        var moved: f64 = up - drift;
+        if (!(moved - moved == 0.0)) { return Err(_sng_finite_result(moved, "mood", err)); }
+        var clamped: f64 = _sng_clamp(moved, 0.0, 1.0);
+        store64(out + i * 8, load64(&clamped));
+        rec = rec + 24;
+        i = i + 1;
+    }
+    return Ok(n);
+}
+
+# `emotional_convergence(states, epsilon)`: Ok(1) when every valence is within epsilon of the mean valence (strictly:
+# `|v − mean| < epsilon`), the mean the valences summed in order from −0 over n; Ok(1) for at most one state; else
+# Ok(0). The states are not checked, as in 1.1.0: a NaN valence makes it Ok(0). Err(ComputationError) for a malformed
+# slice, then an epsilon that is not positive and finite.
+#must_use
+fn sng_emotional_convergence(states, n, epsilon: f64, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(states, n, "states.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (!(epsilon > 0.0 && epsilon < _SNG_F64_INF)) { return Err(_sng_validate_positive(epsilon, "epsilon", err)); }
+    if (n <= 1) { return Ok(1); }
+    var sum: f64 = -0.0;
+    var p = states;
+    var p_end = states + n * 16;
+    while (p < p_end) {
+        var v: f64 = load64(p);
+        sum = sum + v;
+        p = p + 16;
+    }
+    var nf: f64 = f64_from(n);
+    var mean: f64 = sum / nf;
+    p = states;
+    while (p < p_end) {
+        var x: f64 = load64(p);
+        var d: f64 = x - mean;
+        var ad: f64 = f64_abs(d);
+        if (!(ad < epsilon)) { return Ok(0); }
+        p = p + 16;
+    }
+    return Ok(1);
+}

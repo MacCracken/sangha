@@ -292,3 +292,16 @@ documents:
 
 `ReputationScore` is a plain derive (11 documents). Three validating types remain, all in M6: `EmotionalState`,
 `SisState` and `HatfieldConfig`.
+
+## Amendment, 2026-12-03 (M6 part 1): the last three validating structs
+
+`EmotionalState`, `SisState` and `HatfieldConfig` each read 1.1.0's private two-f64 `Raw` by serde's derive and pass
+it to `new`, under M3a's rule: the leading value's end, then the prefix read and checked, then the trailing text. They
+share one reader (`_sng_ct_r_pair`) and one writer (`_sng_ct_w_pair`). The `contagion` corpus reads 14, 13 and 11
+documents:
+- the sequence forms;
+- each check's refusal, with and without a malformed tail, and a valid document with a tail;
+- −0 and subnormal fields, a field past f64's range, null fields;
+- missing fields, unknown members and the wrong arity.
+
+The ten validating types of 1.1.0 are now all ported.

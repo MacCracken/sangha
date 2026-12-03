@@ -16,3 +16,4 @@ collective
 coordination
 coalition
 trust
+contagion

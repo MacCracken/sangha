@@ -96,6 +96,16 @@ decision rather than a bug fix:
   305 outputs correctly rounded. Each relation rounds twice (value · t, then · decay), so a walk of k relations
   carries 2k roundings. Candidate: none needed. Multiplying by the decay once per walk length, or carrying the
   product exactly, would round once.
+- The accuracy report (M6 part 1) finds four things in contagion.rs:
+  - `contagion::hatfield_contagion_step` with subnormal weights: w · v_j underflows, so 0.8 · 5·10⁻³²⁴ rounds to
+    5·10⁻³²⁴ and the expressed mean Σw·v_j / Σw comes out 1.0 instead of 0.8 (3.6·10¹⁴ ulp on the agent's new
+    valence). Other weights stay within 3.5 ulp. Candidate: scale the weights by the largest |w|, a power of two, before
+    summing.
+  - `contagion::sis_endemic_equilibrium` is up to 6.7 ulp off: 1 − γ/β cancels as β nears γ. Candidate: (β − γ)/β,
+    whose subtraction is exact when γ ≥ β/2 (Sterbenz), one rounding.
+  - `contagion::mood_propagation` is up to 17 ulp off: m + dt·Σ w(m_j − m) − dt·decay·(m − ½) cancels. Candidate:
+    exact accumulation, as for `mean`.
+  - `contagion::sis_step` is up to 5.6 ulp off: the flow βSI − γI cancels (0.42 − 1.05), as `sir_step`'s does.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).
