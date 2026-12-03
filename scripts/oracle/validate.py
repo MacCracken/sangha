@@ -1453,7 +1453,143 @@ def vn_from_json(raw):
     return vn_write(nc, lists)
 
 
+# ── network's generators (M3b), modelled separately from gen.py ──
+
+class VnLcg:
+    """The Lcg as a stream: each draw advances the state; a uniform from its top 53 bits, an index from its top 31."""
+
+    def __init__(self, seed):
+        self.state = seed % TWO64
+
+    def step(self):
+        self.state = (A_MUL * self.state + C_INC) % TWO64
+        return self.state
+
+    def unit(self):
+        return (self.step() >> 11) * 2.0 ** -53
+
+    def below(self, n):
+        return (self.step() >> 33) % n
+
+
+def vn_msg(text):
+    """An InvalidNetwork literal of network.rs, which must be in the source."""
+    vo_text("network", text)
+    raise VFail(["E:InvalidNetwork", s_tok(text)])
+
+
+def vn_alloc(count):
+    raise VFail(["E:ComputationError", s_tok(fill(ERR_FORMS["alloc"], len=str(count)))])
+
+
+def vn_lists(n):
+    """try_new(n): n · 24 bytes; the rows' sizes either fit easily or overflow isize (or come within 2^62 of it)."""
+    if 24 * n >= 2 ** 62:
+        vn_alloc(n)
+    return [[] for _ in range(n)]
+
+
+def vn_link(lists, a, b):
+    lists[a].append((b, 1.0))
+    if a != b:
+        lists[b].append((a, 1.0))
+
+
+def vn_ws(n, k, beta, seed):
+    if n < 4:
+        vn_msg("need at least 4 nodes")
+    if k & 1 or not k:
+        vn_msg("k must be even and > 0")
+    if not k < n:
+        vn_msg("k must be less than n")
+    vp_check(beta, "beta", "validate_unit")
+    lists = vn_lists(n)
+    for i in range(n):
+        for step in range(1, k // 2 + 1):
+            vn_link(lists, i, (i + step) % n)
+    if beta > 0:
+        rng = VnLcg(seed)
+        for step in range(1, k // 2 + 1):
+            for i in range(n):
+                u = rng.unit()
+                if not u < beta or len(lists[i]) + 1 >= n:
+                    continue
+                gone = (i + step) % n
+                mine = {nb for nb, _ in lists[i]}
+                pick = rng.below(n)
+                while pick == i or pick in mine:
+                    pick = rng.below(n)
+                lists[i] = [(nb, w) for nb, w in lists[i] if nb != gone]
+                lists[gone] = [(nb, w) for nb, w in lists[gone] if nb != i]
+                vn_link(lists, i, pick)
+    return lists
+
+
+def vn_ba(n, m, seed):
+    if n < 2:
+        vn_msg("need at least 2 nodes")
+    if m == 0:
+        vn_msg("m must be >= 1")
+    if m >= n:
+        vn_msg("m must be less than n")
+    lists = vn_lists(n)
+    rng = VnLcg(seed)
+    for a in range(m):
+        for b in range(a + 1, m):
+            vn_link(lists, a, b)
+    if 2 * m * n >= TWO64:
+        vn_alloc(TWO64 - 1)
+    if 16 * m * n >= 2 ** 63:
+        vn_alloc(2 * m * n)
+    ends = []
+    for a in range(m):
+        ends += [a] * len(lists[a])
+    for node in range(m, n):
+        chosen = [0] if not ends else []
+        while len(chosen) < m:
+            pick = ends[rng.below(len(ends))]
+            if pick not in chosen:
+                chosen.append(pick)
+        for pick in chosen:
+            vn_link(lists, node, pick)
+            ends.append(node)
+            ends.append(pick)
+    return lists
+
+
+def vn_print(lists):
+    h = 0x14650FB0739D0383                           # 1469598103934665603: a digit short of FNV's offset basis
+    for i, lst in enumerate(lists):
+        for j, _ in lst:
+            h = ((h ^ ((i << 32) % TWO64 | j)) * 0x100000001B3) % TWO64
+    return h
+
+
+def generator_model(fn, ins):
+    """The generators' rows: the network, or its edge count and fingerprint, or the refusal."""
+    base = fn[len("fingerprint("):-1] if fn.startswith("fingerprint(") else fn
+    if base not in ("watts_strogatz", "watts_strogatz_with_seed", "barabasi_albert", "barabasi_albert_with_seed"):
+        return None
+    one("network", r"pub fn watts_strogatz\(n: usize, k: usize, beta: f64\) -> Result<SocialNetwork> \{ "
+                   r"watts_strogatz_with_seed\(n, k, beta, (42)\) \}")
+    try:
+        if base.startswith("watts"):
+            seed = tok_i(ins[3]) % TWO64 if base.endswith("_seed") else 42
+            lists = vn_ws(tok_i(ins[0]) % TWO64, tok_i(ins[1]) % TWO64, tok_f(ins[2]), seed)
+        else:
+            seed = tok_i(ins[2]) % TWO64 if base.endswith("_seed") else 42
+            lists = vn_ba(tok_i(ins[0]) % TWO64, tok_i(ins[1]) % TWO64, seed)
+    except VFail as f:
+        return f.toks
+    if fn.startswith("fingerprint("):
+        return [f"i:{vn_edges(lists)}", f"i:{as_i64(vn_print(lists))}"]
+    return vn_write(len(lists), lists)
+
+
 def network_model(fn, ins):
+    gens = generator_model(fn, ins)
+    if gens is not None:
+        return gens
     try:
         if fn == "SocialNetwork::new":
             n = tok_i(ins[0])

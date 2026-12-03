@@ -252,9 +252,11 @@ fn _sng_lcg_next_u64(r: *SngLcg): i64 {
     return s;
 }
 
-# `Lcg::next_f64`: a uniform f64 in [0, 1) from the top 53 bits, (s >> 11) · 2⁻⁵³, which is exact.
+# `Lcg::next_f64`: a uniform f64 in [0, 1) from the top 53 bits, (s >> 11) · 2⁻⁵³, which is exact. The step is
+# `next_u64`'s, written out (the generators draw once per node and lap).
 fn _sng_lcg_next_f64(r: *SngLcg): f64 {
-    var w = _sng_lcg_next_u64(r);
+    var w = r.state * _SNG_LCG_MULTIPLIER + _SNG_LCG_INCREMENT;
+    r.state = w;
     var m: f64 = f64_from(w >> 11);
     var scale: f64 = _SNG_NEXT_F64_SCALE;
     var u: f64 = m * scale;
@@ -265,7 +267,8 @@ fn _sng_lcg_next_f64(r: *SngLcg): f64 {
 # networks are 1.0's. n > 0, as every 1.1.0 caller guarantees (Rust panics on 0); n ≤ 0 gives 0 rather than SIGFPE,
 # and still advances the state.
 fn _sng_lcg_next_index(r: *SngLcg, n): i64 {
-    var w = _sng_lcg_next_u64(r);
+    var w = r.state * _SNG_LCG_MULTIPLIER + _SNG_LCG_INCREMENT;
+    r.state = w;
     if (n <= 0) { return 0; }
     return (w >> 33) % n;
 }

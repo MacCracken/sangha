@@ -1,5 +1,6 @@
-# network.cyr — sangha 1.1.0's src/network.rs (M3a): the `SocialNetwork` type, its methods and its validating JSON
-# reader, `density` and `degree_distribution`. M3b adds the seeded generators, M3c clustering, paths and betweenness.
+# network.cyr — sangha 1.1.0's src/network.rs: the `SocialNetwork` type, its methods and its validating JSON reader,
+# `density` and `degree_distribution` (M3a), and the seeded generators Watts-Strogatz and Barabási-Albert (M3b). M3c
+# adds clustering, paths and betweenness.
 #
 # `SocialNetwork { node_count, edges }` is `SngSocialNetwork { node_count; edges: SngAdjacency }`: 24 bytes in the
 # caller's storage, its lists owned by the counted allocator (ADR-005 row 4, ADR-008). `sng_network_new(&net, n)`
@@ -387,4 +388,231 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
         k = k + 1;
     }
     return SNG_ERR_NONE;
+}
+
+# ── the seeded generators (M3b) ──────────────────────────────────────────────────────────
+# Watts-Strogatz and Barabási-Albert, transcribed in 1.1.0's order of draws (P10, P11): the same seed gives the same
+# networks, list by list and entry by entry, on every target. Their randomness is src/math.cyr's `SngLcg`; the
+# unseeded forms use _SNG_DEFAULT_SEED (42). Their sizes are usizes (`_sng_uge`). On any failure out is the empty
+# network.
+
+# `SocialNetwork::try_new(n)`: n empty lists, or 1.1.0's ComputationError `cannot allocate {n} elements` when the
+# table can't be had (`try_filled_vec`: a capacity overflow or a refused allocation), n printed as a usize.
+#must_use
+fn _sng_net_try_new(out: *SngSocialNetwork, n, err: *SngError = 0): i64 {
+    out.node_count = 0;
+    out.edges.n = 0;
+    out.edges.table = 0;
+    if (n < 0 || _sng_adj_new(_sng_net_adj(out), n) != SNG_ERR_NONE) { return _sng_allocation_failed(n, err); }
+    out.node_count = n;
+    return SNG_ERR_NONE;
+}
+
+# `watts_strogatz_with_seed(n, k, beta, seed)`: Watts and Strogatz's small world. A ring lattice of n nodes, each
+# linked to its k nearest (k/2 on each side, node by node: (i, i + j mod n) for j = 1 … k/2), then lap by lap (j outer,
+# i inner) the edge from i to its j-th clockwise neighbour is rewired with probability beta: a draw u, and when
+# u < beta and i is not yet linked to every other node, a uniform candidate redrawn until it is neither i nor one of
+# i's neighbours replaces the old endpoint. Every weight is 1.0. SNG_ERR_NONE with out filled (drop it), or:
+# InvalidNetwork for n < 4 (`need at least 4 nodes`), an odd or zero k (`k must be even and > 0`) or k ≥ n (`k must be
+# less than n`); ComputationError for beta outside [0, 1] or not finite (`beta must be in [0, 1], got 1.1`), or for the
+# n lists that can't be had (`cannot allocate {n} elements`); SNG_ERR_OUT_OF_MEMORY when a list can't grow (Rust
+# aborts); SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_watts_strogatz_with_seed(out: *SngSocialNetwork, n, k, beta: f64, seed, err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_watts_strogatz_with_seed needs a network");
+    }
+    out.node_count = 0;
+    out.edges.n = 0;
+    out.edges.table = 0;
+    if (n >= 0 && n < 4) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "need at least 4 nodes"); }
+    if ((k & 1) != 0 || k == 0) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "k must be even and > 0"); }
+    if (_sng_uge(k, n) == 1) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "k must be less than n"); }
+    if (!(beta >= 0.0 && beta <= 1.0)) {
+        var c = _sng_validate_unit(beta, "beta", err);
+        if (c != SNG_ERR_NONE) { return c; }
+    }
+    var e = _sng_net_try_new(out, n, err);
+    if (e != SNG_ERR_NONE) { return e; }
+    var adj = _sng_net_adj(out);
+    var half = k >> 1;
+    # Each lattice list ends with k entries: one block each, where growing from empty took three (M3b's review: the
+    # benchmark's network 497 → 355 µs). A capacity is never observable.
+    var i = 0;
+    while (i < n) {
+        e = _sng_adj_reserve(adj, i, k);
+        if (e != SNG_ERR_NONE) {
+            sng_network_drop(out);
+            return _sng_fail_plain(err, e);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        var j = 1;
+        while (j <= half) {
+            e = _sng_adj_push_pair(adj, i, (i + j) % n, 1.0);
+            if (e != SNG_ERR_NONE) {
+                sng_network_drop(out);
+                return _sng_fail_plain(err, e);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if (beta > 0.0) {
+        var rng: SngLcg;
+        _sng_lcg_new(&rng, seed);
+        var lap = 1;
+        while (lap <= half) {
+            var node = 0;
+            while (node < n) {
+                var u: f64 = _sng_lcg_next_f64(&rng);
+                # Lattice edges are distinct and only `node` rewires its own clockwise edges, so (node, old) is there;
+                # a node linked to every other one keeps its edge.
+                if (u < beta && _sng_adj_len(adj, node) < n - 1) {
+                    var old = (node + lap) % n;
+                    var cand = _sng_lcg_next_index(&rng, n);
+                    while (cand == node || _sng_adj_find(adj, node, cand) >= 0) { cand = _sng_lcg_next_index(&rng, n); }
+                    _sng_adj_remove_all(adj, node, old);
+                    _sng_adj_remove_all(adj, old, node);
+                    e = _sng_adj_push_pair(adj, node, cand, 1.0);
+                    if (e != SNG_ERR_NONE) {
+                        sng_network_drop(out);
+                        return _sng_fail_plain(err, e);
+                    }
+                }
+                node = node + 1;
+            }
+            lap = lap + 1;
+        }
+    }
+    return SNG_ERR_NONE;
+}
+
+# `watts_strogatz(n, k, beta)`: `sng_watts_strogatz_with_seed` with the default seed, 42.
+#must_use
+fn sng_watts_strogatz(out: *SngSocialNetwork, n, k, beta: f64, err: *SngError = 0): i64 {
+    return sng_watts_strogatz_with_seed(out, n, k, beta, _SNG_DEFAULT_SEED, err);
+}
+
+# `barabasi_albert_with_seed(n, m, seed)`: Barabási and Albert's preferential attachment. A clique of the first m nodes
+# (for m = 1, one node alone), then each newcomer n' = m … n − 1 links to m distinct earlier nodes drawn in proportion
+# to degree: from the stub list, which holds each node once per edge end, a uniform index redrawn until the m targets
+# are distinct, in the order drawn. While the list is empty (m = 1's first newcomer) the target is node 0, so m = 1
+# gives a tree. Every weight is 1.0. SNG_ERR_NONE with out filled (drop it), or: InvalidNetwork for n < 2 (`need at
+# least 2 nodes`), m = 0 (`m must be >= 1`) or m ≥ n (`m must be less than n`); ComputationError when the n lists or
+# the 2·m·n stubs can't be had (`cannot allocate {len} elements`, usize::MAX when 2·m·n overflows);
+# SNG_ERR_OUT_OF_MEMORY when the targets or a list can't be had (Rust aborts); SNG_ERR_COMPUTATION_ERROR for a null
+# out. The stubs and the targets are scratch from the pool, given back on every path.
+#must_use
+fn sng_barabasi_albert_with_seed(out: *SngSocialNetwork, n, m, seed, err: *SngError = 0): i64 {
+    if (out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_barabasi_albert_with_seed needs a network");
+    }
+    out.node_count = 0;
+    out.edges.n = 0;
+    out.edges.table = 0;
+    if (n >= 0 && n < 2) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "need at least 2 nodes"); }
+    if (m == 0) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "m must be >= 1"); }
+    if (_sng_uge(m, n) == 1) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "m must be less than n"); }
+    var e = _sng_net_try_new(out, n, err);
+    if (e != SNG_ERR_NONE) { return e; }
+    var adj = _sng_net_adj(out);
+    var rng: SngLcg;
+    _sng_lcg_new(&rng, seed);
+    var i = 0;
+    while (i < m) {
+        var j = i + 1;
+        while (j < m) {
+            e = _sng_adj_push_pair(adj, i, j, 1.0);
+            if (e != SNG_ERR_NONE) {
+                sng_network_drop(out);
+                return _sng_fail_plain(err, e);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    # `m.checked_mul(2).and_then(|two_m| two_m.checked_mul(n))`, as usizes (m < n < 2⁶³ here, so 2·m doesn't wrap):
+    # past 2⁶⁴ − 1 it is usize::MAX's message; otherwise the stubs' `try_reserve_exact`, whose failure names the count.
+    var two_m = m * 2;
+    if (mulh64(two_m, n) != 0) {
+        sng_network_drop(out);
+        return _sng_allocation_failed(0 - 1, err);
+    }
+    var stub_count = two_m * n;
+    var stubs = 0;
+    var sslot = 0 - 1;
+    var bytes = _sng_sz_mul(stub_count, 8);
+    if (bytes > 0) { stubs, sslot = _sng_scratch_take(bytes); }
+    if (stubs == 0) {
+        sng_network_drop(out);
+        return _sng_allocation_failed(stub_count, err);
+    }
+    var targets, tslot = _sng_scratch_take(_sng_sz_mul(m, 8));
+    if (targets == 0) {
+        _sng_scratch_give(stubs, sslot);
+        sng_network_drop(out);
+        return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY);
+    }
+    var ns = 0;
+    i = 0;
+    while (i < m) {
+        var d = _sng_adj_len(adj, i);
+        while (d > 0) {
+            store64(stubs + ns * 8, i);
+            ns = ns + 1;
+            d = d - 1;
+        }
+        i = i + 1;
+    }
+    var fresh = m;
+    while (fresh < n && e == SNG_ERR_NONE) {
+        var t = 0;
+        if (ns == 0) {
+            store64(targets, 0);
+            t = 1;
+        } else {
+            # The stubs always hold at least m distinct nodes, so this ends.
+            while (t < m) {
+                var target = load64(stubs + _sng_lcg_next_index(&rng, ns) * 8);
+                var seen = 0;
+                var q = 0;
+                while (q < t && seen == 0) {
+                    if (load64(targets + q * 8) == target) { seen = 1; }
+                    q = q + 1;
+                }
+                if (seen == 0) {
+                    store64(targets + t * 8, target);
+                    t = t + 1;
+                }
+            }
+        }
+        var x = 0;
+        while (x < t && e == SNG_ERR_NONE) {
+            var to = load64(targets + x * 8);
+            e = _sng_adj_push_pair(adj, fresh, to, 1.0);
+            if (e == SNG_ERR_NONE) {
+                store64(stubs + ns * 8, fresh);
+                store64(stubs + ns * 8 + 8, to);
+                ns = ns + 2;
+            }
+            x = x + 1;
+        }
+        fresh = fresh + 1;
+    }
+    _sng_scratch_give(targets, tslot);
+    _sng_scratch_give(stubs, sslot);
+    if (e != SNG_ERR_NONE) {
+        sng_network_drop(out);
+        return _sng_fail_plain(err, e);
+    }
+    return SNG_ERR_NONE;
+}
+
+# `barabasi_albert(n, m)`: `sng_barabasi_albert_with_seed` with the default seed, 42.
+#must_use
+fn sng_barabasi_albert(out: *SngSocialNetwork, n, m, err: *SngError = 0): i64 {
+    return sng_barabasi_albert_with_seed(out, n, m, _SNG_DEFAULT_SEED, err);
 }

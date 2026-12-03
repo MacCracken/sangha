@@ -1299,3 +1299,77 @@ paths, wait for M3b and M3c.
 
 The first run failed only the audit's documentation check: inserting the network benchmarks had parted
 `tests/sangha.bcyr`'s `main` from its comment. The rerun after the fix is the one recorded.
+
+## 20. M3b: network's seeded generators (2026-12-03)
+
+**The generators.** `sng_watts_strogatz_with_seed` and `sng_barabasi_albert_with_seed` transcribe 1.1.0's draw
+order (P10, P11):
+- Watts-Strogatz builds the lattice node by node, then rewires lap by lap, j outer and i inner. Each node takes one
+  `next_f64` per lap whether or not it rewires, skips a saturated node after the draw, and redraws a candidate until
+  it is neither the node nor a neighbour.
+- Barabási-Albert seeds an m-clique and fills the stub list, then gives each newcomer m distinct targets by rejection
+  from the stubs, in the order drawn. While the list is empty, node 0 is the target, so m = 1 grows a tree.
+
+The unseeded forms use the generated `_SNG_DEFAULT_SEED`. Sizes compare as usizes: `n < 4` is `n >= 0 && n < 4`, and
+`k ≥ n` and `m ≥ n` go through `_sng_uge`. `try_new`'s refusal is 1.1.0's `cannot allocate {n} elements`, printed
+unsigned. The stub count is Rust's `checked_mul`: `mulh64` gives the unsigned high word, tested equal on x86_64 and
+aarch64 (−1·2 → 1, (2⁶⁴ − 1)² → 2⁶⁴ − 2).
+
+**The fingerprints.** 1.1.0 records three Barabási-Albert networks from sangha 1.0.0 in a test: (100, 3, 42) with 294
+edges, (50, 2, 7) with 97 and (30, 5, 123) with 135, each with its fingerprint. gen.py reads that table from the test
+text and stops unless its model reproduces it. The port reproduced all three on its first run, before any golden row
+existed. The fingerprint is 1.1.0's test helper, transcribed as written: h ← (h ^ ((i << 32) | j)) · 1099511628211
+from 1469598103934665603, which is not textbook FNV-1a (plan §5).
+
+**Golden rows: 397 more in `network`** (3,349 in all), both models in agreement:
+
+| Function | Rows | Inputs |
+|---|---|---|
+| `watts_strogatz_with_seed` | 283 | 13 lattice shapes to 30 nodes (saturated ones: (5, 4), (7, 6), (8, 6)) at 10 rewiring probabilities (0, −0, 5e-324, 1e-300, 0.05, 0.1, 0.3, 0.5, 1 − 2⁻⁵³, 1), two seeds each from ten (0 … usize::MAX, 2⁶³); 1.1.0's tests' calls; the refusals in their order (n < 4, k zero, odd, ≥ n or ≥ n as usizes, beta's eight bad values, five sizes that can't be allocated) |
+| `watts_strogatz` | 7 | the default seed: the tests' and the density benchmark's calls, and refusals |
+| `barabasi_albert_with_seed` | 65 | 16 shapes from (2, 1) to (60, 1), trees and cliques to (12, 11), three seeds each; the tests' calls; 12 refusals |
+| `barabasi_albert` | 2 | the default seed |
+| `fingerprint(watts_strogatz_with_seed)` | 29 | the edge count and fingerprint: (60, 10) at every probability, the benchmarks' (1000, 10, 0.1, 42) and (100, 4, 0.3, 42), 1.1.0's tests' (1000, 10, 0.3, 42) and (200, 6, 1, 7), three networks of 10⁴ nodes, the near-complete (100, 98, 1, 3) |
+| `fingerprint(barabasi_albert_with_seed)` | 11 | 1.1.0's three recorded networks, (500, 3, 42) for M3c's clustering benchmark, (10⁴, 3, 42), (2000, 10, 7), a 1,000-node tree, seed usize::MAX |
+
+validate.py has its own `Lcg` stream (`VnLcg`), its own generators (a set of each node's neighbours for the candidate
+test, a list of chosen targets) and its own fingerprint. All 397 rows replay ok on four targets. The accuracy report
+checks every generated weight is 1, on the documented number of entries: n·k for Watts-Strogatz, 2·(m(m−1)/2 + (n−m)m)
+for Barabási-Albert. So every generated network has the documented edge count.
+
+**Tests:** network.rs's 19 generator tests are ported, and `tests/network.tcyr` now has 315 assertions. The port's own
+tests cover:
+- the refusals with 1.1.0's messages, and sizes as usizes;
+- the default seed, β = 0's lattice for any seed, and m = 1's tree rooted at node 0;
+- every allocation of a 50-node Watts-Strogatz and Barabási-Albert build refused in turn: out empty, no block kept,
+  the pool free, then the same network granted;
+- a 10³-round soak of both with the bump heap, the arena, the live blocks and the pool unmoved.
+
+**The review.** The generators are mostly allocation and pushes. Measured by interleaved A/Bs pinned to one core,
+under load 5–7, every golden row unchanged:
+
+| Change | Measure |
+|---|---|
+| the counted allocator adds plainly while `_threads_active` is 0 | an allocate-and-free pair 68 → 45 ns; builds −10 % (WS 510 → 465 µs, BA 26.6 → 23.9) |
+| Watts-Strogatz reserves each lattice list's k entries first | 497 → 355 µs |
+| the pair push writes its entries in place | 5,000 pushes into reserved lists 203 → 169 µs |
+| the `Lcg`'s step written out in `next_f64` and `next_index` | 9 → 6–7 ns a draw |
+
+Together they take `watts_strogatz_with_seed(1000, 10, 0.1, 42)` from 493 to 291 µs, against Rust's 112 (2.6×).
+`barabasi_albert_100_3` is 21.4 µs against 6.66 (3.2×), and `density_100`, now on `watts_strogatz(100, 4, 0.3)`,
+826 ns against 225. All were taken at load 7, where M3a's rows ran 10–12 % above their load-3.5 figures.
+
+What remains is mostly allocation:
+- 1,000 allocate-and-free pairs in the Watts-Strogatz benchmark, about 70 µs;
+- about a third of Barabási-Albert's time.
+
+One slab for every list's first block would cut both. It changes the adjacency's ownership rules, so it is left for
+M3's milestone-end review, measured with the M3c functions that walk the lists.
+
+**Surface.** 16 of network.rs's 21 public items are mapped; clustering, the paths and betweenness wait for M3c.
+
+**Gates:** all steps exit 0 in 258 s, at load 5–7:
+- the fifteen test files pass on four targets, with one parity summary line on all four (53,643 ok, 12 accepted);
+- coverage is 69 of 69 public functions;
+- surface parity, the ledgers (166 of 425 Rust tests; 12 upstream rows), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

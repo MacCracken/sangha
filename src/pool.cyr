@@ -55,15 +55,32 @@ var _sng_alloc_live = 0;
 var _sng_alloc_count = 0;
 var _sng_alloc_fail_at = 0 - 1;
 
+# The counters are exact under threads: once the stdlib arms `_threads_active` (thread_create sets it before a child
+# runs), they take atomic adds; before that, plain ones, as the stdlib's own allocators skip their locks (M3b's
+# review: two atomic adds were a third of an allocate-and-free pair, 68 ns against 45, and builds ran 10 % faster
+# without them).
+
 # A freelist block of `bytes` (8-byte aligned), counted while live; 0 when bytes ≤ 0, when the freelist can't serve
 # it, or when this is the allocation the test hook refuses. Never aborts.
 #must_use
 fn _sng_alloc(bytes): i64 {
     if (bytes <= 0) { return 0; }
-    var k = atomic_fetch_add(&_sng_alloc_count, 1);
+    var k = 0;
+    if (_threads_active == 0) {
+        k = _sng_alloc_count;
+        _sng_alloc_count = k + 1;
+    } else {
+        k = atomic_fetch_add(&_sng_alloc_count, 1);
+    }
     if (k == _sng_alloc_fail_at) { return 0; }
     var p = fl_alloc(bytes);
-    if (p != 0) { atomic_fetch_add(&_sng_alloc_live, 1); }
+    if (p != 0) {
+        if (_threads_active == 0) {
+            _sng_alloc_live = _sng_alloc_live + 1;
+        } else {
+            atomic_fetch_add(&_sng_alloc_live, 1);
+        }
+    }
     return p;
 }
 
@@ -71,7 +88,11 @@ fn _sng_alloc(bytes): i64 {
 fn _sng_free(p): i64 {
     if (p == 0) { return 0; }
     fl_free(p);
-    atomic_fetch_add(&_sng_alloc_live, 0 - 1);
+    if (_threads_active == 0) {
+        _sng_alloc_live = _sng_alloc_live - 1;
+    } else {
+        atomic_fetch_add(&_sng_alloc_live, 0 - 1);
+    }
     return 0;
 }
 

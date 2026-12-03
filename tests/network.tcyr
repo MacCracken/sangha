@@ -1,7 +1,8 @@
-# network.tcyr — rust-old/src/network.rs's unit tests for what M3a ports (the type, its methods, its JSON, `density`
-# and `degree_distribution`), each naming the Rust test it carries; the generators' tests port in M3b and the paths'
-# and clustering's in M3c. Then the port's own: a usize's bits (ADR-005 row 5), the shape check, the public adjacency,
-# the reader's order and forms, null pointers, refused allocations and a soak with no heap growth.
+# network.tcyr — rust-old/src/network.rs's unit tests for what M3a and M3b port (the type, its methods, its JSON,
+# `density`, `degree_distribution` and the seeded generators), each naming the Rust test it carries; the paths' and
+# clustering's port in M3c. Then the port's own: a usize's bits (ADR-005 row 5), the shape check, the public adjacency,
+# the reader's order and forms, the generators' refusals and seeds, null pointers, refused allocations and soaks with
+# no heap growth.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -63,6 +64,59 @@ fn tn_complete(out: *SngSocialNetwork, n): i64 {
         i = i + 1;
     }
     return e;
+}
+
+# 1.1.0's test helper `fingerprint`: h ← (h ^ ((i << 32) | j)) · 1099511628211 from 1469598103934665603, over every
+# entry in order (not textbook FNV-1a, though its comment says so; port plan §5).
+fn tn_fingerprint(net: *SngSocialNetwork): i64 {
+    var adj = sng_network_edges(net);
+    var h = 1469598103934665603;
+    var i = 0;
+    while (i < sng_adjacency_nodes(adj)) {
+        var t, len = sng_adjacency_len(adj, i);
+        var k = 0;
+        while (k < len) {
+            var c, j, w = sng_adjacency_entry(adj, i, k);
+            h = (h ^ ((i << 32) | j)) * 1099511628211;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+# 1.1.0's test helper `rewired_edges(net, half_k)`: the edges whose ring distance passes half_k.
+fn tn_rewired(net: *SngSocialNetwork, half_k): i64 {
+    var adj = sng_network_edges(net);
+    var n = net.node_count;
+    var count = 0;
+    var i = 0;
+    while (i < n) {
+        var t, len = sng_adjacency_len(adj, i);
+        var k = 0;
+        while (k < len) {
+            var c, j, w = sng_adjacency_entry(adj, i, k);
+            var d = (j + n - i) % n;
+            var e = n - d;
+            if (d < e) { e = d; }
+            if (e > half_k) { count = count + 1; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return count / 2;
+}
+
+# The largest degree.
+fn tn_max_degree(net: *SngSocialNetwork): i64 {
+    var best = 0;
+    var i = 0;
+    while (i < net.node_count) {
+        var d = tn_degree(net, i);
+        if (d > best) { best = d; }
+        i = i + 1;
+    }
+    return best;
 }
 
 # rust src/network.rs: test_empty_network
@@ -624,6 +678,412 @@ fn test_soak() {
     return 0;
 }
 
+# rust src/network.rs: test_watts_strogatz_regular
+fn test_watts_strogatz_regular() {
+    test_group("watts_strogatz_regular");
+    var net: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz(&net, 20, 4, 0.0), SNG_ERR_NONE, "made");
+    assert_eq(net.node_count, 20, "20 nodes");
+    var all = 1;
+    var i = 0;
+    while (i < 20) {
+        if (tn_degree(&net, i) != 4) { all = 0; }
+        i = i + 1;
+    }
+    assert(all == 1, "every degree 4");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_rewiring_rate_matches_beta
+fn test_watts_strogatz_rewiring_rate_matches_beta() {
+    test_group("watts_strogatz_rewiring_rate_matches_beta");
+    var net: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz_with_seed(&net, 1000, 10, 0.3, 42), SNG_ERR_NONE, "made");
+    var rewired = tn_rewired(&net, 5);
+    assert(rewired >= 1350 && rewired <= 1650, "about β·E = 1500 rewired");
+    assert_eq(sng_network_edge_count(&net), 5000, "the edge count kept");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_full_rewiring
+fn test_watts_strogatz_full_rewiring() {
+    test_group("watts_strogatz_full_rewiring");
+    var net: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz_with_seed(&net, 200, 6, 1.0, 7), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_edge_count(&net), 600, "600 edges");
+    assert(tn_rewired(&net, 3) > 550, "few land back on the lattice");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_invalid_beta
+fn test_watts_strogatz_invalid_beta() {
+    test_group("watts_strogatz_invalid_beta");
+    var net: SngSocialNetwork;
+    assert(sng_watts_strogatz(&net, 20, 4, 0.0 - 0.1) != SNG_ERR_NONE, "-0.1");
+    assert(sng_watts_strogatz(&net, 20, 4, 1.1) != SNG_ERR_NONE, "1.1");
+    assert(sng_watts_strogatz(&net, 20, 4, tn_f(0x7FF8000000000000)) != SNG_ERR_NONE, "NaN");
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_saturated_node_terminates
+fn test_watts_strogatz_saturated_node_terminates() {
+    test_group("watts_strogatz_saturated_node_terminates");
+    var net: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz_with_seed(&net, 5, 4, 1.0, 3), SNG_ERR_NONE, "made, no endless redraw");
+    assert_eq(sng_network_edge_count(&net), 10, "10 edges");
+    var d: f64 = sng_density(&net);
+    assert(tn_near(d, 1.0, 0.000000000001) == 1, "complete");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_with_seed_deterministic
+fn test_watts_strogatz_with_seed_deterministic() {
+    test_group("watts_strogatz_with_seed_deterministic");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz_with_seed(&a, 20, 4, 0.3, 123), SNG_ERR_NONE, "first");
+    assert_eq(sng_watts_strogatz_with_seed(&b, 20, 4, 0.3, 123), SNG_ERR_NONE, "second");
+    assert_eq(sng_network_eq(&a, &b), 1, "equal");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_different_seeds_differ
+fn test_watts_strogatz_different_seeds_differ() {
+    test_group("watts_strogatz_different_seeds_differ");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz_with_seed(&a, 20, 4, 0.5, 1), SNG_ERR_NONE, "seed 1");
+    assert_eq(sng_watts_strogatz_with_seed(&b, 20, 4, 0.5, 999), SNG_ERR_NONE, "seed 999");
+    assert(tn_fingerprint(&a) != tn_fingerprint(&b), "different fingerprints");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_error_too_few_nodes
+fn test_watts_strogatz_error_too_few_nodes() {
+    test_group("watts_strogatz_error_too_few_nodes");
+    var net: SngSocialNetwork;
+    assert(sng_watts_strogatz(&net, 3, 2, 0.0) != SNG_ERR_NONE, "3 nodes");
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_error_odd_k
+fn test_watts_strogatz_error_odd_k() {
+    test_group("watts_strogatz_error_odd_k");
+    var net: SngSocialNetwork;
+    assert(sng_watts_strogatz(&net, 10, 3, 0.0) != SNG_ERR_NONE, "k = 3");
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_error_k_ge_n
+fn test_watts_strogatz_error_k_ge_n() {
+    test_group("watts_strogatz_error_k_ge_n");
+    var net: SngSocialNetwork;
+    assert(sng_watts_strogatz(&net, 6, 6, 0.0) != SNG_ERR_NONE, "k = n");
+    return 0;
+}
+
+# rust src/network.rs: test_watts_strogatz_no_multi_edges
+fn test_watts_strogatz_no_multi_edges() {
+    test_group("watts_strogatz_no_multi_edges");
+    var net: SngSocialNetwork;
+    var simple = 1;
+    var seed = 0;
+    while (seed < 20) {
+        assert_eq(sng_watts_strogatz_with_seed(&net, 10, 4, 1.0, seed), SNG_ERR_NONE, "made");
+        var adj = sng_network_edges(&net);
+        var node = 0;
+        while (node < 10) {
+            var t, len = sng_adjacency_len(adj, node);
+            var k = 0;
+            while (k < len) {
+                var c, nb, w = sng_adjacency_entry(adj, node, k);
+                if (nb == node || _sng_adj_find(adj, node, nb) != k) { simple = 0; }
+                k = k + 1;
+            }
+            node = node + 1;
+        }
+        sng_network_drop(&net);
+        seed = seed + 1;
+    }
+    assert(simple == 1, "no self-loop or duplicate over 20 seeds");
+    return 0;
+}
+
+# rust src/network.rs: test_huge_generators_are_error_not_panic
+fn test_huge_generators_are_error_not_panic() {
+    test_group("huge_generators_are_error_not_panic");
+    var net: SngSocialNetwork;
+    assert(sng_watts_strogatz(&net, 0 - 1, 2, 0.0) != SNG_ERR_NONE, "watts_strogatz(usize::MAX, 2, 0)");
+    assert(sng_barabasi_albert(&net, 0 - 1, 1) != SNG_ERR_NONE, "barabasi_albert(usize::MAX, 1)");
+    assert(sng_barabasi_albert(&net, 0 - 1, 0 - 2) != SNG_ERR_NONE, "barabasi_albert(usize::MAX, usize::MAX - 1)");
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_node_count
+fn test_barabasi_albert_node_count() {
+    test_group("barabasi_albert_node_count");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 50, 3, 42), SNG_ERR_NONE, "made");
+    assert_eq(net.node_count, 50, "50 nodes");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_edge_count
+fn test_barabasi_albert_edge_count() {
+    test_group("barabasi_albert_edge_count");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 50, 3, 42), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_edge_count(&net), 3 * 2 / 2 + 47 * 3, "m(m - 1)/2 + (n - m)·m");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_seeded_output_unchanged_from_1_0
+fn test_barabasi_albert_seeded_output_unchanged_from_1_0() {
+    test_group("barabasi_albert_seeded_output_unchanged_from_1_0");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 100, 3, 42), SNG_ERR_NONE, "ba(100, 3, 42)");
+    assert_eq(sng_network_edge_count(&net), 294, "294 edges");
+    assert_eq(tn_fingerprint(&net), 0xcd2169110e5ebc87, "its 1.0 fingerprint");
+    sng_network_drop(&net);
+    assert_eq(sng_barabasi_albert_with_seed(&net, 50, 2, 7), SNG_ERR_NONE, "ba(50, 2, 7)");
+    assert_eq(sng_network_edge_count(&net), 97, "97 edges");
+    assert_eq(tn_fingerprint(&net), 0x1a7a68a810534a8b, "its 1.0 fingerprint");
+    sng_network_drop(&net);
+    assert_eq(sng_barabasi_albert_with_seed(&net, 30, 5, 123), SNG_ERR_NONE, "ba(30, 5, 123)");
+    assert_eq(sng_network_edge_count(&net), 135, "135 edges");
+    assert_eq(tn_fingerprint(&net), 0x69d984e64473e205, "its 1.0 fingerprint");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_deterministic
+fn test_barabasi_albert_deterministic() {
+    test_group("barabasi_albert_deterministic");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&a, 30, 2, 123), SNG_ERR_NONE, "first");
+    assert_eq(sng_barabasi_albert_with_seed(&b, 30, 2, 123), SNG_ERR_NONE, "second");
+    assert_eq(sng_network_eq(&a, &b), 1, "equal");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_different_seeds
+fn test_barabasi_albert_different_seeds() {
+    test_group("barabasi_albert_different_seeds");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&a, 30, 2, 1), SNG_ERR_NONE, "seed 1");
+    assert_eq(sng_barabasi_albert_with_seed(&b, 30, 2, 999), SNG_ERR_NONE, "seed 999");
+    var da[512];
+    var db[512];
+    var ta, na = sng_degree_distribution(&a, &da, 64);
+    var tb, nb = sng_degree_distribution(&b, &db, 64);
+    var same = 0;
+    if (is_ok(ta) == 1 && is_ok(tb) == 1 && na == nb && memeq(&da, &db, na * 8) == 1) { same = 1; }
+    assert(same == 0, "different degree distributions");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_power_law
+fn test_barabasi_albert_power_law() {
+    test_group("barabasi_albert_power_law");
+    var net: SngSocialNetwork;
+    assert_eq(sng_barabasi_albert_with_seed(&net, 200, 3, 42), SNG_ERR_NONE, "made");
+    var avg: f64 = sng_network_average_degree(&net);
+    var top: f64 = f64_from(tn_max_degree(&net));
+    var twice: f64 = avg * 2.0;
+    assert(top > twice, "the largest degree past twice the average");
+    sng_network_drop(&net);
+    return 0;
+}
+
+# rust src/network.rs: test_barabasi_albert_invalid_params
+fn test_barabasi_albert_invalid_params() {
+    test_group("barabasi_albert_invalid_params");
+    var net: SngSocialNetwork;
+    assert(sng_barabasi_albert(&net, 1, 1) != SNG_ERR_NONE, "n < 2");
+    assert(sng_barabasi_albert(&net, 5, 0) != SNG_ERR_NONE, "m < 1");
+    assert(sng_barabasi_albert(&net, 5, 5) != SNG_ERR_NONE, "m >= n");
+    return 0;
+}
+
+# The port's own: the generators' refusals with 1.1.0's messages, their sizes as usizes (ADR-005 row 5), and a null
+# out.
+fn test_generator_refusals() {
+    test_group("generator_refusals");
+    var net: SngSocialNetwork;
+    var e: SngError;
+    assert_eq(sng_watts_strogatz(&net, 3, 2, 0.0, &e), SNG_ERR_INVALID_NETWORK, "3 nodes");
+    assert(tn_msg(&e, "invalid network: need at least 4 nodes") == 1, "its message");
+    assert_eq(sng_watts_strogatz(&net, 10, 0, 0.0, &e), SNG_ERR_INVALID_NETWORK, "k = 0");
+    assert(tn_msg(&e, "invalid network: k must be even and > 0") == 1, "its message");
+    assert_eq(sng_watts_strogatz(&net, 10, 12, 0.0, &e), SNG_ERR_INVALID_NETWORK, "k > n");
+    assert(tn_msg(&e, "invalid network: k must be less than n") == 1, "its message");
+    assert_eq(sng_watts_strogatz(&net, 10, 0 - 2, 0.0, &e), SNG_ERR_INVALID_NETWORK, "k = usize::MAX - 1");
+    assert(tn_msg(&e, "invalid network: k must be less than n") == 1, "less than n as usizes");
+    assert_eq(sng_watts_strogatz(&net, 10, 4, 1.1, &e), SNG_ERR_COMPUTATION_ERROR, "beta 1.1");
+    assert(tn_msg(&e, "computation error: beta must be in [0, 1], got 1.1") == 1, "its message");
+    assert_eq(sng_watts_strogatz(&net, 10, 4, tn_f(0xFFF0000000000000), &e), SNG_ERR_COMPUTATION_ERROR, "-inf");
+    assert(tn_msg(&e, "computation error: beta must be finite, got -inf") == 1, "its message");
+    assert_eq(sng_watts_strogatz(&net, 0 - 1, 2, 0.0, &e), SNG_ERR_COMPUTATION_ERROR, "usize::MAX nodes");
+    assert(tn_msg(&e, "computation error: cannot allocate 18446744073709551615 elements") == 1, "try_new's message");
+    assert_eq(sng_watts_strogatz(&net, 0 - 1, 0 - 2, 0.5, &e), SNG_ERR_COMPUTATION_ERROR, "k < n as usizes");
+    assert_eq(sng_watts_strogatz(&net, 384307168202282326, 2, 0.0, &e), SNG_ERR_COMPUTATION_ERROR, "n · 24 > 2^63");
+    assert(tn_msg(&e, "computation error: cannot allocate 384307168202282326 elements") == 1, "its message");
+    assert_eq(sng_barabasi_albert(&net, 1, 1, &e), SNG_ERR_INVALID_NETWORK, "1 node");
+    assert(tn_msg(&e, "invalid network: need at least 2 nodes") == 1, "its message");
+    assert_eq(sng_barabasi_albert(&net, 5, 0, &e), SNG_ERR_INVALID_NETWORK, "m = 0");
+    assert(tn_msg(&e, "invalid network: m must be >= 1") == 1, "its message");
+    assert_eq(sng_barabasi_albert(&net, 5, 7, &e), SNG_ERR_INVALID_NETWORK, "m > n");
+    assert(tn_msg(&e, "invalid network: m must be less than n") == 1, "its message");
+    assert_eq(sng_barabasi_albert(&net, 5, 0 - 1, &e), SNG_ERR_INVALID_NETWORK, "m = usize::MAX");
+    assert_eq(sng_barabasi_albert(&net, 0 - 1, 0 - 2, &e), SNG_ERR_COMPUTATION_ERROR, "usize::MAX nodes");
+    assert(tn_msg(&e, "computation error: cannot allocate 18446744073709551615 elements") == 1, "try_new's message");
+    assert_eq(net.node_count, 0, "out the empty network");
+    assert_eq(sng_watts_strogatz(0, 10, 4, 0.1, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(sng_barabasi_albert(0, 10, 2, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: the unseeded forms are seed 42; β = 0 is the lattice whatever the seed; m = 1 grows a tree from
+# node 0.
+fn test_generator_seeds() {
+    test_group("generator_seeds");
+    var a: SngSocialNetwork;
+    var b: SngSocialNetwork;
+    assert_eq(sng_watts_strogatz(&a, 30, 6, 0.4), SNG_ERR_NONE, "unseeded");
+    assert_eq(sng_watts_strogatz_with_seed(&b, 30, 6, 0.4, 42), SNG_ERR_NONE, "seed 42");
+    assert_eq(sng_network_eq(&a, &b), 1, "the same network");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    assert_eq(sng_barabasi_albert(&a, 40, 2), SNG_ERR_NONE, "unseeded");
+    assert_eq(sng_barabasi_albert_with_seed(&b, 40, 2, 42), SNG_ERR_NONE, "seed 42");
+    assert_eq(sng_network_eq(&a, &b), 1, "the same network");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    assert_eq(sng_watts_strogatz_with_seed(&a, 12, 4, 0.0, 1), SNG_ERR_NONE, "β = 0, seed 1");
+    assert_eq(sng_watts_strogatz_with_seed(&b, 12, 4, 0.0, 0 - 1), SNG_ERR_NONE, "β = 0, seed usize::MAX");
+    assert_eq(sng_network_eq(&a, &b), 1, "the lattice either way");
+    sng_network_drop(&a);
+    sng_network_drop(&b);
+    assert_eq(sng_barabasi_albert_with_seed(&a, 25, 1, 5), SNG_ERR_NONE, "m = 1");
+    assert_eq(sng_network_edge_count(&a), 24, "a tree's n - 1 edges");
+    var t, first = sng_network_degree(&a, 1);
+    var c, nb, w = sng_adjacency_entry(sng_network_edges(&a), 1, 0);
+    assert(is_ok(t) == 1 && first >= 1 && nb == 0, "the first newcomer joins node 0");
+    sng_network_drop(&a);
+    return 0;
+}
+
+# The port's own: each allocation of a build refused in turn, the call refused cleanly (out empty, no block kept, the
+# pool's slots free), then the same call granted and equal to an unrefused build.
+fn test_generator_refused_allocations() {
+    test_group("generator_refused_allocations");
+    var want: SngSocialNetwork;
+    var got: SngSocialNetwork;
+    var e: SngError;
+    var which = 0;
+    while (which < 2) {
+        if (which == 0) {
+            assert_eq(sng_watts_strogatz_with_seed(&want, 50, 6, 0.5, 9), SNG_ERR_NONE, "ws");
+        } else {
+            assert_eq(sng_barabasi_albert_with_seed(&want, 50, 3, 9), SNG_ERR_NONE, "ba");
+        }
+        var clean = 1;
+        var refused = 0;
+        var k = 0;
+        var done = 0;
+        while (done == 0 && k < 400) {
+            var live = _sng_alloc_live_blocks();
+            _sng_alloc_fail_after(k);
+            var r = SNG_ERR_NONE;
+            if (which == 0) {
+                r = sng_watts_strogatz_with_seed(&got, 50, 6, 0.5, 9, &e);
+            } else {
+                r = sng_barabasi_albert_with_seed(&got, 50, 3, 9, &e);
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (r == SNG_ERR_NONE) {
+                done = 1;
+            } else {
+                refused = refused + 1;
+                if (r != SNG_ERR_OUT_OF_MEMORY && r != SNG_ERR_COMPUTATION_ERROR) { clean = 0; }
+                if (got.node_count != 0 || _sng_alloc_live_blocks() > live || _sng_scratch_claimed() != 0) {
+                    clean = 0;
+                }
+            }
+            k = k + 1;
+        }
+        assert(clean == 1 && done == 1 && refused > 50, "every allocation refused cleanly, then granted");
+        assert_eq(sng_network_eq(&got, &want), 1, "the same network");
+        sng_network_drop(&got);
+        sng_network_drop(&want);
+        which = which + 1;
+    }
+    var live2 = _sng_alloc_live_blocks();
+    _sng_alloc_fail_after(0);
+    assert_eq(sng_barabasi_albert_with_seed(&got, 50, 3, 9, &e), SNG_ERR_COMPUTATION_ERROR, "the table refused");
+    _sng_alloc_fail_after(0 - 1);
+    assert(tn_msg(&e, "computation error: cannot allocate 50 elements") == 1, "try_new's message");
+    assert_eq(_sng_alloc_live_blocks(), live2, "nothing kept");
+    return 0;
+}
+
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of BA(100, 3) and WS(100, 4, 0.3) built and dropped move
+# neither the bump heap, the freelist's arena, the live blocks nor the pool.
+fn test_generator_soak() {
+    test_group("generator_soak");
+    var net: SngSocialNetwork;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var same = 1;
+    var fa = 0;
+    var fw = 0;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var e = sng_barabasi_albert_with_seed(&net, 100, 3, round & 7);
+        var f = tn_fingerprint(&net);
+        if (round == 7) { fa = f; }
+        if (round > 7 && (round & 7) == 7 && f != fa) { same = 0; }
+        sng_network_drop(&net);
+        e = e + sng_watts_strogatz_with_seed(&net, 100, 4, 0.3, round & 3);
+        f = tn_fingerprint(&net);
+        if (round == 3) { fw = f; }
+        if (round > 3 && (round & 3) == 3 && f != fw) { same = 0; }
+        sng_network_drop(&net);
+        if (e != SNG_ERR_NONE) { same = 0; }
+        round = round + 1;
+    }
+    assert(same == 1, "the same networks for the same seeds");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -651,6 +1111,29 @@ fn main() {
     test_json_forms();
     test_refused_allocations();
     test_soak();
+    test_watts_strogatz_regular();
+    test_watts_strogatz_rewiring_rate_matches_beta();
+    test_watts_strogatz_full_rewiring();
+    test_watts_strogatz_invalid_beta();
+    test_watts_strogatz_saturated_node_terminates();
+    test_watts_strogatz_with_seed_deterministic();
+    test_watts_strogatz_different_seeds_differ();
+    test_watts_strogatz_error_too_few_nodes();
+    test_watts_strogatz_error_odd_k();
+    test_watts_strogatz_error_k_ge_n();
+    test_watts_strogatz_no_multi_edges();
+    test_huge_generators_are_error_not_panic();
+    test_barabasi_albert_node_count();
+    test_barabasi_albert_edge_count();
+    test_barabasi_albert_seeded_output_unchanged_from_1_0();
+    test_barabasi_albert_deterministic();
+    test_barabasi_albert_different_seeds();
+    test_barabasi_albert_power_law();
+    test_barabasi_albert_invalid_params();
+    test_generator_refusals();
+    test_generator_seeds();
+    test_generator_refused_allocations();
+    test_generator_soak();
     return assert_summary();
 }
 

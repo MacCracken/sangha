@@ -48,13 +48,14 @@ all"); ADR-004 records them.
 | **M2 — Scalar models** | ✅ **done 2026-12-02**: population, influence, group, opinion, inequality, game_theory; all 109 unit and 5 integration tests of its modules |
 | M2's milestone-end review | ✅ the validation fast path in every fallible function (the twins 5–53 % faster; CLAUDE.md gains the rule); null-pointer refusals in `sng_sir_step`, `sng_sir_state_new` (which gains `err`) and `sng_error_message`; a no-heap-growth soak for Gini; the ten twins re-measured at load 1.4–2.7: 1.3–9.1× Rust |
 | M3a — network: the type, its methods, density, the distribution, its JSON | ✅ `src/network.cyr`: `SngSocialNetwork` (`node_count` and an `SngAdjacency` in place), the first handle type: `new`, `drop`, `edges`, `validate`, `add_edge`, `degree`, `average_degree`, `edge_count`, `eq`, `clone`, its serde JSON (the first validating struct reader: the leading value's end found by its brackets, validated, then the trailing text); `sng_density`; `sng_degree_distribution` (a caller buffer, a null `out` asking the length). The public adjacency (`sng_adjacency_*`). A usize's bits: node indices and counts compared and printed unsigned, so −1 is usize::MAX with 1.1.0's message (error forms 4 and 5; form 10, the shape mismatch). ADR-005 rows 3, 4, 5, 15 and null pointers, ADR-007 and ADR-008 amended. Golden `network` 2,952 rows (A; B for `average_degree` and `density`; both models), ok on four targets, 6 accepted (row 5: 4; row 14: 2); `error` gains 8 rows past 2⁶³. 15 of network.rs's 62 tests (`tests/network.tcyr`, 188 assertions: refused allocations at every step, a 10³-round build/JSON/drop soak). The review: `add_edge`'s pushes write in place (a 5,000-edge build 493 → 313 µs), `edge_count` steps a pointer (−14 %), the network reader's arena starts at 48 bytes a byte so it parses once (608 → 381 µs); a bayan addendum drafted (175–285 ns a value) |
-| M3b–M7 | ⏳ next: M3b (the seeded generators) |
+| M3b — network: the seeded generators | ✅ `sng_watts_strogatz_with_seed`, `sng_barabasi_albert_with_seed` and the unseeded forms (seed 42), drawn from the `Lcg` in 1.1.0's order: every seed gives 1.1.0's network, its three recorded Barabási-Albert fingerprints among them (`gen.py` checks its model against them). Sizes as usizes; the stub count's `checked_mul` through `mulh64`; the stubs and targets pool scratch (ADR-005 amended). Golden `network` +397 rows (whole networks to 30 nodes, 40 fingerprints to 10⁴ nodes; both models), ok on four targets. network.rs's 19 generator tests (`tests/network.tcyr`, 315 assertions: refusals, seeds, every allocation refused, a soak). The review: plain allocation counters while single-threaded (−10 %), each lattice list reserved once, the pair push and the `Lcg` step written out: WS(1000, 10) 493 → 291 µs (ADR-008 amended; a first-block slab left for M3's review) |
+| M3c–M7 | ⏳ next: M3c (clustering, paths, betweenness) |
 
 ## Source
 
 `src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs's type, methods, density, distribution and JSON (M3a), its generators and its paths to come (M3b, M3c). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
+and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs's type, methods, density, distribution and JSON (M3a) and its generators (M3b), its clustering, paths and betweenness to come (M3c). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
 `tests/sangha.tcyr` stub is the scaffold's.
 
 | Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
@@ -67,7 +68,7 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 | `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | ✅ M2b part 1 (23 tests) |
 | `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | ✅ M2b part 1 (18 tests, and 1 integration) |
 | `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | ✅ M2b part 2 (16 tests, and 1 integration) |
-| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | 🟡 M3a (15 tests); M3b the generators (19), M3c clustering, paths, betweenness (28, and 2 integration) |
+| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | 🟡 M3a (15 tests), M3b (19); M3c clustering, paths, betweenness (28, and 2 integration) |
 | `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | M4a |
 | `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | M4b |
 | `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | M5a |
@@ -82,23 +83,23 @@ and the total-order sort; `src/constants.cyr` is generated (M0 part 2b); `src/fm
 - Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (22), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
-  `tests/network.tcyr` (188), carrying 147 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  `tests/network.tcyr` (315), carrying 166 of the 425 Rust tests (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a);
-  11 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
-  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; `density_100` 3.4× on the β = 0 lattice
-  until M3b) and 27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
+  13 Rust twins of the 39 (1.3–9.1× Rust at load 1.4–2.7, M2's review: `find_nash_equilibria` 1.3×, `deffuant_interaction`
+  2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; at load 7, M3b: `watts_strogatz_1000_10`
+  2.6×, `barabasi_albert_100_3` 3.2×, `density_100` 3.7×) and 27 Cyrius-only benchmarks (the IPD from M2b part 2; a network built, written and read as JSON, and
   its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 53,258 rows in 13 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
+- Golden corpus: 53,655 rows in 13 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
   `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477, `network` 2,952). The parity harness (`tests/parity.tcyr`) replays them: 53,246 ok, 0 failed, 0 pending, 12
+  2,477, `network` 3,349). The parity harness (`tests/parity.tcyr`) replays them: 53,643 ok, 0 failed, 0 pending, 12
   accepted (ADR-005 row 5: a usize of 2⁶³ or more, in a usize document or a network's; row 14: an ignored member's
   depth, repeated key or lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`, aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 128,340 float outputs of
-  50 functions against their exact answers; 104,487 correctly rounded (every `game_theory` and `network` output among
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 149,698 float outputs of
+  54 functions against their exact answers; 125,845 correctly rounded (every `game_theory` and `network` output among
   them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
   population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
   trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and

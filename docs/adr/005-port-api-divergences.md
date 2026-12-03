@@ -190,3 +190,17 @@ so no golden row has one; `tests/population.tcyr` and `tests/error.tcyr` check t
 
   Every fallible one refuses it with `SNG_ERR_COMPUTATION_ERROR`. `sng_network_clone` also refuses cloning a network
   into its own storage.
+
+**Amended 2026-12-03 (M3b): the seeded generators.** `sng_watts_strogatz_with_seed(out, n, k, beta, seed)`,
+`sng_barabasi_albert_with_seed(out, n, m, seed)` and the unseeded forms, which use seed 42, fill the caller's network
+(row 4) and return a code; on any failure `out` is the empty network. They draw from the `Lcg` in 1.1.0's order, so
+every seed gives 1.1.0's network, list by list and entry by entry. That includes 1.1.0's three recorded
+Barabási-Albert fingerprints, which `gen.py` reads from the test text and checks its model against. Their sizes are
+usizes (row 5):
+- `n < 4`, `k ≥ n` and `m ≥ n` compare unsigned;
+- 2⁶³ nodes or more is 1.1.0's `cannot allocate {n} elements` (`try_filled_vec`), printed as the usize;
+- the stub count is checked as Rust's `checked_mul` is, through `mulh64`, the unsigned high word, the same on
+  x86_64 and aarch64.
+
+Where Rust aborts (a list's growth, the targets' `Vec::with_capacity`), the code is `SNG_ERR_OUT_OF_MEMORY`. The stub
+list and the targets are scratch from the pool, given back on every path.

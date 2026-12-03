@@ -60,7 +60,10 @@ Modules (in tests/golden/modules.txt order):
   kept (`SocialNetwork::add_edge*`: bhava's shape among them). A network is `i:node_count v:lists`, then each list as
   `v:len` and its entries' `i:neighbour f:weight`, a usize as the i64 with its bits (ADR-005 row 5). The networks:
   1.1.0's tests', complete graphs, stars, paths, rings, self-loops and parallel edges, weights at the special values,
-  malformed ones (shape, bounds, weights, usizes past 2^63) and 120 seeded ones.
+  malformed ones (shape, bounds, weights, usizes past 2^63) and 120 seeded ones. And (M3b) the seeded generators,
+  `watts_strogatz_with_seed`, `barabasi_albert_with_seed` and the unseeded forms, drawn from the Lcg in 1.1.0's
+  order: whole networks to 30 nodes, and `fingerprint(…)` rows (the edge count and 1.1.0's test fingerprint) to 10^4
+  nodes. 1.1.0's three recorded Barabási-Albert fingerprints, read from its test text, must come out of the model.
 """
 import decimal
 import math
@@ -2253,6 +2256,242 @@ def net_build(t, n, ops):
     return outs + net_toks(net), net
 
 
+# ── network's seeded generators (M3b): Watts-Strogatz and Barabási-Albert, transcribed draw for draw (P10, P11) ──
+
+GEN_SNIPPETS = (
+    'if n < 4 { return Err(SanghaError::InvalidNetwork("need at least 4 nodes".into())); } '
+    'if !k.is_multiple_of(2) || k == 0 { return Err(SanghaError::InvalidNetwork("k must be even and > 0".into())); } '
+    'if k >= n { return Err(SanghaError::InvalidNetwork("k must be less than n".into())); } '
+    'validate_unit(beta, "beta")?; let mut net = SocialNetwork::try_new(n)?;',
+    "let half_k = k / 2; for i in 0..n { for j in 1..=half_k { net.add_edge(i, (i + j) % n, 1.0)?; } }",
+    "if beta > 0.0 { let mut rng = Lcg::new(seed); for j in 1..=half_k { for i in 0..n { "
+    "if rng.next_f64() >= beta { continue; }",
+    "let old = (i + j) % n; if net.edges[i].len() >= n - 1 { continue;",
+    "let new = loop { let candidate = rng.next_index(n); "
+    "if candidate != i && !net.edges[i].iter().any(|&(nb, _)| nb == candidate) { break candidate; } }; "
+    "net.edges[i].retain(|&(nb, _)| nb != old); net.edges[old].retain(|&(nb, _)| nb != i); "
+    "net.add_edge(i, new, 1.0)?;",
+    'if n < 2 { return Err(SanghaError::InvalidNetwork("need at least 2 nodes".into())); } '
+    'if m < 1 { return Err(SanghaError::InvalidNetwork("m must be >= 1".into())); } '
+    'if m >= n { return Err(SanghaError::InvalidNetwork("m must be less than n".into())); } '
+    "let mut net = SocialNetwork::try_new(n)?; let mut rng = Lcg::new(seed);",
+    "for i in 0..m { for j in (i + 1)..m { net.add_edge(i, j, 1.0)?; } }",
+    "let stub_count = m .checked_mul(2) .and_then(|two_m| two_m.checked_mul(n)) "
+    ".ok_or_else(|| allocation_failed(usize::MAX))?; stubs .try_reserve_exact(stub_count) "
+    ".map_err(|_| allocation_failed(stub_count))?; for (i, neighbors) in net.edges.iter().enumerate().take(m) { "
+    "stubs.extend(core::iter::repeat_n(i, neighbors.len())); }",
+    "targets.clear(); if stubs.is_empty() { targets.push(0); } else { while targets.len() < m { "
+    "let target = stubs[rng.next_index(stubs.len())]; if !targets.contains(&target) { targets.push(target); } } }",
+    "for &target in &targets { net.add_edge(new_node, target, 1.0)?; stubs.push(new_node); stubs.push(target); }",
+    "pub fn watts_strogatz(n: usize, k: usize, beta: f64) -> Result<SocialNetwork> { "
+    "watts_strogatz_with_seed(n, k, beta, 42) }",
+    "pub fn barabasi_albert(n: usize, m: usize) -> Result<SocialNetwork> { barabasi_albert_with_seed(n, m, 42) }",
+    "fn try_new(n: usize) -> Result<Self> { Ok(Self { node_count: n, edges: try_filled_vec(Vec::new(), n)?, }) }",
+)
+ISIZE_MAX = (1 << 63) - 1
+
+
+def net_try_new(t, n):
+    """`try_new(n)`: `try_filled_vec`'s `try_reserve_exact(n)` of 24-byte `Vec`s. The rows hold sizes that fail on
+    every machine (n · 24 past isize::MAX, a capacity overflow, or just under it, an allocation no allocator grants),
+    and sizes that succeed on every machine; none between."""
+    if n * 24 > ISIZE_MAX or n * 24 > (1 << 62):
+        fail(error_message(t, "allocation", index=n))
+    return net_new(n)
+
+
+def gen_ws(t, n, k, beta, seed):
+    if n < 4:
+        fail("need at least 4 nodes", "InvalidNetwork")
+    if k % 2 != 0 or k == 0:
+        fail("k must be even and > 0", "InvalidNetwork")
+    if k >= n:
+        fail("k must be less than n", "InvalidNetwork")
+    v_range(beta, "beta", unit_ok, "in [0, 1]", t)
+    net = net_try_new(t, n)
+    half = k // 2
+    for i in range(n):
+        for j in range(1, half + 1):
+            net_add_edge(t, net, i, (i + j) % n, 1.0)
+    if beta > 0.0:
+        rng = Lcg(seed)
+        for j in range(1, half + 1):
+            for i in range(n):
+                if rng.next_f64() >= beta:
+                    continue
+                old = (i + j) % n
+                if len(net.edges[i]) >= n - 1:
+                    continue
+                while True:
+                    cand = rng.next_index(n)
+                    if cand != i and not any(nb == cand for nb, _ in net.edges[i]):
+                        break
+                net.edges[i] = [e for e in net.edges[i] if e[0] != old]
+                net.edges[old] = [e for e in net.edges[old] if e[0] != i]
+                net_add_edge(t, net, i, cand, 1.0)
+    return net
+
+
+def gen_ba(t, n, m, seed):
+    if n < 2:
+        fail("need at least 2 nodes", "InvalidNetwork")
+    if m < 1:
+        fail("m must be >= 1", "InvalidNetwork")
+    if m >= n:
+        fail("m must be less than n", "InvalidNetwork")
+    net = net_try_new(t, n)
+    rng = Lcg(seed)
+    for i in range(m):
+        for j in range(i + 1, m):
+            net_add_edge(t, net, i, j, 1.0)
+    stub_count = 2 * m * n
+    if stub_count > M64:
+        fail(error_message(t, "allocation", index=M64))
+    if stub_count * 8 > ISIZE_MAX:
+        fail(error_message(t, "allocation", index=stub_count))
+    stubs = [i for i in range(m) for _ in net.edges[i]]
+    for new in range(m, n):
+        targets = []
+        if not stubs:
+            targets.append(0)
+        else:
+            while len(targets) < m:
+                target = stubs[rng.next_index(len(stubs))]
+                if target not in targets:
+                    targets.append(target)
+        for target in targets:
+            net_add_edge(t, net, new, target, 1.0)
+            stubs += [new, target]
+    return net
+
+
+def net_fingerprint(net):
+    """1.1.0's test helper `fingerprint` (network.rs's tests): h ← (h ^ ((i << 32) | j)) · 1099511628211 (mod 2^64) from
+    1469598103934665603, over every entry in order. Not textbook FNV-1a, though its comment says so (plan §5)."""
+    h = 1469598103934665603
+    for i, lst in enumerate(net.edges):
+        for j, _ in lst:
+            h = ((h ^ (((i << 32) & M64) | j)) * 1099511628211) & M64
+    return h
+
+
+def recorded_fingerprints():
+    """1.1.0's `test_barabasi_albert_seeded_output_unchanged_from_1_0` table, read from the test text: (n, m, seed,
+    edges, fingerprint), recorded from sangha 1.0.0."""
+    text = rustsrc.text("network")
+    body = text[text.index("fn test_barabasi_albert_seeded_output_unchanged_from_1_0"):]
+    body = body[:body.index("for (n, m, seed, edges, fnv) in cases")]
+    rows = re.findall(r"\((\d+), (\d+), (\d+), (\d+), (0x[0-9a-f_]+)(?:_u64)?\)", body)
+    if len(rows) != 3:
+        raise SystemExit(f"gen: network.rs's recorded fingerprints read as {rows}")
+    return [tuple(int(x.replace("_", ""), 0) for x in r) for r in rows]
+
+
+def gen_rows(m, t, fn, ins, compute, label):
+    try:
+        net = compute()
+        outs = net_toks(net)
+        text = f"{fn}({label}) -> {net_label(net)}"
+    except Fail as f:
+        outs = f.toks
+        text = f"{fn}({label}) -> {g.human_list(outs)}"
+    m.row(fn, "A", ins, outs, text=text)
+
+
+def gen_fingerprint_row(m, t, fn, ins, compute, label, want=None):
+    net = compute()
+    edges, fp = net_edge_count(net), net_fingerprint(net)
+    if want is not None and (edges, fp) != want:
+        raise SystemExit(f"gen: {label} gives ({edges}, {fp:#x}), 1.1.0 recorded ({want[0]}, {want[1]:#x})")
+    m.row(f"fingerprint({fn})", "A", ins, [g.i(edges), g.i(i64(fp))],
+          text=f"fingerprint({fn}({label})) -> {edges} edges, {fp:#018x}")
+
+
+def gen_generators(m, t):
+    for snippet in GEN_SNIPPETS:
+        rustsrc.require("network", snippet)
+    rng = Rng(0x67656E73)                     # "gens"
+    seeds = [0, 1, 7, 42, 123, 999, M64, 1 << 63, 0xDEADBEEF, 2 ** 32 + 1]
+    huge = [M64, 1 << 63, 384307168202282326, 384307168202282325, 1 << 62]
+
+    def ws_row(n, k, beta, seed=None):
+        if seed is None:
+            gen_rows(m, t, "watts_strogatz", [g.i(i64(n)), g.i(i64(k)), g.f(beta)],
+                     lambda: gen_ws(t, n, k, beta, 42), f"{n}, {k}, {g.f(beta).human}")
+        else:
+            gen_rows(m, t, "watts_strogatz_with_seed", [g.i(i64(n)), g.i(i64(k)), g.f(beta), g.i(i64(seed))],
+                     lambda: gen_ws(t, n, k, beta, seed), f"{n}, {k}, {g.f(beta).human}, {seed}")
+
+    def ba_row(n, mm, seed=None):
+        if seed is None:
+            gen_rows(m, t, "barabasi_albert", [g.i(i64(n)), g.i(i64(mm))], lambda: gen_ba(t, n, mm, 42), f"{n}, {mm}")
+        else:
+            gen_rows(m, t, "barabasi_albert_with_seed", [g.i(i64(n)), g.i(i64(mm)), g.i(i64(seed))],
+                     lambda: gen_ba(t, n, mm, seed), f"{n}, {mm}, {seed}")
+    # Watts-Strogatz: the lattice shapes (saturated ones among them) at rewiring probabilities from the smallest
+    # double to 1, two seeds each in rotation; 1.1.0's tests' calls; the refusals in their order.
+    shapes = [(4, 2), (5, 2), (5, 4), (6, 2), (6, 4), (7, 6), (8, 6), (10, 4), (12, 6), (20, 4), (20, 8), (30, 6),
+              (40, 2), (60, 10)]
+    betas = [0.0, -0.0, SUB, 1e-300, 0.05, 0.1, 0.3, 0.5, math.nextafter(1.0, 0.0), 1.0]
+    for n, k in shapes:
+        for beta in betas:
+            for _ in range(2 if beta > 0 else 1):
+                seed = rng.choice(seeds)
+                if n * k <= 300:
+                    ws_row(n, k, beta, seed)
+                else:                                   # a large network: its fingerprint
+                    gen_fingerprint_row(m, t, "watts_strogatz_with_seed",
+                                        [g.i(n), g.i(k), g.f(beta), g.i(i64(seed))],
+                                        lambda n=n, k=k, beta=beta, seed=seed: gen_ws(t, n, k, beta, seed),
+                                        f"{n}, {k}, {g.f(beta).human}, {seed}")
+    ws_row(20, 4, 0.0)
+    ws_row(20, 4, 0.3)
+    ws_row(100, 4, 0.3)
+    for args in ((20, 4, 0.3, 123), (20, 4, 0.5, 1), (20, 4, 0.5, 999), (5, 4, 1.0, 3)):
+        ws_row(*args)
+    for seed in range(20):
+        ws_row(10, 4, 1.0, seed)
+    for n in (0, 1, 2, 3):
+        ws_row(n, 2, 0.0)
+    for k in (0, 1, 3, 5, M64, M64 - 1, 10, 12):
+        ws_row(10, k, 0.0, 7)
+    for beta in (-0.1, 1.1, NAN, INF, -INF, -SUB, math.nextafter(1.0, 2.0), -1.0):
+        ws_row(10, 4, beta, 7)
+    for n in huge:
+        ws_row(n, 2, 0.5, 42)
+    ws_row(M64, M64 - 1, 0.5, 42)
+    ws_row(M64, 2, NAN, 42)
+    ws_row(3, 3, NAN, 42)
+    ws_row(4, 4, NAN, 42)
+    # Barabási-Albert: trees (m = 1), small cliques, three seeds each in rotation; 1.1.0's tests' calls; the refusals.
+    for n, mm in ((2, 1), (3, 1), (3, 2), (5, 1), (5, 2), (5, 4), (10, 1), (10, 3), (20, 1), (20, 2), (30, 2), (30, 5),
+                  (50, 3), (60, 1), (40, 6), (12, 11)):
+        for _ in range(3):
+            ba_row(n, mm, rng.choice(seeds))
+    for args in ((20, 1, 42), (50, 3, 42), (30, 2, 123), (30, 2, 1), (30, 2, 999)):
+        ba_row(*args)
+    ba_row(20, 1)
+    ba_row(50, 3)
+    for n, mm in ((0, 1), (1, 1), (5, 0), (5, 5), (5, 7), (5, M64), (M64, 1), (M64, M64 - 1), (1 << 63, 3),
+                  (384307168202282326, 2), (1 << 62, 1), (0, 0)):
+        ba_row(n, mm, 42)
+    # Fingerprints of the large networks: 1.1.0's three recorded Barabási-Albert networks (the generator must reproduce
+    # them), the benchmarks' inputs, and networks to 10^4 nodes.
+    for n, mm, seed, edges, fp in recorded_fingerprints():
+        gen_fingerprint_row(m, t, "barabasi_albert_with_seed", [g.i(n), g.i(mm), g.i(seed)],
+                            lambda n=n, mm=mm, seed=seed: gen_ba(t, n, mm, seed), f"{n}, {mm}, {seed}", (edges, fp))
+    for n, mm, seed in ((100, 3, 42), (200, 3, 42), (500, 3, 42), (120, 3, 9), (1000, 1, 42), (2000, 10, 7),
+                        (10000, 3, 42), (3000, 2, M64)):
+        gen_fingerprint_row(m, t, "barabasi_albert_with_seed", [g.i(n), g.i(mm), g.i(i64(seed))],
+                            lambda n=n, mm=mm, seed=seed: gen_ba(t, n, mm, seed), f"{n}, {mm}, {seed}")
+    for n, k, beta, seed in ((1000, 10, 0.1, 42), (1000, 10, 0.3, 42), (200, 6, 1.0, 7), (100, 4, 0.3, 42),
+                             (50, 4, 0.3, 42), (10000, 10, 0.3, 42), (10000, 10, 1.0, 1), (10000, 4, 0.1, 42),
+                             (2000, 20, 0.5, 5), (100, 98, 1.0, 3), (500, 2, 1.0, 1 << 63)):
+        gen_fingerprint_row(m, t, "watts_strogatz_with_seed", [g.i(n), g.i(k), g.f(beta), g.i(i64(seed))],
+                            lambda n=n, k=k, beta=beta, seed=seed: gen_ws(t, n, k, beta, seed),
+                            f"{n}, {k}, {g.f(beta).human}, {seed}")
+
+
 def gen_network():
     m = g.Module("network")
     t = dict(error_templates())
@@ -2394,6 +2633,7 @@ def gen_network():
         except Fail as f:
             outs = f.toks
         m.row("SocialNetwork::from_json", "A", [g.sb(raw)], outs)
+    gen_generators(m, t)
     return m
 
 

@@ -56,8 +56,6 @@ MAPPED = {
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
 WAITING = {
-    "network::watts_strogatz": "M3b", "network::watts_strogatz_with_seed": "M3b",
-    "network::barabasi_albert": "M3b", "network::barabasi_albert_with_seed": "M3b",
     "network::clustering_coefficient": "M3c", "network::average_clustering_coefficient": "M3c",
     "network::shortest_path": "M3c", "network::average_path_length": "M3c",
     "network::betweenness_centrality": "M3c",

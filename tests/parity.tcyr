@@ -1092,11 +1092,67 @@ fn _par_got_net(net: *SngSocialNetwork) {
     return 0;
 }
 
+# 1.1.0's test helper `fingerprint` of a network: h ← (h ^ ((i << 32) | j)) · 1099511628211 from 1469598103934665603.
+fn _par_fingerprint(net: *SngSocialNetwork): i64 {
+    var adj = sng_network_edges(net);
+    var h = 1469598103934665603;
+    var i = 0;
+    while (i < sng_adjacency_nodes(adj)) {
+        var t, len = sng_adjacency_len(adj, i);
+        var k = 0;
+        while (k < len) {
+            var c, j, w = sng_adjacency_entry(adj, i, k);
+            h = (h ^ ((i << 32) | j)) * 1099511628211;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+# One generator row (M3b): the network, or its edge count and fingerprint, or the refusal. 0 when fp is no generator.
+fn _par_generator(fp, fl): i64 {
+    var e: SngError;
+    var net: SngSocialNetwork;
+    var c = 0 - 1;
+    var whole = 1;
+    if (_par_eq(fp, fl, "watts_strogatz_with_seed") == 1) {
+        c = sng_watts_strogatz_with_seed(&net, _par_in(0), _par_in(1), _par_f(2), _par_in(3), &e);
+    } elif (_par_eq(fp, fl, "watts_strogatz") == 1) {
+        c = sng_watts_strogatz(&net, _par_in(0), _par_in(1), _par_f(2), &e);
+    } elif (_par_eq(fp, fl, "barabasi_albert_with_seed") == 1) {
+        c = sng_barabasi_albert_with_seed(&net, _par_in(0), _par_in(1), _par_in(2), &e);
+    } elif (_par_eq(fp, fl, "barabasi_albert") == 1) {
+        c = sng_barabasi_albert(&net, _par_in(0), _par_in(1), &e);
+    } elif (_par_eq(fp, fl, "fingerprint(watts_strogatz_with_seed)") == 1) {
+        c = sng_watts_strogatz_with_seed(&net, _par_in(0), _par_in(1), _par_f(2), _par_in(3), &e);
+        whole = 0;
+    } elif (_par_eq(fp, fl, "fingerprint(barabasi_albert_with_seed)") == 1) {
+        c = sng_barabasi_albert_with_seed(&net, _par_in(0), _par_in(1), _par_in(2), &e);
+        whole = 0;
+    } else {
+        return 0;
+    }
+    if (c != SNG_ERR_NONE) {
+        _par_got_failure(c, &e);
+    } elif (whole == 1) {
+        _par_got_net(&net);
+    } else {
+        _par_got_i(sng_network_edge_count(&net));
+        _par_got_i(_par_fingerprint(&net));
+    }
+    sng_network_drop(&net);
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return 1;
+}
+
 # One `network` row.
 fn _par_network(fp, fl): i64 {
     var e: SngError;
     var net: SngSocialNetwork;
     var c = SNG_ERR_NONE;
+    var gr = _par_generator(fp, fl);
+    if (gr != 0) { return gr; }
     if (_par_eq(fp, fl, "SocialNetwork::new") == 1) {
         if (sng_network_new(&net, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
         _par_got_net(&net);

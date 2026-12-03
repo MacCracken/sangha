@@ -150,32 +150,27 @@ fn _sng_adj_reserve(a: *SngAdjacency, node, extra): i64 {
     return SNG_ERR_NONE;
 }
 
-# Writes (nbr, w) after the last entry of the list at record rec, which has room.
-fn _sng_adj_put(rec, nbr, w: f64): i64 {
-    var len = load64(rec + 8);
-    var at = load64(rec) + len * 16;
-    store64(at, nbr);
-    store64(at + 8, load64(&w));
-    store64(rec + 8, len + 1);
-    return 0;
-}
-
 # Appends (nbr, w) to node's list, reserving room only when the list is full. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY
 # with the list as it was.
 #must_use
 fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
     var rec = a.table + node * 24;
-    if (load64(rec + 8) >= load64(rec + 16)) {
+    var len = load64(rec + 8);
+    if (len >= load64(rec + 16)) {
         var e = _sng_adj_reserve(a, node, 1);
         if (e != SNG_ERR_NONE) { return e; }
     }
-    _sng_adj_put(rec, nbr, w);
+    var at = load64(rec) + len * 16;
+    store64(at, nbr);
+    store64(at + 8, load64(&w));
+    store64(rec + 8, len + 1);
     return SNG_ERR_NONE;
 }
 
 # `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is made in both
 # lists (a reserve only for a full one) before either is written, so on SNG_ERR_OUT_OF_MEMORY both hold what they
-# held. Writing in place after the reservations took a 5,000-edge build from 493 to 313 µs (M3a's review).
+# held. Writing in place after the reservations took a 5,000-edge build from 493 to 313 µs (M3a's review), and writing
+# the two entries out here, rather than through a helper, 203 to 169 µs more (M3b's).
 #must_use
 fn _sng_adj_push_pair(a: *SngAdjacency, x, y, w: f64): i64 {
     var rx = a.table + x * 24;
@@ -184,8 +179,19 @@ fn _sng_adj_push_pair(a: *SngAdjacency, x, y, w: f64): i64 {
     if (load64(rx + 8) >= load64(rx + 16)) { e = _sng_adj_reserve(a, x, 1); }
     if (e == SNG_ERR_NONE && x != y && load64(ry + 8) >= load64(ry + 16)) { e = _sng_adj_reserve(a, y, 1); }
     if (e != SNG_ERR_NONE) { return e; }
-    _sng_adj_put(rx, y, w);
-    if (x != y) { _sng_adj_put(ry, x, w); }
+    var wb = load64(&w);
+    var lx = load64(rx + 8);
+    var px = load64(rx) + lx * 16;
+    store64(px, y);
+    store64(px + 8, wb);
+    store64(rx + 8, lx + 1);
+    if (x != y) {
+        var ly = load64(ry + 8);
+        var py = load64(ry) + ly * 16;
+        store64(py, x);
+        store64(py + 8, wb);
+        store64(ry + 8, ly + 1);
+    }
     return SNG_ERR_NONE;
 }
 

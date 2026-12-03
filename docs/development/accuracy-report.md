@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**50 functions, 39,477 rows, 128,340 float outputs; 104,487 correctly rounded, 23,853 not.**
+**54 functions, 39,793 rows, 149,698 float outputs; 125,845 correctly rounded, 23,853 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -67,6 +67,10 @@ validate.py checks each of them against the Rust text.
 | `network` | `SocialNetwork::add_edge` | A | the weights given, (b, w) and (a, w) appended | 801 | 16,922 | 16,922 | 50 | 0.000 | network.tsv:20 [0] |
 | `network` | `SocialNetwork::from_json` | A | the decimals the document spells | 268 | 6,261 | 6,261 | 0 | 0.494 | network.tsv:683 [14] |
 | `network` | `SocialNetwork::add_edge*` | A | the weights given, in add order | 78 | 864 | 864 | 0 | 0.000 | network.tsv:2795 [0] |
+| `network` | `watts_strogatz_with_seed` | A | weight 1 on each of the n·k/2 edges, both ends | 258 | 15,028 | 15,028 | 0 | 0.000 | network.tsv:2958 [0] |
+| `network` | `watts_strogatz` | A | weight 1 on each of the n·k/2 edges, both ends | 3 | 560 | 560 | 0 | 0.000 | network.tsv:3210 [0] |
+| `network` | `barabasi_albert_with_seed` | A | weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends | 53 | 5,444 | 5,444 | 0 | 0.000 | network.tsv:3266 [0] |
+| `network` | `barabasi_albert` | A | weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends | 2 | 326 | 326 | 0 | 0.000 | network.tsv:3319 [0] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.

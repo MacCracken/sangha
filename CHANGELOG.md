@@ -203,6 +203,23 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     it on `watts_strogatz(100, 4, 0.3)`; the same 100 lists and 400 entries). Cyrius-only benchmarks time a 1,000-node
     lattice built through `add_edge`, a 100-node network written and read as JSON, and its distribution.
   - An addendum to bayan's open parse-speed issue is drafted: number-dense documents cost 175–285 ns a value.
+- M3b: `network`'s seeded generators.
+  - `sng_watts_strogatz_with_seed`, `sng_barabasi_albert_with_seed` and the unseeded `sng_watts_strogatz` and
+    `sng_barabasi_albert` (seed 42) fill the caller's network. They draw from the `Lcg` in 1.1.0's order, so every
+    seed gives 1.1.0's network bit for bit, 1.1.0's three recorded Barabási-Albert fingerprints among them. Sizes
+    compare as usizes, and 2⁶³ nodes or more is 1.1.0's `cannot allocate {n} elements`
+    ([ADR-005](docs/adr/005-port-api-divergences.md) amended). The stub list and the targets are pool scratch.
+  - The golden `network` module gains 397 generator rows, agreed by both models, which replay on four targets:
+    - whole networks to 30 nodes over the lattice shapes, rewiring probabilities from the smallest double to 1 and
+      ten seeds;
+    - trees and cliques;
+    - 1.1.0's tests' calls and every refusal;
+    - 40 fingerprints of networks to 10⁴ nodes, among them the benchmarks' inputs.
+  - network.rs's 19 generator tests are ported (166 of 425 in all). The port's own tests cover the refusals and their
+    messages, the default seed, each allocation refused in turn, and a 10³-round soak with the heap unmoved.
+  - Every generated weight is 1, on the documented number of edges, in the accuracy report (54 functions).
+  - The Rust twins, at load 7: `barabasi_albert_100_3` 21.4 µs (Rust 6.66), `watts_strogatz_1000_10` 291 µs
+    (112), and `density_100`, now on `watts_strogatz(100, 4, 0.3)`, 826 ns (225).
 
 ### Changed
 
@@ -210,6 +227,16 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M3b's review, interleaved and pinned, every golden row unchanged
+  ([ADR-008](docs/adr/008-adjacency-pool-and-ownership.md) amended):
+  - The counted allocator adds plainly until the stdlib arms `_threads_active`, as the stdlib's own allocators skip
+    their locks. Two atomic adds were a third of an allocate-and-free pair (68 ns against 45). Builds ran 10 % faster.
+  - Watts-Strogatz reserves each lattice list's k entries before building: one block per list where growing took
+    three (497 → 355 µs on the benchmark's network).
+  - The pair push writes its two entries in place (203 → 169 µs for 5,000 pushes), and the `Lcg` writes its step
+    out in `next_f64` and `next_index` (9 → 6–7 ns a draw).
+  - Together, `watts_strogatz_with_seed(1000, 10, 0.1, 42)` went from 493 to 291 µs. A slab for every list's first
+    block, about a third of what is left, is a candidate for M3's review.
 - M3a's review, interleaved and pinned, three runs each, every golden row unchanged:
   - `_sng_adj_push_pair` and `_sng_adj_push` call the reserve only for a full list and write in place, where
     `add_edge` used to reserve each list twice. A 5,000-edge build went from 493 to 313 µs, 181 µs of which is

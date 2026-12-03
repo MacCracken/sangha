@@ -36,10 +36,17 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   - Lorenz and the equilibria write into one caller buffer, where 1.1.0 allocates a `Vec` on each call.
   - The Cyrius-only `game_theory/ipd_tft_vs_defect_1000` plays 1,000 rounds in 18.7 µs, 19 ns a round for two
     indirect calls and their checks. 1.1.0 has no IPD benchmark.
-  - ‡ `network/density_100` (M3a, 2026-12-03, load 3.5, three pinned runs within 0.4 %) runs on the β = 0 ring
-    lattice of 100 nodes and k = 4 until Watts-Strogatz ports in M3b. 1.1.0 times it on `watts_strogatz(100, 4, 0.3)`,
-    which has the same 100 lists and 400 entries, all that `edge_count` walks; it is re-measured on that network at
-    M3b. `edge_count` steps a pointer through each list (M3a's review: 823 → 704 ns on its own).
+  - § The network twins (M3b, 2026-12-03) were measured at load 7, the lowest of three pinned runs. At that load
+    M3a's Cyrius-only rows ran 10–12 % above their load-3.5 figures, so these are likely high by as much; they are
+    re-measured at M3's milestone-end review.
+    - `network/density_100` now runs on its real input, `watts_strogatz(100, 4, 0.3)`. M3a timed it at 770 ns, load
+      3.5, on the β = 0 lattice, which has the same 100 lists and 400 entries. `edge_count` steps a pointer through
+      each list (M3a's review: 823 → 704 ns on its own).
+    - The generators build and drop each network inside the loop, as criterion drops each result.
+      `watts_strogatz_1000_10` was 493 µs before M3b's review and 291 µs after: plain allocation counters while
+      single-threaded, each lattice list reserved once, the pushes and the `Lcg`'s step written out (ADR-008
+      amended). What remains is mostly one allocation and one free per list (about 70 µs of it, and a third of
+      `barabasi_albert_100_3`): a first-block slab is the candidate for M3's review.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -51,12 +58,12 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `game_theory/find_nash_equilibria` | 21.2 ns | A | 28 ns | 1.3× |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
-| `network/density_100` | 225 ns | A | 770 ns ‡ | 3.4× |
+| `network/density_100` | 225 ns | A | 826 ns § | 3.7× |
 | `network/shortest_path_100` | 532 ns | B | — | — |
 | `network/average_path_length_50` | 14.5 µs | A | — | — |
 | `network/betweenness_centrality_50` | 40.5 µs | B | — | — |
-| `network/barabasi_albert_100_3` | 6.66 µs | A | — | — |
-| `network/watts_strogatz_1000_10` | 112 µs | A | — | — |
+| `network/barabasi_albert_100_3` | 6.66 µs | A | 21.4 µs § | 3.2× |
+| `network/watts_strogatz_1000_10` | 112 µs | A | 291 µs § | 2.6× |
 | `opinion/deffuant_interaction` | 7.28 ns | A | 20 ns | 2.7× |
 | `opinion/echo_chamber_index_100` | 156 ns | A | 739 ns | 4.7× |
 | `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |
@@ -134,8 +141,8 @@ networks come with their modules (M2b, M3).
 | `sort/f64_1e6` | 129 ms | 10⁶ distinct uniforms by total order: keys in place, an introsort, keys back. On probe 4's array (many duplicates), 152 ms against the probe's stand-in's 614 ms, measured together |
 | `sort/select_median_1e6` | 20.8 ms | the median of 10⁶ distinct uniforms; on probe 4's array 23 ms, the same as the probe's quickselect, measured together |
 | `sort/f64_1000` | 129 µs | 1,000 uniforms (Gini's benchmark size), the Lcg fill included |
-| `adjacency/build_ba_1e4_m3` | 2.88 ms | 10⁴ nodes, each linked to 3 earlier ones drawn by the Lcg (probe 2's BA-like build: 4.4 ms; M1 part 4: 4.06 ms; M3a's review, the pushes in place: 2.88 ms) |
-| `adjacency/build_drop_50` | 9.52 µs | a 50-node graph, 3 edges per node, built and dropped (probe 2: 20 µs; M1 part 4: 14.8 µs; M3a's review: 9.52 µs). The counted allocator's atomic adds cost 3% of it: 15.1 µs against 14.7 µs with plain increments, interleaved at M1 |
+| `adjacency/build_ba_1e4_m3` | 2.77 ms | 10⁴ nodes, each linked to 3 earlier ones drawn by the Lcg (probe 2's BA-like build: 4.4 ms; M1 part 4: 4.06 ms; M3a's review, the pushes in place: 2.88 ms; M3b's, plain counters and the pushes written out: 2.77 ms at load 7) |
+| `adjacency/build_drop_50` | 8.94 µs | a 50-node graph, 3 edges per node, built and dropped (probe 2: 20 µs; M1 part 4: 14.8 µs; M3a's review: 9.52 µs; M3b's: 8.94 µs at load 7). M1 measured the counter's atomic adds at 3 % of it; M3b's review measured them at a third of a bare allocate-and-free pair, and counts plainly while single-threaded |
 
 The network (M3a, 2026-12-03; `taskset -c 2`, the lowest of three runs at load 3.5, within 1.6 % of each other).
 1.1.0 has no benchmark of a build through `add_edge`, of the JSON, or of the distribution; its generators' twins come

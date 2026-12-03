@@ -643,12 +643,11 @@ fn bench_lattice(out: *SngSocialNetwork, n, k): i64 {
     return e;
 }
 
-# network/density_100: density of a 100-node network with 200 edges, 10^6 times. 1.1.0 times it on
-# watts_strogatz(100, 4, 0.3); until the generator ports (M3b) this is its β = 0 lattice, the same 100 lists and 400
-# entries, which is what `edge_count` walks.
+# network/density_100: density(&watts_strogatz(100, 4, 0.3)), 10^6 times (M3a timed it on the β = 0 lattice, the
+# same 100 lists and 400 entries).
 fn bench_network_density(): i64 {
     var net: SngSocialNetwork;
-    _bn_sink = _bn_sink + bench_lattice(&net, 100, 4);
+    _bn_sink = _bn_sink + sng_watts_strogatz(&net, 100, 4, 0.3);
     var b = bench_new("network/density_100");
     bench_batch_start(b);
     var i = 0;
@@ -660,6 +659,39 @@ fn bench_network_density(): i64 {
     bench_batch_stop(b, 1000000);
     bench_report(b);
     sng_network_drop(&net);
+    return 0;
+}
+
+# network/barabasi_albert_100_3: barabasi_albert_with_seed(100, 3, 42), built and dropped, 10^5 times (criterion drops
+# each result inside its loop too).
+fn bench_network_ba(): i64 {
+    var net: SngSocialNetwork;
+    var b = bench_new("network/barabasi_albert_100_3");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        _bn_sink = _bn_sink + sng_barabasi_albert_with_seed(&net, 100, 3, 42);
+        sng_network_drop(&net);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    return 0;
+}
+
+# network/watts_strogatz_1000_10: watts_strogatz_with_seed(1000, 10, 0.1, 42), built and dropped, 10^3 times.
+fn bench_network_ws(): i64 {
+    var net: SngSocialNetwork;
+    var b = bench_new("network/watts_strogatz_1000_10");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        _bn_sink = _bn_sink + sng_watts_strogatz_with_seed(&net, 1000, 10, 0.1, 42);
+        sng_network_drop(&net);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000);
+    bench_report(b);
     return 0;
 }
 
@@ -744,6 +776,8 @@ fn main(): i64 {
     bench_game_nash();
     bench_game_ipd();
     bench_network_density();
+    bench_network_ba();
+    bench_network_ws();
     bench_network_cyrius();
     if (_bn_sink == 1) { print("", 0); }
     return 0;

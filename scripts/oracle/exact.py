@@ -502,6 +502,20 @@ def d_density(toks):
     return [Fraction(2 * d_net_edges(lists), nc * (nc - 1)) if nc >= 2 else Fraction(0)]
 
 
+def d_ws_weights(toks):
+    """Watts-Strogatz's documented network: n nodes, each linked to its k nearest, rewiring keeping the edge count:
+    n·k/2 edges of weight 1, each stored at both ends."""
+    n, k = int(toks[0][2:]) % 2 ** 64, int(toks[1][2:]) % 2 ** 64
+    return [Fraction(1)] * (n * k)
+
+
+def d_ba_weights(toks):
+    """Barabási-Albert's documented network: an m-clique, then n − m newcomers with m edges each (m = 1: a tree of
+    n − 1 edges), every weight 1, each edge stored at both ends."""
+    n, m = int(toks[0][2:]) % 2 ** 64, int(toks[1][2:]) % 2 ** 64
+    return [Fraction(1)] * (2 * (m * (m - 1) // 2 + (n - m) * m))
+
+
 def d_network_from_json(toks):
     v = d_json_tree(unquote(toks[0][2:]))
     edges = v["edges"] if isinstance(v, dict) else v[1]
@@ -600,6 +614,10 @@ def models(root):
         "SocialNetwork::add_edge": ("the weights given, (b, w) and (a, w) appended", d_add_edge),
         "SocialNetwork::add_edge*": ("the weights given, in add order", d_build),
         "SocialNetwork::from_json": ("the decimals the document spells", d_network_from_json),
+        "watts_strogatz_with_seed": ("weight 1 on each of the n·k/2 edges, both ends", d_ws_weights),
+        "watts_strogatz": ("weight 1 on each of the n·k/2 edges, both ends", d_ws_weights),
+        "barabasi_albert_with_seed": ("weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends", d_ba_weights),
+        "barabasi_albert": ("weight 1 on each of the m(m−1)/2 + (n−m)m edges, both ends", d_ba_weights),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",

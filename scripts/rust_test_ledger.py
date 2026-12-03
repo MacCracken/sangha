@@ -36,27 +36,8 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
-    # network (M3a ported the type, its methods, density and the distribution): the generators' tests in M3b;
-    # clustering's, the paths' and betweenness's in M3c, with the generator tests that call them.
-    ("src/network.rs", "test_watts_strogatz_regular"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_rewiring_rate_matches_beta"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_full_rewiring"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_invalid_beta"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_saturated_node_terminates"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_with_seed_deterministic"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_different_seeds_differ"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_error_too_few_nodes"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_error_odd_k"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_error_k_ge_n"): "M3b",
-    ("src/network.rs", "test_watts_strogatz_no_multi_edges"): "M3b",
-    ("src/network.rs", "test_huge_generators_are_error_not_panic"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_node_count"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_edge_count"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_seeded_output_unchanged_from_1_0"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_deterministic"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_different_seeds"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_power_law"): "M3b",
-    ("src/network.rs", "test_barabasi_albert_invalid_params"): "M3b",
+    # network (M3a ported the type, its methods, density and the distribution; M3b the generators): clustering's,
+    # the paths' and betweenness's tests in M3c, with the generator tests that call them.
     ("src/network.rs", "test_watts_strogatz_clustering"): "M3c",
     ("src/network.rs", "test_barabasi_albert_m1_is_a_tree"): "M3c",
     ("src/network.rs", "test_clustering_coefficient_complete"): "M3c",

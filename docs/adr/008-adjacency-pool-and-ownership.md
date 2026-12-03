@@ -188,3 +188,28 @@ read it back, compare and drop both. They move neither the bump heap, the freeli
 pool. Each allocation of `new`, `add_edge`, `clone` and `from_json` is refused in turn, and each call is refused
 cleanly with nothing leaked. The fuzz harness also reads every mutated document as a network, under
 `--poison --bounds`.
+
+## Amendment, 2026-12-03 (M3b): what the generators cost, and what was cut
+
+The generators are mostly allocation and pushes. Interleaved A/Bs pinned to one core, every golden row unchanged:
+- **Plain counters while single-threaded.** `_sng_alloc` and `_sng_free` counted with two atomic adds: an
+  allocate-and-free pair cost 68 ns, against the freelist's own 45. Now they add plainly until the stdlib's
+  `_threads_active` is armed. `thread_create` sets it before a child runs; the stdlib's allocators skip their locks
+  on the same flag. Builds ran 10 % faster: Watts-Strogatz(1000, 10) 510 → 465 µs, Barabási-Albert(100, 3)
+  26.6 → 23.9 µs.
+- **Each lattice list reserved once.** Every Watts-Strogatz lattice list ends with k entries, so the generator reserves
+  k in each before building: one block per list where growing from empty took three. The benchmark's network went
+  from 497 to 355 µs.
+- **The pair push written out.** `_sng_adj_push_pair` and `_sng_adj_push` write their entries in place rather than
+  through a helper: 5,000 pushes into reserved lists went from 203 to 169 µs.
+- **The Lcg's step written out** in `next_f64` and `next_index`: 9 → 6–7 ns a draw.
+
+Together, `watts_strogatz_with_seed(1000, 10, 0.1, 42)` went from 493 to about 290 µs, against Rust's 112, at load 7.
+
+**Left for M3's review: a slab for the first blocks.** What remains is about one allocation and one free per list:
+- 1,000 for the Watts-Strogatz benchmark, about 70 µs of its 290;
+- about 100 for Barabási-Albert's, a third of its time.
+
+The table could carry one block holding every list's first block. Lists would leave it as they grow, and `drop` would
+free it once. That changes the adjacency's ownership rules, so it waits for the milestone-end review, measured
+against the M3c functions that read the lists.
