@@ -28,9 +28,9 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective", "coordination", "coalition"]
+          "network", "collective", "coordination", "coalition", "trust"]
 SCHEDULED = {
-    "trust": "M5b", "contagion": "M6",
+    "contagion": "M6",
 }
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
 # Rust type -> (Cyrius type, the `sng_<t>_` prefix of its functions). Each module adds its types at its milestone.
@@ -54,6 +54,9 @@ TYPES = {
     "ShapleyValues": ("SngShapleyValues", "shapley_values"),
     "StabilityStatus": ("SngStabilityStatus", "stability_status"),
     "CoalitionStructure": ("SngCoalitionStructure", "coalition_structure"),
+    "TrustRelation": ("SngTrustRelation", "trust_relation"),
+    "TrustNetwork": ("SngTrustNetwork", "trust_network"),
+    "ReputationScore": ("SngReputationScore", "reputation_score"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -66,7 +69,10 @@ MAPPED = {
     "opinion::Opinion: Deserialize": ["fn sng_opinion_from_json"],
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
-WAITING = {}
+WAITING = {
+    # trust (M5b part 1 ported the types and the scalar models): trust propagation in part 2.
+    "trust::trust_propagation": "M5b part 2",
+}
 
 
 def snake(camel):

@@ -91,6 +91,13 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       It is still about 8.5 ns a coalition, against Rust's 1 ns: one dependent load, an add and a compare per mask.
     - The Cyrius-only `coalition/shapley_value_20p_cyrius` (the port plan's 20-player timing: 2²⁰ values, 10⁷ subset
       steps) takes 102 ms.
+  - † The trust twins (M5b part 1, 2026-12-03): the lowest of three pinned runs at load 5, all three within 1.5 %.
+    - `reputation_aggregate_100` reads all 100 lists, 99 of them one relation to agent 99. It steps a pointer through
+      the lists' records, as `edge_count` does: 750 → 540 ns interleaved. That is still about 5.5 ns a list against
+      Rust's 1.1.
+    - `trust_decay` is mostly its correctly rounded `exp` (46 ns, ADR-006), against glibc's few nanoseconds.
+    - The first scratch run timed the aggregate at 1.41 µs and the decay at 99 ns, both cold: each was the first
+      thing its binary timed. Warmed by 3·10⁶ decays first, they settle as recorded.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -132,8 +139,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `contagion/contagion_threshold_ws_200` | 96.4 µs | A | — | — |
 | `trust/propagation_100_chain` | 890 ns | A | — | — |
 | `trust/propagation_signed_50` | 1.17 µs | A | — | — |
-| `trust/reputation_aggregate_100` | 108 ns | A | — | — |
-| `trust/trust_decay` | 7.77 ns | A | — | — |
+| `trust/reputation_aggregate_100` | 108 ns | A | 559 ns † | 5.2× |
+| `trust/trust_decay` | 7.77 ns | A | 67 ns † | 8.6× |
 
 ### Cyrius only
 

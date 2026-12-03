@@ -2517,6 +2517,157 @@ def coalition_model(fn, ins):
         return f.toks
 
 
+# ── trust (M5b part 1), modelled separately from gen.py ──
+
+def vt_text(literal):
+    if literal not in lib_text("trust"):
+        raise ValueError(f"validate: trust.rs has no {literal!r}")
+    return literal
+
+
+def vt_level(x, name):
+    """validate_trust_level: finite, then in [-1, 1], the message error.rs's `must` form fills."""
+    vp_check(x, name, "validate_finite")
+    if x < -1.0 or x > 1.0:
+        vt_text('"{name} must be in [-1, 1], got {level}"')
+        vc_fail(fill(ERR_FORMS["must"], name=name, requirement="in [-1, 1]", value=display_f64(x)))
+
+
+def vt_pair(nc, lists, a, b):
+    if a >= nc or b >= nc:
+        vt_text('"agent index {index} out of bounds for {agent_count} agents"')
+        vc_fail(f"agent index {a if a > b else b} out of bounds for {nc} agents")
+    if len(lists) != nc:
+        vt_text('"relations length {} != agent_count {}"')
+        vc_fail(f"relations length {len(lists)} != agent_count {nc}")
+
+
+def vt_validate(nc, lists):
+    if len(lists) != nc:
+        vc_fail(f"relations length {len(lists)} != agent_count {nc}")
+    for i in range(len(lists)):
+        for target, level in lists[i]:
+            if not target < nc:
+                vt_text('"relations[{i}] has target {target} out of bounds"')
+                vc_fail(f"relations[{i}] has target {target} out of bounds")
+            vt_level(level, "trust_level")
+
+
+def vt_doc(nc, lists):
+    inner = ",".join("[" + ",".join(f"[{j},{vg_num(w)}]" for j, w in lst) + "]" for lst in lists)
+    return '{"agent_count":' + str(nc) + ',"relations":[' + inner + "]}"
+
+
+def trust_model(fn, ins):
+    try:
+        if fn == "TrustRelation::new":
+            vt_level(tok_f(ins[2]), "trust_level")
+            return list(ins)
+        if fn == "TrustRelation::to_json":
+            return [s_tok('{"truster":' + str(tok_i(ins[0]) % TWO64) + ',"trustee":' + str(tok_i(ins[1]) % TWO64) +
+                          ',"trust_level":' + vg_num(tok_f(ins[2])) + "}")]
+        if fn in ("TrustRelation::from_json", "TrustNetwork::from_json", "ReputationScore::from_json"):
+            try:
+                d = VDoc(tok_raw(ins[0]))
+                node = d.value(0)
+
+                def usize(n):
+                    if n[0] != "num" or v_num(n[1])[0] != "u64":
+                        raise VRefuse()
+                    return v_num(n[1])[1]
+                if fn == "ReputationScore::from_json":
+                    d.skip_ws()
+                    if d.i != len(d.b):
+                        raise VRefuse()
+                    got = v_struct(node, ("agent", "score"))
+                    return [f"i:{as_i64(usize(got['agent']))}", f_tok(v_f64_field(got["score"]))]
+                if fn == "TrustRelation::from_json":
+                    got = v_struct(node, ("truster", "trustee", "trust_level"))
+                    a, b, level = usize(got["truster"]), usize(got["trustee"]), v_f64_field(got["trust_level"])
+                    vt_level(level, "trust_level")
+                    out = [f"i:{as_i64(a)}", f"i:{as_i64(b)}", f_tok(level)]
+                else:
+                    got = v_struct(node, ("agent_count", "relations"))
+                    nc = usize(got["agent_count"])
+                    lists = []
+
+                    def items(node):
+                        return vg_seq(node, len(node[1]) if node[0] == "arr" else -1)
+                    for lst in items(got["relations"]):
+                        lists.append([(usize(e[0]), v_f64_field(e[1])) for e in (vg_seq(x, 2) for x in items(lst))])
+                    vt_validate(nc, lists)
+                    out = vn_write(nc, lists)
+                d.skip_ws()
+                if d.i != len(d.b):
+                    raise VRefuse()
+                return out
+            except VRefuse:
+                return ["E:Deserialize"]
+        if fn == "TrustNetwork::add_trust*":
+            n, count = tok_i(ins[0]), int(ins[1][2:])
+            lists = [[] for _ in range(n)]
+            out = []
+            for k in range(count):
+                a, b, w = tok_i(ins[2 + 3 * k]) % TWO64, tok_i(ins[3 + 3 * k]) % TWO64, tok_f(ins[4 + 3 * k])
+                try:
+                    vt_pair(n, lists, a, b)
+                    vt_level(w, "trust_level")
+                    targets = [x for x, _ in lists[a]]
+                    if b in targets:
+                        lists[a][targets.index(b)] = (b, w)
+                    else:
+                        lists[a].append((b, w))
+                    out.append("i:0")
+                except VFail as f:
+                    out += f.toks
+            return out + vn_write(n, lists)
+        if fn == "ReputationScore::new":
+            return list(ins)
+        if fn == "ReputationScore::to_json":
+            return [s_tok('{"agent":' + str(tok_i(ins[0]) % TWO64) + ',"score":' + vg_num(tok_f(ins[1])) + "}")]
+        if fn == "trust_decay":
+            level, steps, rate = (tok_f(x) for x in ins)
+            vt_level(level, "trust_level")
+            vp_check(steps, "time_steps", "validate_non_negative")
+            vp_check(rate, "decay_rate", "validate_non_negative")
+            return [f_tok(level * MP.exp(-rate * steps))]
+        if fn == "betrayal_impact":
+            cur, sev = tok_f(ins[0]), tok_f(ins[1])
+            vt_level(cur, "current_trust")
+            vp_check(sev, "severity", "validate_finite")
+            if sev < 0.0 or sev > 1.0:
+                vt_text('"severity must be in [0, 1], got {severity}"')
+                vc_fail(fill(ERR_FORMS["must"], name="severity", requirement="in [0, 1]", value=display_f64(sev)))
+            return [f_tok(r_max(cur - sev * abs(cur), -1.0))]
+        if not fn.startswith("TrustNetwork::") and fn != "reputation_aggregate":
+            return None
+        nc, lists, at = vn_read(ins, 0)
+        if fn == "TrustNetwork::validate":
+            vt_validate(nc, lists)
+            return []
+        if fn == "TrustNetwork::to_json":
+            return [s_tok(vt_doc(nc, lists))]
+        if fn == "TrustNetwork::get_trust":
+            a, b = tok_i(ins[at]) % TWO64, tok_i(ins[at + 1]) % TWO64
+            vt_pair(nc, lists, a, b)
+            found = [w for x, w in lists[a] if x == b]
+            return ["n:"] if not found else [f_tok(found[0])]
+        if fn == "reputation_aggregate":
+            target = tok_i(ins[at]) % TWO64
+            if not target < nc:
+                vc_fail(vt_text("target agent index out of bounds"))
+            ws, wt = 0.0, 0.0
+            for lst in lists:
+                for x, level in lst:
+                    if x == target:
+                        ws += level * abs(level)
+                        wt += abs(level)
+            return [f"i:{as_i64(target)}", f_tok(ws / wt if wt > 0.0 else 0.0)]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -2595,6 +2746,9 @@ def model(fn, ins, consts):
     coal_rows = coalition_model(fn, ins)
     if coal_rows is not None:
         return coal_rows
+    trust_rows = trust_model(fn, ins)
+    if trust_rows is not None:
+        return trust_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

@@ -274,3 +274,21 @@ into a fresh block, freed if the check or the trailing text refuses. The `coalit
 
 `ShapleyValues` is a plain derive, and `StabilityStatus` reads through the unit-variant reader. Five validating types
 remain: `TrustNetwork` and `TrustRelation` (M5b), and `EmotionalState`, `SisState` and `HatfieldConfig` (M6).
+
+## Amendment, 2026-12-03 (M5b part 1): the trust relation and the trust network
+
+`TrustRelation` reads 1.1.0's private `Raw { truster: usize, trustee: usize, trust_level: f64 }` and passes it to
+`new` (the level finite, then in [-1, 1]). `TrustNetwork` reads `Raw { agent_count: usize, relations:
+Vec<Vec<(usize, f64)>> }` and runs `validate()`: the shape, then each list's targets and levels in order. Both follow
+M3a's rule: the leading value's end, then the prefix read and checked, then the trailing text. The network's lists
+come through the adjacency reader it shares with `SocialNetwork` (`_sng_adj_from_json`, moved to
+`src/adjacency.cyr`), into an arena sized to parse once. The `trust` corpus reads 13 relation and 17 network
+documents:
+- the sequence forms;
+- each check's refusal, with and without a malformed tail, and a valid document with a tail;
+- agents and targets of 2⁶³ (ADR-005 row 5 accepts the port's refusal);
+- null, out-of-range and −0 levels, a level past f64's range;
+- triples for pairs, bare numbers for pairs, missing fields and unknown members.
+
+`ReputationScore` is a plain derive (11 documents). Three validating types remain, all in M6: `EmotionalState`,
+`SisState` and `HatfieldConfig`.

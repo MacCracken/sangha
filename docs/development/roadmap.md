@@ -80,6 +80,18 @@ decision rather than a bug fix:
   marginals, and where it is small next to them it carries their rounding: φ = 0.073 from marginals near ±10 at n = 7.
   The weights' recurrence adds a few ulp of its own (the |S|² game's 10 comes out 10.00000000000002). Candidate: exact
   accumulation, or the weights as exact rationals.
+- The accuracy report (M5b part 1) finds three things in trust.rs:
+  - `trust::trust_decay` is up to 49.8 ulp from the exact t · e^(−r·s), with 114 of 178 outputs correctly rounded.
+    `exp` is correctly rounded, but its argument −r·s is a rounded product, and `exp` turns the product's absolute
+    error into a relative one of |r·s| times it (r·s ≈ 74.5 at the worst row). Candidate: the product split exactly
+    (an fma or Dekker's two-product) and e^(hi + lo) as e^hi · (1 + lo).
+  - `trust::betrayal_impact` is up to 6.1 ulp from the exact max(−1, t − s·|t|), with 214 of 260 outputs correctly
+    rounded. t − s·|t| cancels as s nears 1 (0.3 − 0.9·0.3 gives 0.02999999999999997). Candidate: t·(1 − s) for
+    t ≥ 0 and t·(1 + s) for t < 0; 1 − s is exact for s ≥ 0.5 (Sterbenz), so one rounding remains.
+  - `trust::reputation_aggregate` returns 0 for a network edited to hold a NaN level among the target's relations: Σ|t|
+    is NaN, `total > 0.0` is false, and the score falls back to "no trusters", discarding every other relation. A
+    network read from JSON or built by `add_trust` can't hold one. Candidate: run `validate()` first, or return
+    NaN.
 - `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
   probability is well defined for any `p` (only the theorem's monotone
   improvement needs `p > 0.5`).

@@ -337,3 +337,20 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
   k, &len)` returns coalition k's members, owned by s, and `sng_coalition_structure_len(s)` the count.
 - **Row 5.** `merge_coalitions`' and `split_coalition`'s indices and split point are usizes' bits, compared unsigned,
   so −1 is out of bounds as usize::MAX is. Members are any words, printed unsigned in the JSON.
+
+**Amended 2026-12-03 (M5b part 1): trust.**
+- **Row 4.** `TrustNetwork { agent_count, relations: Vec<Vec<(usize, f64)>> }` is `SngTrustNetwork { agent_count;
+  relations: SngAdjacency }`, the network's own layout (ADR-008): one list of (target, level) per agent, in insertion
+  order, directed. `sng_trust_network_relations(net)` hands out the adjacency for 1.1.0's public `relations`, as
+  `sng_network_edges` does. `TrustRelation` and `ReputationScore` own nothing, so each is a plain struct filled by its
+  constructor.
+- **Row 2.** `get_trust`'s `Result<Option<f64>>` is Ok(1) with the level at an out-pointer, or Ok(0) for `None`, with
+  nothing written.
+- **Row 5.** Agents, the agent count and targets are usizes' bits, compared and printed unsigned: `agent index {} out
+  of bounds for {} agents` names the larger agent as a usize. A document holding one of 2⁶³ or more is refused as
+  serde_json's error. 1.1.0 reads a relation's or a score's (it checks no agent) and refuses a network's for its
+  shape or its target; row 5 accepts the port's refusal (4 rows).
+- **Row 6.** `TrustNetwork::new(n)` returns `SNG_ERR_OUT_OF_MEMORY` where 1.1.0 panics, and `add_trust` does when a
+  list can't grow.
+- **Shape.** `add_trust` sets an existing relation in place (1.1.0's fix of 1.0's duplicate). `reputation_aggregate`
+  runs no shape check, as in 1.1.0: every list the network holds is read.

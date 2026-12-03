@@ -271,6 +271,84 @@ fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64
     return SNG_ERR_NONE;
 }
 
+# ── serde's `Vec<Vec<(usize, f64)>>` (the network's edges, the trust network's relations) ───────────────
+# These call src/json.cyr's writers and readers, so a file that includes this one includes that one too.
+
+# A reader's arena for a document of these lists, in bytes per byte of document: a weighted network's documents need
+# about 28, bare `[0,0]` entries 41, so one parse does; a document of many empty lists (66) parses twice (M3a's
+# review: the default 24 parsed every network twice, 608 µs for 100 nodes). The network's and the trust network's
+# readers both start here.
+const _SNG_ADJ_JSON_ARENA = 48;
+
+# Appends the lists as serde writes them, `[[[1,0.5]],[],[[0,-1.5]]]`: each list an array of `[neighbour, weight]`
+# tuples, the neighbours as usizes (unsigned), a weight that is not finite as `null`. The caller reserves the room
+# (3 bytes a list, `_SNG_JSON_F64_ROOM` + 24 an entry, and its own text). SNG_ERR_NONE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_adj_w_json(sb, a: *SngAdjacency): i64 {
+    var table = a.table;
+    var e = _sng_json_w_lit(sb, "[");
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < a.n) {
+        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+        var data = load64(table + i * 24);
+        var len = load64(table + i * 24 + 8);
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < len) {
+            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+            var w: f64 = load64(data + k * 16 + 8);
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+            k = k + 1;
+        }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+        i = i + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
+# serde's derive of a `Vec<Vec<(usize, f64)>>` from the node v into a fresh adjacency at out: an array of arrays,
+# each entry a 2-tuple (exactly two values) of a usize and an f64 (any JSON number in its range, so finite). On failure
+# out holds what was read so far, for the caller to drop. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_adj_from_json(v, out: *SngAdjacency): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+    var lists = bayan_json_v_arr_len(v);
+    var e = _sng_adj_new(out, lists);
+    if (e != SNG_ERR_NONE) { return e; }
+    var pair[16];
+    var i = 0;
+    while (i < lists) {
+        var lv = bayan_json_v_arr_get(v, i);
+        if (lv == 0 || bayan_json_v_tag(lv) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+        var m = bayan_json_v_arr_len(lv);
+        if (m > 0) {
+            e = _sng_adj_reserve(out, i, m);
+            if (e != SNG_ERR_NONE) { return e; }
+        }
+        var k = 0;
+        while (k < m) {
+            e = _sng_json_fixed_array(bayan_json_v_arr_get(lv, k), 2, &pair);
+            var j = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&pair), &j); }
+            var wb = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&pair + 8), &wb); }
+            if (e != SNG_ERR_NONE) { return e; }
+            var w: f64 = 0.0;
+            store64(&w, wb);
+            e = _sng_adj_push(out, i, j, w);                   # reserved: never fails
+            if (e != SNG_ERR_NONE) { return e; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
 # ── the public adjacency (M3a; ADR-005 row 4, amended) ──────────────────────────────────
 # 1.1.0's `Vec<Vec<(usize, f64)>>` is public: `SocialNetwork.edges` and `TrustNetwork.relations` are public fields, and
 # the contagion functions take one. Cyrius takes no field's address, so `sng_network_edges` gives the network's, and

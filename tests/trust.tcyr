@@ -1,0 +1,626 @@
+# trust.tcyr — rust-old/src/trust.rs's unit tests for what M5b part 1 ports (the trust relation, the trust network,
+# decay, betrayal, reputation, their types' JSON), each naming the Rust test it carries; the propagation's tests port in
+# part 2. Then the port's own: the messages and their order, a usize's bits, the found flag, edited networks, the JSON
+# forms, null pointers, refused allocations and a soak.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/adjacency.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/trust.cyr"
+
+# |a − b| < tol.
+fn tc_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tc_msg(e: *SngError, want): i64 {
+    var msg[1024];
+    var mt, mn = sng_error_message(e, &msg, 1024);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tc_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# A network of n agents, asserted.
+fn tc_net(net: *SngTrustNetwork, n): i64 {
+    assert_eq(sng_trust_network_new(net, n), SNG_ERR_NONE, "a network");
+    return 0;
+}
+
+# add_trust, asserted.
+fn tc_add(net: *SngTrustNetwork, a, b, level: f64): i64 {
+    assert_eq(sng_trust_network_add_trust(net, a, b, level), SNG_ERR_NONE, "add_trust");
+    return 0;
+}
+
+# The value of a Result-of-f64 call, asserting it is Ok (NaN otherwise).
+fn tc_f(t, v): f64 {
+    assert_eq(is_ok(t), 1, "Ok");
+    var x: f64 = 0x7FF8000000000000;
+    if (is_ok(t) == 1) { x = v; }
+    return x;
+}
+
+# rust src/trust.rs: test_trust_relation_valid
+fn test_trust_relation_valid() {
+    test_group("trust_relation_valid");
+    var r: SngTrustRelation;
+    assert_eq(sng_trust_relation_new(&r, 0, 1, 0.5), SNG_ERR_NONE, "made");
+    assert(r.truster == 0 && r.trustee == 1 && tc_near(r.trust_level, 0.5, 0.0000000001) == 1, "its fields");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_relation_out_of_range
+fn test_trust_relation_out_of_range() {
+    test_group("trust_relation_out_of_range");
+    var r: SngTrustRelation;
+    assert(sng_trust_relation_new(&r, 0, 1, 1.5) != SNG_ERR_NONE, "1.5");
+    assert(sng_trust_relation_new(&r, 0, 1, -1.5) != SNG_ERR_NONE, "-1.5");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_relation_nan
+fn test_trust_relation_nan() {
+    test_group("trust_relation_nan");
+    var r: SngTrustRelation;
+    assert(sng_trust_relation_new(&r, 0, 1, 0x7FF8000000000000) != SNG_ERR_NONE, "NaN");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_relation_boundaries
+fn test_trust_relation_boundaries() {
+    test_group("trust_relation_boundaries");
+    var r: SngTrustRelation;
+    assert_eq(sng_trust_relation_new(&r, 0, 1, 1.0), SNG_ERR_NONE, "1");
+    assert_eq(sng_trust_relation_new(&r, 0, 1, -1.0), SNG_ERR_NONE, "-1");
+    assert_eq(sng_trust_relation_new(&r, 0, 1, 0.0), SNG_ERR_NONE, "0");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_add_and_get
+fn test_trust_network_add_and_get() {
+    test_group("trust_network_add_and_get");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.8);
+    var lv: f64 = 0.0;
+    var t, v = sng_trust_network_get_trust(&net, 0, 1, &lv);
+    assert(is_ok(t) == 1 && v == 1 && lv == 0.8, "Some(0.8)");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_get_nonexistent
+fn test_trust_network_get_nonexistent() {
+    test_group("trust_network_get_nonexistent");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var lv: f64 = 0.0;
+    var t, v = sng_trust_network_get_trust(&net, 0, 1, &lv);
+    assert(is_ok(t) == 1 && v == 0, "None");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_out_of_bounds
+fn test_trust_network_out_of_bounds() {
+    test_group("trust_network_out_of_bounds");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    assert(sng_trust_network_add_trust(&net, 0, 5, 0.5) != SNG_ERR_NONE, "add to 5 of 3");
+    var t, v = sng_trust_network_get_trust(&net, 5, 0, 0);
+    assert_eq(is_err_result(t), 1, "get from 5 of 3");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_asymmetric
+fn test_trust_network_asymmetric() {
+    test_group("trust_network_asymmetric");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.9);
+    var t, v = sng_trust_network_get_trust(&net, 1, 0, 0);
+    assert(is_ok(t) == 1 && v == 0, "no trust back");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_decay_zero_time
+fn test_trust_decay_zero_time() {
+    test_group("trust_decay_zero_time");
+    var t, v = sng_trust_decay(0.8, 0.0, 0.5);
+    assert(tc_near(tc_f(t, v), 0.8, 0.0000000001) == 1, "unchanged");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_decay_positive
+fn test_trust_decay_positive() {
+    test_group("trust_decay_positive");
+    var t, v = sng_trust_decay(0.8, 10.0, 0.1);
+    var e1: f64 = _sng_exp(-1.0);
+    var expected: f64 = 0.8 * e1;
+    assert(tc_near(tc_f(t, v), expected, 0.0000000001) == 1, "0.8 e^-1");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_decay_negative_trust
+fn test_trust_decay_negative_trust() {
+    test_group("trust_decay_negative_trust");
+    var t, v = sng_trust_decay(-0.5, 5.0, 0.2);
+    var d: f64 = tc_f(t, v);
+    assert(d > -0.5 && d < 0.0, "toward 0, still negative");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_decay_invalid_rate
+fn test_trust_decay_invalid_rate() {
+    test_group("trust_decay_invalid_rate");
+    var t, v = sng_trust_decay(0.5, 1.0, -0.1);
+    assert_eq(is_err_result(t), 1, "a negative rate");
+    return 0;
+}
+
+# rust src/trust.rs: test_betrayal_full_severity
+fn test_betrayal_full_severity() {
+    test_group("betrayal_full_severity");
+    var t, v = sng_betrayal_impact(0.8, 1.0);
+    assert(tc_near(tc_f(t, v), 0.0, 0.0000000001) == 1, "0");
+    return 0;
+}
+
+# rust src/trust.rs: test_betrayal_zero_severity
+fn test_betrayal_zero_severity() {
+    test_group("betrayal_zero_severity");
+    var t, v = sng_betrayal_impact(0.8, 0.0);
+    assert(tc_near(tc_f(t, v), 0.8, 0.0000000001) == 1, "unchanged");
+    return 0;
+}
+
+# rust src/trust.rs: test_betrayal_half
+fn test_betrayal_half() {
+    test_group("betrayal_half");
+    var t, v = sng_betrayal_impact(0.8, 0.5);
+    assert(tc_near(tc_f(t, v), 0.4, 0.0000000001) == 1, "halved");
+    return 0;
+}
+
+# rust src/trust.rs: test_betrayal_invalid_severity
+fn test_betrayal_invalid_severity() {
+    test_group("betrayal_invalid_severity");
+    var t, v = sng_betrayal_impact(0.5, 1.5);
+    assert_eq(is_err_result(t), 1, "1.5");
+    t, v = sng_betrayal_impact(0.5, -0.1);
+    assert_eq(is_err_result(t), 1, "-0.1");
+    return 0;
+}
+
+# rust src/trust.rs: test_reputation_unanimous
+fn test_reputation_unanimous() {
+    test_group("reputation_unanimous");
+    var net: SngTrustNetwork;
+    tc_net(&net, 4);
+    tc_add(&net, 0, 3, 0.8);
+    tc_add(&net, 1, 3, 0.8);
+    tc_add(&net, 2, 3, 0.8);
+    var r: SngReputationScore;
+    assert_eq(sng_reputation_aggregate(&net, 3, &r), SNG_ERR_NONE, "aggregated");
+    assert(r.agent == 3 && tc_near(r.score, 0.8, 0.0000000001) == 1, "0.8");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_reputation_mixed
+fn test_reputation_mixed() {
+    test_group("reputation_mixed");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 2, 0.9);
+    tc_add(&net, 1, 2, -0.3);
+    var r: SngReputationScore;
+    assert_eq(sng_reputation_aggregate(&net, 2, &r), SNG_ERR_NONE, "aggregated");
+    assert(tc_near(r.score, 0.6, 0.0000000001) == 1, "(0.81 - 0.09) / 1.2");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_reputation_no_trusters
+fn test_reputation_no_trusters() {
+    test_group("reputation_no_trusters");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var r: SngReputationScore;
+    assert_eq(sng_reputation_aggregate(&net, 0, &r), SNG_ERR_NONE, "aggregated");
+    assert(tc_near(r.score, 0.0, 0.0000000001) == 1, "0");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_reputation_out_of_bounds
+fn test_reputation_out_of_bounds() {
+    test_group("reputation_out_of_bounds");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    var r: SngReputationScore;
+    assert(sng_reputation_aggregate(&net, 5, &r) != SNG_ERR_NONE, "5 of 3");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_relation_serde_roundtrip
+fn test_trust_relation_serde_roundtrip() {
+    test_group("trust_relation_serde_roundtrip");
+    var r: SngTrustRelation;
+    assert_eq(sng_trust_relation_new(&r, 0, 1, 0.7), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_trust_relation_to_json(&r, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"truster\":0,\"trustee\":1,\"trust_level\":0.7}") == 1, "serde's text");
+    var back: SngTrustRelation;
+    assert_eq(sng_trust_relation_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(back.truster == 0 && back.trustee == 1 && back.trust_level == 0.7, "equal");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_serde_roundtrip
+fn test_trust_network_serde_roundtrip() {
+    test_group("trust_network_serde_roundtrip");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    tc_add(&net, 0, 1, 0.5);
+    tc_add(&net, 2, 0, -1.0);
+    var sb = str_builder_new();
+    assert_eq(sng_trust_network_to_json(&net, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"agent_count\":3,\"relations\":[[[1,0.5]],[],[[0,-1.0]]]}") == 1, "serde's text");
+    var back: SngTrustNetwork;
+    assert_eq(sng_trust_network_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_trust_network_eq(&net, &back), 1, "equal");
+    sng_trust_network_drop(&back);
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_network_deserialize_rejects_invalid
+fn test_trust_network_deserialize_rejects_invalid() {
+    test_group("trust_network_deserialize_rejects_invalid");
+    var net: SngTrustNetwork;
+    var short = "{\"agent_count\":3,\"relations\":[[],[]]}";
+    assert(sng_trust_network_from_json(short, strlen(short), &net) != SNG_ERR_NONE, "two lists for three agents");
+    var oob = "{\"agent_count\":2,\"relations\":[[[7,0.5]],[]]}";
+    assert(sng_trust_network_from_json(oob, strlen(oob), &net) != SNG_ERR_NONE, "target 7");
+    var level = "{\"agent_count\":2,\"relations\":[[[1,1.5]],[]]}";
+    assert(sng_trust_network_from_json(level, strlen(level), &net) != SNG_ERR_NONE, "level 1.5");
+    return 0;
+}
+
+# rust src/trust.rs: test_reputation_score_serde_roundtrip
+fn test_reputation_score_serde_roundtrip() {
+    test_group("reputation_score_serde_roundtrip");
+    var r: SngReputationScore;
+    assert_eq(sng_reputation_score_new(&r, 2, 0.75), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_reputation_score_to_json(&r, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"agent\":2,\"score\":0.75}") == 1, "serde's text");
+    var back: SngReputationScore;
+    assert_eq(sng_reputation_score_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(back.agent == 2 && back.score == 0.75, "equal");
+    return 0;
+}
+
+# rust src/trust.rs: test_add_trust_updates_existing_relation
+fn test_add_trust_updates_existing_relation() {
+    test_group("add_trust_updates_existing_relation");
+    var net: SngTrustNetwork;
+    tc_net(&net, 2);
+    tc_add(&net, 0, 1, 0.9);
+    tc_add(&net, 0, 1, 0.2);
+    var lv: f64 = 0.0;
+    var t, v = sng_trust_network_get_trust(&net, 0, 1, &lv);
+    assert(is_ok(t) == 1 && v == 1 && lv == 0.2, "Some(0.2)");
+    assert_eq(_sng_adj_len(_sng_trust_adj(&net), 0), 1, "one relation, updated in place");
+    var r: SngReputationScore;
+    assert_eq(sng_reputation_aggregate(&net, 1, &r), SNG_ERR_NONE, "aggregated");
+    assert(tc_near(r.score, 0.2, 0.000000000000001) == 1, "one opinion, not two");
+    sng_trust_network_drop(&net);
+    return 0;
+}
+
+# rust src/trust.rs: test_betrayal_deepens_distrust
+fn test_betrayal_deepens_distrust() {
+    test_group("betrayal_deepens_distrust");
+    var t, v = sng_betrayal_impact(-0.5, 0.5);
+    assert(tc_near(tc_f(t, v), -0.75, 0.000000000000001) == 1, "-0.75");
+    t, v = sng_betrayal_impact(-0.8, 1.0);
+    var floor: f64 = tc_f(t, v);
+    assert(floor == -1.0, "floored at -1");
+    t, v = sng_betrayal_impact(0.0, 1.0);
+    var zero: f64 = tc_f(t, v);
+    assert(zero == 0.0, "0 stays 0");
+    var ok = 1;
+    var i = 0 - 10;
+    while (i <= 10) {
+        var fi: f64 = f64_from(i);
+        var tt: f64 = fi / 10.0;
+        var j = 0;
+        while (j <= 10) {
+            var fj: f64 = f64_from(j);
+            var s: f64 = fj / 10.0;
+            var tb, vb = sng_betrayal_impact(tt, s);
+            var after: f64 = vb;
+            if (is_ok(tb) != 1 || after > tt) { ok = 0; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert(ok == 1, "never increases trust");
+    return 0;
+}
+
+# rust src/trust.rs: test_trust_relation_deserialize_rejects_invalid
+fn test_trust_relation_deserialize_rejects_invalid() {
+    test_group("trust_relation_deserialize_rejects_invalid");
+    var doc = "{\"truster\":0,\"trustee\":1,\"trust_level\":2.0}";
+    var r: SngTrustRelation;
+    assert(sng_trust_relation_from_json(doc, strlen(doc), &r) != SNG_ERR_NONE, "level 2");
+    return 0;
+}
+
+# The port's own: 1.1.0's messages, their order, a usize's bits (ADR-005 row 5) and edited networks.
+fn test_messages() {
+    test_group("messages");
+    var e: SngError;
+    var r: SngTrustRelation;
+    var nan: f64 = 0x7FF8000000000000;
+    var inf: f64 = 0x7FF0000000000000;
+    assert(sng_trust_relation_new(&r, 0, 1, nan, &e) != 0 &&
+      tc_msg(&e, "computation error: trust_level must be finite, got NaN") == 1, "NaN");
+    assert(sng_trust_relation_new(&r, 0, 1, -1.5, &e) != 0 &&
+      tc_msg(&e, "computation error: trust_level must be in [-1, 1], got -1.5") == 1, "the range");
+    var net: SngTrustNetwork;
+    tc_net(&net, 3);
+    assert(sng_trust_network_add_trust(&net, 1, 0 - 1, nan, &e) != 0 &&
+      tc_msg(&e, "computation error: agent index 18446744073709551615 out of bounds for 3 agents") == 1,
+      "the larger index, unsigned, before the level");
+    assert(sng_trust_network_add_trust(&net, 4, 9, 0.5, &e) != 0 &&
+      tc_msg(&e, "computation error: agent index 9 out of bounds for 3 agents") == 1, "the larger of two");
+    assert(sng_trust_network_add_trust(&net, 0, 1, inf, &e) != 0 &&
+      tc_msg(&e, "computation error: trust_level must be finite, got inf") == 1, "the level");
+    net.relations.n = 2;
+    assert(sng_trust_network_add_trust(&net, 0, 1, 0.5, &e) != 0 &&
+      tc_msg(&e, "computation error: relations length 2 != agent_count 3") == 1, "an edited network: the shape");
+    var t, v = sng_trust_network_get_trust(&net, 2, 0, 0, &e);
+    assert(is_err_result(t) == 1, "get_trust too");
+    assert(sng_trust_network_validate(&net, &e) != 0, "validate too");
+    var rs: SngReputationScore;
+    assert_eq(sng_reputation_aggregate(&net, 2, &rs), SNG_ERR_NONE, "reputation runs no shape check");
+    net.relations.n = 3;
+    tc_add(&net, 1, 2, 0.5);
+    store64(load64(net.relations.table + 24), 9);
+    assert(sng_trust_network_validate(&net, &e) != 0 &&
+      tc_msg(&e, "computation error: relations[1] has target 9 out of bounds") == 1, "an edited target");
+    store64(load64(net.relations.table + 24), 2);
+    var huge: f64 = 2.0;
+    store64(load64(net.relations.table + 24) + 8, load64(&huge));
+    assert(sng_trust_network_validate(&net, &e) != 0 &&
+      tc_msg(&e, "computation error: trust_level must be in [-1, 1], got 2") == 1, "an edited level");
+    assert(sng_reputation_aggregate(&net, 0 - 1, &rs, &e) != 0 &&
+      tc_msg(&e, "computation error: target agent index out of bounds") == 1, "a usize target");
+    sng_trust_network_drop(&net);
+    var t2, v2 = sng_trust_decay(nan, -1.0, -1.0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: trust_level must be finite, got NaN") == 1,
+      "decay: the level first");
+    t2, v2 = sng_trust_decay(0.5, -1.0, -1.0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: time_steps must be non-negative, got -1") == 1,
+      "then the time");
+    t2, v2 = sng_trust_decay(0.5, 1.0, inf, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: decay_rate must be finite, got inf") == 1,
+      "then the rate");
+    t2, v2 = sng_betrayal_impact(1.5, nan, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: current_trust must be in [-1, 1], got 1.5") == 1,
+      "betrayal: the trust first");
+    t2, v2 = sng_betrayal_impact(0.5, nan, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: severity must be finite, got NaN") == 1,
+      "then the severity");
+    t2, v2 = sng_betrayal_impact(0.5, 1.5, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: severity must be in [0, 1], got 1.5") == 1,
+      "its range");
+    t2, v2 = sng_betrayal_impact(-0.0, 0.5);
+    assert(is_ok(t2) == 1 && v2 == 0x8000000000000000, "-0 - 0.5 · |-0| = -0, which max(·, -1) keeps");
+    return 0;
+}
+
+# The port's own: the JSON forms, the validating readers' order (ADR-005 row 15), copies and equality.
+fn test_json_forms_and_copies() {
+    test_group("json_forms_and_copies");
+    var e: SngError;
+    var r: SngTrustRelation;
+    var rseq = " [3, 4, -0.25] ";
+    assert_eq(sng_trust_relation_from_json(rseq, strlen(rseq), &r), SNG_ERR_NONE, "the sequence form");
+    assert(r.truster == 3 && r.trustee == 4 && r.trust_level == -0.25, "read");
+    var rbad = "{\"truster\":0,\"trustee\":1,\"trust_level\":2.0} x";
+    assert_eq(sng_trust_relation_from_json(rbad, strlen(rbad), &r, &e), SNG_ERR_COMPUTATION_ERROR,
+      "validated before the tail");
+    var rtail = "{\"truster\":0,\"trustee\":1,\"trust_level\":1} x";
+    assert_eq(sng_trust_relation_from_json(rtail, strlen(rtail), &r, &e), SNG_ERR_DESERIALIZE, "then the tail");
+    var rbig = "{\"truster\":9223372036854775808,\"trustee\":1,\"trust_level\":1}";
+    assert_eq(sng_trust_relation_from_json(rbig, strlen(rbig), &r, &e), SNG_ERR_DESERIALIZE, "2^63 (row 5)");
+    assert(r.truster == 3, "out untouched");
+    var net: SngTrustNetwork;
+    var nseq = "[2, [[[1, 0.5], [0, -1]], []]]";
+    assert_eq(sng_trust_network_from_json(nseq, strlen(nseq), &net), SNG_ERR_NONE, "the sequence form");
+    assert(net.agent_count == 2 && _sng_adj_len(_sng_trust_adj(&net), 0) == 2, "read, a self-loop kept");
+    var c: SngTrustNetwork;
+    assert_eq(sng_trust_network_clone(&c, &net), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_trust_network_eq(&c, &net), 1, "equal");
+    tc_add(&c, 1, 0, 0.3);
+    assert_eq(sng_trust_network_eq(&c, &net), 0, "differ");
+    assert_eq(sng_trust_network_clone(&net, &net, &e), SNG_ERR_COMPUTATION_ERROR, "not onto itself");
+    sng_trust_network_drop(&c);
+    sng_trust_network_drop(&net);
+    sng_trust_network_drop(&net);
+    sng_trust_network_drop(0);
+    var nbad = "{\"agent_count\":2,\"relations\":[[[7,0.5]],[]]} [";
+    assert_eq(sng_trust_network_from_json(nbad, strlen(nbad), &net, &e), SNG_ERR_COMPUTATION_ERROR,
+      "validated before the tail");
+    assert(tc_msg(&e, "computation error: relations[0] has target 7 out of bounds") == 1, "its message");
+    var ntail = "{\"agent_count\":1,\"relations\":[[]]} [";
+    assert_eq(sng_trust_network_from_json(ntail, strlen(ntail), &net, &e), SNG_ERR_DESERIALIZE, "then the tail");
+    var nnull = "{\"agent_count\":1,\"relations\":[[[0,null]]]}";
+    assert_eq(sng_trust_network_from_json(nnull, strlen(nnull), &net, &e), SNG_ERR_DESERIALIZE, "a null level");
+    assert(net.agent_count == 0 && net.relations.n == 0, "out empty");
+    var rs: SngReputationScore;
+    var sseq = "[7, -0.5e0]";
+    assert_eq(sng_reputation_score_from_json(sseq, strlen(sseq), &rs), SNG_ERR_NONE, "the sequence form");
+    assert(rs.agent == 7 && rs.score == -0.5, "read");
+    var sneg = "{\"agent\":-1,\"score\":1}";
+    assert_eq(sng_reputation_score_from_json(sneg, strlen(sneg), &rs, &e), SNG_ERR_DESERIALIZE, "a negative agent");
+    var sb = str_builder_new();
+    var nr: SngReputationScore;
+    assert_eq(sng_reputation_score_new(&nr, 0 - 1, 0x7FF8000000000000), SNG_ERR_NONE, "made");
+    assert_eq(sng_reputation_score_to_json(&nr, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"agent\":18446744073709551615,\"score\":null}") == 1, "usize::MAX and null");
+    assert(sng_trust_network_relations(0) == 0, "no relations for a null network");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of the network's constructor, add_trust, clone and reader refused in turn, cleanly,
+# then granted; then 10^3 rounds of add_trust, get_trust, reputation, decay, betrayal and the JSON with the heap and
+# the pool unmoved.
+fn test_allocations_and_soak() {
+    test_group("allocations_and_soak");
+    var base: SngTrustNetwork;
+    tc_net(&base, 4);
+    tc_add(&base, 0, 1, 0.5);
+    tc_add(&base, 2, 3, -0.5);
+    var doc = "{\"agent_count\":3,\"relations\":[[[1,0.5]],[[2,-0.25],[0,1.0]],[]]}";
+    var e: SngError;
+    var o: SngTrustNetwork;
+    o.agent_count = 0;
+    o.relations.n = 0;
+    o.relations.table = 0;
+    var clean = 1;
+    var which = 0;
+    while (which < 4) {
+        var live = _sng_alloc_live_blocks();
+        var done = 0;
+        var j = 0;
+        while (done == 0 && j < 10) {
+            _sng_alloc_fail_after(j);
+            var code = SNG_ERR_NONE;
+            if (which == 0) {
+                code = sng_trust_network_new(&o, 5, &e);
+            } elif (which == 1) {
+                code = sng_trust_network_clone(&o, &base, &e);
+            } elif (which == 2) {
+                code = sng_trust_network_from_json(doc, strlen(doc), &o, &e);
+            } else {
+                code = sng_trust_network_add_trust(&base, 3, 0, 0.75, &e);
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (code == SNG_ERR_NONE) {
+                done = 1;
+                if (which < 3) { sng_trust_network_drop(&o); }
+            } elif (code != SNG_ERR_OUT_OF_MEMORY || o.agent_count != 0) {
+                clean = 0;
+            }
+            if (_sng_scratch_claimed() != 0) { clean = 0; }
+            j = j + 1;
+        }
+        if (done == 0 || j < 2 || _sng_alloc_live_blocks() != live + which / 3) { clean = 0; }
+        which = which + 1;
+    }
+    assert(clean == 1, "each refused cleanly, then granted");
+    var sb = str_builder_new();
+    var back: SngTrustNetwork;
+    var rs: SngReputationScore;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live2 = 0;
+    var held = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live2 = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var lv: f64 = 0.0;
+        var code2 = sng_trust_network_add_trust(&base, 0, 1, 0.25);
+        var t, v = sng_trust_network_get_trust(&base, 0, 1, &lv);
+        code2 = code2 + sng_reputation_aggregate(&base, 1, &rs);
+        var t2, v2 = sng_trust_decay(0.8, 10.0, 0.1);
+        var t3, v3 = sng_betrayal_impact(-0.5, 0.5);
+        store64(sb + 8, 0);
+        code2 = code2 + sng_trust_network_to_json(&base, sb);
+        code2 = code2 + sng_trust_network_from_json(load64(sb), load64(sb + 8), &back);
+        if (code2 != 0 || v != 1 || lv != 0.25 || rs.score != 0.25 || is_ok(t2) + is_ok(t3) != 2 ||
+          sng_trust_network_eq(&base, &back) != 1) {
+            same = 0;
+        }
+        sng_trust_network_drop(&back);
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live2 && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    sng_trust_network_drop(&base);
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_trust_relation_valid();
+    test_trust_relation_out_of_range();
+    test_trust_relation_nan();
+    test_trust_relation_boundaries();
+    test_trust_network_add_and_get();
+    test_trust_network_get_nonexistent();
+    test_trust_network_out_of_bounds();
+    test_trust_network_asymmetric();
+    test_trust_decay_zero_time();
+    test_trust_decay_positive();
+    test_trust_decay_negative_trust();
+    test_trust_decay_invalid_rate();
+    test_betrayal_full_severity();
+    test_betrayal_zero_severity();
+    test_betrayal_half();
+    test_betrayal_invalid_severity();
+    test_reputation_unanimous();
+    test_reputation_mixed();
+    test_reputation_no_trusters();
+    test_reputation_out_of_bounds();
+    test_trust_relation_serde_roundtrip();
+    test_trust_network_serde_roundtrip();
+    test_trust_network_deserialize_rejects_invalid();
+    test_reputation_score_serde_roundtrip();
+    test_add_trust_updates_existing_relation();
+    test_betrayal_deepens_distrust();
+    test_trust_relation_deserialize_rejects_invalid();
+    test_messages();
+    test_json_forms_and_copies();
+    test_allocations_and_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

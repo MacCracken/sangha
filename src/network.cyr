@@ -255,7 +255,6 @@ fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_to_json needs a network and a builder");
     }
     var lists = net.edges.n;
-    var table = net.edges.table;
     # At most 48 bytes around the lists, 3 per list (`[]` and a comma) and 56 per entry: `[`, 20 digits, `,`, the
     # f64's room, `]` and a comma. Each f64 then finds its room already there.
     var need = _sng_sz_add(_sng_sz_add(48, _sng_sz_mul(3, lists)),
@@ -266,36 +265,11 @@ fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
     e = _sng_json_w_key(sb, "node_count", 1);
     if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, net.node_count); }
     if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "edges", 0); }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-    var i = 0;
-    while (e == SNG_ERR_NONE && i < lists) {
-        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-        var data = load64(table + i * 24);
-        var len = load64(table + i * 24 + 8);
-        var k = 0;
-        while (e == SNG_ERR_NONE && k < len) {
-            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
-            var w: f64 = load64(data + k * 16 + 8);
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-            k = k + 1;
-        }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-        i = i + 1;
-    }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]}"); }
+    if (e == SNG_ERR_NONE) { e = _sng_adj_w_json(sb, _sng_net_adj(net)); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
     if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
     return SNG_ERR_NONE;
 }
-
-# The reader's arena, in bytes per byte of document: a weighted network's documents need about 28, bare `[0,0]` entries
-# 41, so one parse does; a document of many empty lists (66) parses twice (M3a's review: the default 24 parsed every
-# network twice, 608 µs for 100 nodes).
-const _SNG_NET_JSON_ARENA = 48;
 
 # serde's derive of 1.1.0's `Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }` from the node v into out (map
 # or sequence form; each entry a 2-tuple; each weight any JSON number in f64's range, so always finite). On failure
@@ -311,38 +285,8 @@ fn _sng_net_read(v, out: *SngSocialNetwork): i64 {
     var nc = 0;
     e = _sng_json_usize(load64(&slots), &nc);
     if (e != SNG_ERR_NONE) { return e; }
-    var ev = load64(&slots + 8);
-    if (bayan_json_v_tag(ev) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
-    var lists = bayan_json_v_arr_len(ev);
-    var adj = _sng_net_adj(out);
-    e = _sng_adj_new(adj, lists);
+    e = _sng_adj_from_json(load64(&slots + 8), _sng_net_adj(out));
     if (e != SNG_ERR_NONE) { return e; }
-    var pair[16];
-    var i = 0;
-    while (i < lists) {
-        var lv = bayan_json_v_arr_get(ev, i);
-        if (lv == 0 || bayan_json_v_tag(lv) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
-        var m = bayan_json_v_arr_len(lv);
-        if (m > 0) {
-            e = _sng_adj_reserve(adj, i, m);
-            if (e != SNG_ERR_NONE) { return e; }
-        }
-        var k = 0;
-        while (k < m) {
-            e = _sng_json_fixed_array(bayan_json_v_arr_get(lv, k), 2, &pair);
-            var j = 0;
-            if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&pair), &j); }
-            var wb = 0;
-            if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&pair + 8), &wb); }
-            if (e != SNG_ERR_NONE) { return e; }
-            var w: f64 = 0.0;
-            store64(&w, wb);
-            e = _sng_adj_push(adj, i, j, w);                   # reserved: never fails
-            if (e != SNG_ERR_NONE) { return e; }
-            k = k + 1;
-        }
-        i = i + 1;
-    }
     out.node_count = nc;
     return SNG_ERR_NONE;
 }
@@ -367,7 +311,7 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
     var end = _sng_json_value_end(text, n);
     if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
     var doc[_SNG_JSON_DOC_SIZE];
-    var e = _sng_json_open_sized(&doc, text, end, _SNG_NET_JSON_ARENA);
+    var e = _sng_json_open_sized(&doc, text, end, _SNG_ADJ_JSON_ARENA);
     if (e == SNG_ERR_NONE) { e = _sng_net_read(_sng_json_root(&doc), out); }
     _sng_json_close(&doc);
     if (e != SNG_ERR_NONE) {

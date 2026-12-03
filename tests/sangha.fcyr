@@ -1,9 +1,9 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
 # part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a),
-# coordination's five (M4b) and coalition's four (M5a), on documents mutated from valid ones by a seeded
-# xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut; the text truncated; two
-# documents spliced; deep nesting).
+# coordination's five (M4b), coalition's four (M5a) and trust's three (M5b), on documents mutated from valid ones by a
+# seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut; the text truncated;
+# two documents spliced; deep nesting).
 #
 # For each it checks:
 # - a refusal is SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, (for the error reader) SNG_ERR_BUFFER_TOO_SMALL or (for
@@ -32,13 +32,14 @@ include "src/collective_data.cyr"
 include "src/collective.cyr"
 include "src/coordination.cyr"
 include "src/coalition.cyr"
+include "src/trust.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[32];
+var fz_seeds: i64[40];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -577,6 +578,98 @@ fn fz_coalition(p, n) {
     return 0;
 }
 
+# A validating reader's refusal: serde_json's, out of memory, or the validation's with a message that renders.
+fn fz_refusal(c, e: *SngError, what, p, n) {
+    if (c == SNG_ERR_COMPUTATION_ERROR) {
+        var msg[256];
+        var mt, mn = sng_error_message(e, &msg, 256);
+        if (is_ok(mt) != 1 || mn < 20) { fz_bad(what, p, n); }
+        fz_fold(mn);
+    } elif (c != SNG_ERR_NONE && c != SNG_ERR_DESERIALIZE && c != SNG_ERR_OUT_OF_MEMORY) {
+        fz_bad(what, p, n);
+    }
+    return 0;
+}
+
+# trust's readers on one document: a refusal is fz_refusal's (the reputation score's has no validation) and leaves
+# its value untouched; an accepted network validates, and every accepted value round-trips, the two texts the same
+# bytes and the two values equal.
+fn fz_trust(p, n) {
+    var r: SngTrustRelation;
+    var rs: SngReputationScore;
+    var net: SngTrustNetwork;
+    var e: SngError;
+    var e2: SngError;
+    r.truster = 0 - 7;
+    rs.agent = 0 - 7;
+    var c1 = sng_trust_relation_from_json(p, n, &r, &e);
+    var c2 = sng_trust_network_from_json(p, n, &net, &e2);
+    var c3 = sng_reputation_score_from_json(p, n, &rs);
+    fz_fold(c1 * 64 + c2 * 8 + c3);
+    fz_refusal(c1, &e, "trust relation code or message", p, n);
+    fz_refusal(c2, &e2, "trust network code or message", p, n);
+    if (c3 != SNG_ERR_NONE && c3 != SNG_ERR_DESERIALIZE && c3 != SNG_ERR_OUT_OF_MEMORY) {
+        fz_bad("reputation score code", p, n);
+    }
+    if (c1 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var r2: SngTrustRelation;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w1 = sng_trust_relation_to_json(&r, fz_sb);
+        var b1 = sng_trust_relation_from_json(load64(fz_sb), load64(fz_sb + 8), &r2);
+        var v1 = sng_trust_relation_to_json(&r2, fz_sb2);
+        var l1: f64 = r.trust_level;
+        var l2: f64 = r2.trust_level;
+        if (w1 != 0 || b1 != 0 || v1 != 0 || fz_same_text() != 1 || r2.truster != r.truster ||
+          r2.trustee != r.trustee || load64(&l1) != load64(&l2)) {
+            fz_bad("trust relation round trip", p, n);
+        }
+        fz_fold(r.truster ^ r.trustee);
+    } elif (r.truster != 0 - 7) {
+        fz_bad("a refused trust relation left filled", p, n);
+    }
+    if (c2 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        if (sng_trust_network_validate(&net) != SNG_ERR_NONE || net.relations.n != net.agent_count) {
+            fz_bad("an accepted trust network is malformed", p, n);
+        }
+        var back: SngTrustNetwork;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w2 = sng_trust_network_to_json(&net, fz_sb);
+        var b2 = sng_trust_network_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+        var v2 = sng_trust_network_to_json(&back, fz_sb2);
+        if (w2 != 0 || b2 != 0 || v2 != 0 || fz_same_text() != 1 || sng_trust_network_eq(&net, &back) != 1) {
+            fz_bad("trust network round trip", p, n);
+        }
+        fz_fold(net.agent_count);
+        sng_trust_network_drop(&back);
+        sng_trust_network_drop(&net);
+    } elif (net.agent_count != 0 || net.relations.n != 0) {
+        fz_bad("a refused trust network left filled", p, n);
+    }
+    if (c3 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var rs2: SngReputationScore;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w3 = sng_reputation_score_to_json(&rs, fz_sb);
+        var b3 = sng_reputation_score_from_json(load64(fz_sb), load64(fz_sb + 8), &rs2);
+        var v3 = sng_reputation_score_to_json(&rs2, fz_sb2);
+        var s1: f64 = rs.score;
+        var s2: f64 = rs2.score;
+        if (w3 != 0 || b3 != 0 || v3 != 0 || fz_same_text() != 1 || rs2.agent != rs.agent ||
+          load64(&s1) != load64(&s2)) {
+            fz_bad("reputation score round trip", p, n);
+        }
+        fz_fold(rs.agent);
+    } elif (rs.agent != 0 - 7) {
+        fz_bad("a refused reputation score left filled", p, n);
+    }
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -637,6 +730,7 @@ fn fz_pass(seed, count) {
         fz_collective(fz_doc, n);
         fz_coordination(fz_doc, n);
         fz_coalition(fz_doc, n);
+        fz_trust(fz_doc, n);
         if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
         fz_cases = fz_cases + 1;
         k = k + 1;
@@ -653,6 +747,7 @@ fn fuzz_main(data, len) {
     fz_collective(data, len);
     fz_coordination(data, len);
     fz_coalition(data, len);
+    fz_trust(data, len);
     return 0;
 }
 
@@ -696,7 +791,10 @@ fn main() {
     fz_seeds[29] = "{\"player_count\":2,\"values\":[0.0,1.0,2.0,3.5]} \"Unstable\"";
     fz_seeds[30] = " [[1.0,-0.5,2e3]] [0, [7]] ";
     fz_seeds[31] = "{\"coalitions\":[[0,1],[],[2,3,4]]}";
-    fz_nseeds = 32;
+    fz_seeds[32] = "{\"truster\":0,\"trustee\":1,\"trust_level\":0.7} {\"agent\":2,\"score\":0.75}";
+    fz_seeds[33] = "{\"agent_count\":3,\"relations\":[[[1,0.5]],[],[[0,-1.0]]]}";
+    fz_seeds[34] = " [3, [[[1, 0.5], [2, -0.25]], [], [[0, 1e0]]]] [7, -0.0, 2.0] ";
+    fz_nseeds = 35;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

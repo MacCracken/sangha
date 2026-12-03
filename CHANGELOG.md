@@ -415,6 +415,33 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - coalition.rs's last 6 tests are ported (338 of 425 in all), with the port's own: the messages and their order,
     the accessor's bounds, the JSON forms, copies, every allocation refused, and a 10³-round soak. The fuzz harness
     runs the structure's reader.
+- M5b part 1, `trust`'s types and scalar models.
+  - `src/trust.cyr` holds:
+    - `SngTrustRelation`, validated, with its validating JSON;
+    - `SngTrustNetwork`, the network's layout with directed relations. It has `_new`, `_add_trust` (an existing
+      relation set in place, 1.1.0's fix), `_get_trust` (a found flag), `_validate`, `_relations`, `_drop`,
+      `_clone`, `_eq` and its validating JSON;
+    - `SngReputationScore`, with its JSON;
+    - `sng_trust_decay` (class C, its correctly rounded `exp`), `sng_betrayal_impact` and
+      `sng_reputation_aggregate`.
+
+    ADR-005 and ADR-007 are amended.
+  - The adjacency's JSON writer and reader move from `src/network.cyr` to `src/adjacency.cyr`, now that the network
+    and the trust network share them; every network row is unchanged.
+  - Golden `trust`, 1,131 rows agreed by both models, replays on four targets; 4 are accepted by ADR-005 row 5. The
+    rows cover 1.1.0's tests' and benchmark's networks, 30 seeded add sequences and 15 seeded dense networks, edited
+    networks (short, out-of-range targets, levels past [-1, 1] or NaN), the scalar models on grids and at their
+    edges, and the three types' JSON. `trust_decay` is gated at 0 ulp.
+
+    The accuracy report finds three things in 1.1.0's arithmetic (roadmap):
+    - `trust_decay` is up to 49.8 ulp off, from the rounded exponent −rate·steps;
+    - `betrayal_impact` is up to 6.1 ulp off, from t − s·|t| cancelling as s nears 1;
+    - `reputation_aggregate` gives 0 for a network edited to hold a NaN level, whatever the other relations hold.
+  - 27 of trust.rs's tests are ported (365 of 425 in all), with the port's own: the messages and their order, the
+    JSON forms, copies, every allocation refused and a soak. The propagation's 12 tests and the integration test
+    port with it in part 2. The fuzz harness runs the three new readers.
+  - The Rust twins at load 5: `reputation_aggregate_100` 559 ns (Rust 108 ns) and `trust_decay` 67 ns (7.77 ns),
+    most of it the correctly rounded `exp`.
 
 ### Changed
 
@@ -422,6 +449,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M5b part 1: `reputation_aggregate` steps a pointer through the lists' records instead of indexing them, as the
+  network's `edge_count` does: 750 → 540 ns on Rust's 100-agent twin, interleaved and pinned, three runs each, every
+  golden row unchanged.
 - M5a part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
   - the core check finds each coalition's lowest member by an inline scan (half the masks are odd, so one step on
     average) and steps its pointers: `is_core_stable_10p` 15.8 → 9.1 µs;

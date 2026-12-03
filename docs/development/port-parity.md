@@ -2120,3 +2120,91 @@ non-negative, got -1`. Form 9 can't carry the index, and an earlier draft read `
 - coverage is 154 of 154 public functions;
 - surface parity, the ledgers (338 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 31. M5b part 1: trust's types and scalar models (2026-12-03)
+
+M5b is split in two by size. This part ports trust.rs's three types and its three scalar models. Part 2 ports
+`trust_propagation`, the signed best-path search with its layer deduplication, and its 12 tests and the integration
+test.
+
+**The types.**
+- `TrustNetwork { agent_count, relations }` takes the network's layout: an `SngAdjacency` in place, one list of
+  (target, level) per agent, in insertion order. The relations are directed, so `add_trust` pushes one entry where
+  `add_edge` pushes two. It sets an existing relation in place (1.1.0's fix of 1.0's duplicate). `get_trust` returns
+  a found flag with the level at an out-pointer (ADR-005 row 2).
+- `TrustRelation` and `ReputationScore` own nothing, so each is a plain struct its constructor fills.
+- Agents, the count and targets are usizes' bits, compared and printed unsigned; `agent index {} out of bounds for {}
+  agents` names the larger of the two (ADR-005 amended).
+
+**The checks** are 1.1.0's, in its order: `check_pair` (both agents, then the shape), then the level, finite before
+in [-1, 1]. `validate` checks the shape, then each list's targets and levels in order. `reputation_aggregate` checks
+only its target, as 1.1.0 does, and reads every list the network holds. Each model's ranges are tested inline first,
+and 1.1.0's validators run only to name a failure.
+
+**The scalar models.**
+- `trust_decay` is t · e^(−r·s), class C. Its `exp` is the correctly rounded one (ADR-006), so all 207 rows are gated
+  at 0 ulp.
+- `betrayal_impact` is max(−1, t − s·|t|), through the port's `_sng_max`. Trust shrinks toward 0 and distrust deepens
+  (1.1.0's fix of 1.0). `betrayal_impact(-0.0, 0.5)` is −0, as in Rust.
+- `reputation_aggregate` is Σ t·|t| / Σ |t| over the relations to the target, each from +0, and 0 when there are
+  none. It steps a pointer through the lists' records (750 → 540 ns).
+
+**The JSON.** `TrustRelation` and `TrustNetwork` are the fifth and sixth validating structs (ADR-007 amended). Each
+reads 1.1.0's private `Raw` and validates it before the trailing text is checked. The network's lists come through
+the adjacency's reader, which moves with its writer from `src/network.cyr` to `src/adjacency.cyr` now that two types
+share them; every network row is unchanged. `ReputationScore` is a plain derive. A NaN level or score is written as
+`null`, as serde_json does.
+
+**Golden `trust`: 1,131 rows**, both models in agreement:
+
+| Function | Rows | Class |
+|---|---:|---|
+| `TrustRelation::new` / `to_json` / `from_json` | 29 / 4 / 13 | A |
+| `TrustNetwork::add_trust*` | 39 | A |
+| `TrustNetwork::validate` / `get_trust` | 37 / 252 | A |
+| `TrustNetwork::to_json` / `from_json` | 11 / 17 | A |
+| `ReputationScore::new` / `to_json` / `from_json` | 5 / 5 / 11 | A |
+| `trust_decay` | 207 | C, 0 ulp |
+| `betrayal_impact` | 283 | B |
+| `reputation_aggregate` | 218 | B |
+
+The networks are 1.1.0's tests' and benchmark's, 30 seeded add sequences, 15 seeded dense networks and 9 edited ones:
+short, an out-of-range target, levels past [-1, 1] or NaN, a count of 2⁶³.
+
+The two models differ:
+- gen.py transcribes 1.1.0;
+- validate.py sets relations through a target-index lookup, sums the reputation in a generator, and reads the
+  documents through its own reader.
+
+All rows replay on four targets; 4 are accepted by ADR-005 row 5. Those are documents holding an agent or a target of
+2⁶³: 1.1.0 reads a relation's and a score's (it checks no agent) and refuses a network's for its shape or target. A
+`TrustRelation::to_json` row with a NaN level is built through the public fields, as 1.1.0 allows; the harness first
+built it through the validating constructor, which refuses NaN.
+
+**The accuracy report** finds three things in 1.1.0's arithmetic (roadmap):
+- `trust_decay` is up to 49.8 ulp off, from its rounded exponent: r·s ≈ 74.5 carries the product's half-ulp error
+  into e^x, 74.5 times over;
+- `betrayal_impact` is up to 6.1 ulp off, from t − s·|t| cancelling as s nears 1;
+- `reputation_aggregate` gives 0 for an edited network holding a NaN level, whatever its other relations hold.
+
+**Tests:** 27 of trust.rs's 39 tests (`tests/trust.tcyr`, 139 assertions; 365 of 425 Rust tests in all). The other
+12 call `trust_propagation` and wait for part 2, with the integration test `test_trust_chain_decay`. The port's own
+tests cover:
+- each message, in order, with usize agents;
+- the JSON forms and copies;
+- every allocation of `new`, `add_trust`, the clone and the reader refused in turn;
+- a soak with the heap and the pool unmoved.
+
+The fuzz harness runs the three readers, with three new seeds.
+
+**Twins** (†, load 5, three pinned runs within 1.5 %):
+- `reputation_aggregate_100` takes 559 ns (Rust 108 ns, 5.2×);
+- `trust_decay` takes 67 ns (7.77 ns, 8.6×), most of it the correctly rounded `exp`.
+
+**Surface.** trust.rs's public items are all mapped but `trust_propagation`, which waits for part 2.
+
+**Gates:** all steps exit 0 in 404 s, at load 5–6, on the first run:
+- the nineteen test files pass on four targets, with one parity summary line on all four (60,170 ok, 25 accepted);
+- coverage is 173 of 173 public functions;
+- surface parity, the ledgers (365 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

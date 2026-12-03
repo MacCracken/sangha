@@ -43,4 +43,5 @@ modules = [
     "src/collective.cyr",
     "src/coordination.cyr",
     "src/coalition.cyr",
+    "src/trust.cyr",
 ]

@@ -96,6 +96,11 @@ Modules (in tests/golden/modules.txt order):
   `CoalitionStructure` (A: `new` and its JSON), `merge_coalitions` and `split_coalition` (A, every index pair and split
   point of 1.1.0's tests' and seeded structures, out of range as usize::MAX too). A structure is `v:n`, then each
   coalition `v:len` and its members.
+- trust: src/trust.rs (M5b part 1): `TrustRelation` (A, `new` and its validating JSON), `TrustNetwork` (A:
+  `add_trust` as whole sequences, every result kept, then the network; `get_trust`, `None` as `n:`; `validate` over
+  edited networks; its validating JSON), `ReputationScore` with its JSON (A), `trust_decay` (C, MPFR's `exp`),
+  `betrayal_impact` (B) and `reputation_aggregate` (B, every list read, edited networks among them). A trust network
+  is the social network's tokens: `i:agent_count v:lists`, each list `v:len` and its `i:target f:level` entries.
 """
 import decimal
 import math
@@ -4393,11 +4398,336 @@ def gen_structures(m, row):
         m.row("CoalitionStructure::from_json", "A", [g.sb(raw)], outs)
 
 
+# ── trust (rust-old/src/trust.rs, M5b part 1): the types and the scalar models ──
+
+TRUST_SNIPPETS = (
+    'fn validate_trust_level(level: f64, name: &str) -> Result<()> { validate_finite(level, name)?; if '
+    '(-1.0..=1.0).contains(&level) { Ok(()) } else { Err(SanghaError::ComputationError(format!( "{name} must be in '
+    '[-1, 1], got {level}" ))) } }',
+    'fn agent_out_of_bounds(index: usize, agent_count: usize) -> SanghaError { SanghaError::ComputationError(format!( '
+    '"agent index {index} out of bounds for {agent_count} agents" )) }',
+    "#[derive(Debug, Clone, Copy, PartialEq, Serialize)] #[non_exhaustive] pub struct TrustRelation { pub truster: "
+    "usize, pub trustee: usize, pub trust_level: f64, }",
+    "TrustRelation::new(raw.truster, raw.trustee, raw.trust_level) .map_err(serde::de::Error::custom)",
+    "#[derive(Debug, Clone, PartialEq, Serialize)] #[non_exhaustive] pub struct TrustNetwork { pub agent_count: usize, "
+    "pub relations: Vec<Vec<(usize, f64)>>, }",
+    "let net = TrustNetwork { agent_count: raw.agent_count, relations: raw.relations, }; "
+    "net.validate().map_err(serde::de::Error::custom)?; Ok(net)",
+    'fn check_shape(&self) -> Result<()> { if self.relations.len() == self.agent_count { Ok(()) } else { '
+    'Err(SanghaError::ComputationError(format!( "relations length {} != agent_count {}", self.relations.len(), '
+    'self.agent_count ))) } }',
+    "if truster >= self.agent_count || trustee >= self.agent_count { return Err("
+    "agent_out_of_bounds(truster.max(trustee), self.agent_count)); } self.check_shape()",
+    'self.check_pair(truster, trustee)?; validate_trust_level(trust_level, "trust_level")?; let relations = &mut '
+    'self.relations[truster]; match relations.iter_mut().find(|(t, _)| *t == trustee) { Some(existing) => existing.1 = '
+    'trust_level, None => relations.push((trustee, trust_level)), } Ok(())',
+    'self.check_shape()?; for (i, neighbors) in self.relations.iter().enumerate() { for &(target, level) in neighbors '
+    '{ if target >= self.agent_count { return Err(SanghaError::ComputationError(format!( "relations[{i}] has target '
+    '{target} out of bounds" ))); } validate_trust_level(level, "trust_level")?; } } Ok(())',
+    "#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] #[non_exhaustive] "
+    "pub struct ReputationScore { pub agent: usize, pub score: f64, }",
+    'validate_trust_level(trust_level, "trust_level")?; validate_non_negative(time_steps, "time_steps")?; '
+    'validate_non_negative(decay_rate, "decay_rate")?; Ok(trust_level * exp(-decay_rate * time_steps))',
+    'validate_trust_level(current_trust, "current_trust")?; validate_finite(severity, "severity")?; if '
+    '!(0.0..=1.0).contains(&severity) { return Err(SanghaError::ComputationError(format!( "severity must be in [0, 1], '
+    'got {severity}" ))); } Ok((current_trust - severity * current_trust.abs()).max(-1.0))',
+    'if target >= network.agent_count { return Err(SanghaError::ComputationError( "target agent index out of '
+    'bounds".into(), )); } let mut weighted_sum = 0.0; let mut weight_total = 0.0; for neighbors in &network.relations '
+    '{ for &(t, level) in neighbors { if t == target { let w = level.abs(); weighted_sum += level * w; weight_total += '
+    'w; } } } let score = if weight_total > 0.0 { weighted_sum / weight_total } else { 0.0 };',
+)
+
+
+def tr_level(t, level, name):
+    v_finite(level, name, t)
+    if not -1.0 <= level <= 1.0:
+        fail(f"{name} must be in [-1, 1], got {rust_display(level)}")
+
+
+def tr_shape(net):
+    if len(net.edges) != net.node_count:
+        fail(f"relations length {len(net.edges)} != agent_count {net.node_count}")
+
+
+def tr_pair(net, a, b):
+    if a >= net.node_count or b >= net.node_count:
+        fail(f"agent index {max(a, b)} out of bounds for {net.node_count} agents")
+    tr_shape(net)
+
+
+def tr_add(t, net, a, b, w):
+    tr_pair(net, a, b)
+    tr_level(t, w, "trust_level")
+    lst = net.edges[a]
+    for k, (target, _) in enumerate(lst):
+        if target == b:
+            lst[k] = (b, w)
+            return
+    lst.append((b, w))
+
+
+def tr_get(net, a, b):
+    tr_pair(net, a, b)
+    for target, w in net.edges[a]:
+        if target == b:
+            return w
+    return None
+
+
+def tr_validate(t, net):
+    tr_shape(net)
+    for i, lst in enumerate(net.edges):
+        for target, w in lst:
+            if target >= net.node_count:
+                fail(f"relations[{i}] has target {target} out of bounds")
+            tr_level(t, w, "trust_level")
+
+
+def tr_decay(t, level, steps, rate):
+    tr_level(t, level, "trust_level")
+    v_non_negative(steps, "time_steps", t)
+    v_non_negative(rate, "decay_rate", t)
+    return level * mpfr.exp(-rate * steps)
+
+
+def tr_betrayal(t, cur, sev):
+    tr_level(t, cur, "current_trust")
+    v_finite(sev, "severity", t)
+    if not 0.0 <= sev <= 1.0:
+        fail(f"severity must be in [0, 1], got {rust_display(sev)}")
+    return rmax(cur - sev * abs(cur), -1.0)
+
+
+def tr_reputation(net, target):
+    if target >= net.node_count:
+        fail("target agent index out of bounds")
+    ws, wt = 0.0, 0.0
+    for lst in net.edges:
+        for tg, level in lst:
+            if tg == target:
+                w = abs(level)
+                ws = ws + level * w
+                wt = wt + w
+    return target, (ws / wt if wt > 0.0 else 0.0)
+
+
+def tr_doc(net):
+    return ('{"agent_count":' + str(net.node_count) + ',"relations":[' + ",".join(
+        "[" + ",".join("[" + str(j) + "," + json_f64(w) + "]" for j, w in lst) + "]" for lst in net.edges) + "]}")
+
+
+def read_trust_net(t, raw):
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["agent_count", "relations"])
+    nc = read_usize_node(got["agent_count"])
+    if not is_seq(got["relations"]):
+        raise Refuse()
+    lists = []
+    for lv in got["relations"]:
+        if not is_seq(lv):
+            raise Refuse()
+        lst = []
+        for ev in lv:
+            if not (is_seq(ev) and len(ev) == 2):
+                raise Refuse()
+            lst.append((read_usize_node(ev[0]), read_f64_node(ev[1])))
+        lists.append(lst)
+    net = Net(nc, lists)
+    tr_validate(t, net)
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return net
+
+
+def read_trust_relation(t, raw):
+    end = serde_value_end(raw)
+    got = read_struct(serde_parse(raw[:end]), ["truster", "trustee", "trust_level"])
+    a, b = read_usize_node(got["truster"]), read_usize_node(got["trustee"])
+    level = read_f64_node(got["trust_level"])
+    tr_level(t, level, "trust_level")
+    if raw[end:].strip(b" \t\n\r"):
+        raise Refuse()
+    return a, b, level
+
+
+def gen_trust():
+    m = g.Module("trust")
+    t = error_templates()
+    for snippet in TRUST_SNIPPETS:
+        rustsrc.require("trust", snippet)
+    rng = Rng(0x74727573)                     # "trus"
+
+    def row(fn, cls, ins, compute, text):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        m.row(fn, cls, ins, outs, text=f"{text} -> {g.human_list(outs[:12])}")
+    rel = lambda a, b, w: [g.i(i64(a)), g.i(i64(b)), g.f(w)]   # noqa: E731
+    # TrustRelation: the level at its edges and at the special values; agents as usizes.
+    rels = [(0, 1, 0.5), (0, 1, 1.5), (0, 1, -1.5), (0, 1, NAN), (0, 1, 1.0), (0, 1, -1.0), (0, 1, 0.0), (0, 1, -0.0),
+            (M64, 1 << 63, 0.25), (5, 5, 1.0000000000000002), (2, 3, -1.0000000000000002), (7, 0, SUB)]
+    for x in SPECIAL:
+        rels.append((1, 2, x))
+    for a, b, w in rels:
+        row("TrustRelation::new", "A", rel(a, b, w),
+            lambda a=a, b=b, w=w: tr_level(t, w, "trust_level") or rel(a, b, w), f"TrustRelation::new({a}, {b}, {w!r})")
+    for a, b, w in [(0, 1, 0.7), (M64, 3, -1.0), (2, 2, NAN), (1, 0, -0.0)]:
+        m.row("TrustRelation::to_json", "A", rel(a, b, w),
+              [g.s('{"truster":' + str(a) + ',"trustee":' + str(b) + ',"trust_level":' + json_f64(w) + "}")])
+    rdocs = ['{"truster":0,"trustee":1,"trust_level":0.7}', ' [3, 4, -0.25] ',
+             '{"truster":0,"trustee":1,"trust_level":2.0}', '{"truster":0,"trustee":1,"trust_level":2.0} x',
+             '{"truster":0,"trustee":1,"trust_level":1} x',
+             '{"truster":9223372036854775808,"trustee":1,"trust_level":1}', '{"truster":0,"trustee":1}',
+             '{"truster":-1,"trustee":1,"trust_level":0}',
+             '{"truster":0,"trustee":1,"trust_level":null}', '{"trust_level":-1,"trustee":2,"truster":1,"x":[{}]}',
+             '[0,1]', '{}', '{"truster":0,"trustee":1,"trust_level":1e400}']
+    for d in rdocs:
+        raw = d.encode()
+        try:
+            outs = rel(*read_trust_relation(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("TrustRelation::from_json", "A", [g.sb(raw)], outs)
+    # add_trust sequences from new(n): every result kept, then the network.
+    seqs = [(3, [(0, 1, 0.8)]), (3, [(0, 5, 0.5)]), (3, [(0, 1, 0.9)]), (2, [(0, 1, 0.9), (0, 1, 0.2)]),
+            (4, [(0, 3, 0.8), (1, 3, 0.8), (2, 3, 0.8)]), (3, [(0, 2, 0.9), (1, 2, -0.3)]),
+            (3, [(0, 1, 0.5), (2, 0, -1.0)]),
+            (3, [(1, M64, NAN), (4, 9, 0.5), (0, 1, INF), (0, 0, -0.0), (2, 1, 1.0), (2, 1, -1.0)]), (0, [(0, 0, 0.5)])]
+    for _ in range(30):
+        n = rng.int(1, 10)
+        ops = []
+        for _ in range(rng.int(0, 25)):
+            a = rng.int(0, n - 1) if rng.int(0, 6) else rng.choice([n, n + 2, M64])
+            ops.append((a, rng.int(0, n - 1), rng.choice([0.5, -0.5, 1.0, -1.0, 0.25, 1.5, NAN, -0.0, 0.0])))
+        seqs.append((n, ops))
+    for n, ops in seqs:
+        net = net_new(n)
+        outs = []
+        for a, b, w in ops:
+            try:
+                tr_add(t, net, a, b, w)
+                outs.append(g.i(0))
+            except Fail as f:
+                outs += f.toks
+        ins = [g.i(n), g.v(len(ops))] + [x for a, b, w in ops for x in (g.i(i64(a)), g.i(i64(b)), g.f(w))]
+        m.row("TrustNetwork::add_trust*", "A", ins, outs + net_toks(net),
+              text=f"TrustNetwork::new({n}) + {len(ops)} add_trust -> {net_label(net)}")
+    # Networks for get_trust, validate, the JSON and reputation: built ones, 1.1.0's benchmark's, edited ones.
+    nets = []
+    for n, ops in seqs[:12]:
+        net = net_new(n)
+        for a, b, w in ops:
+            try:
+                tr_add(t, net, a, b, w)
+            except Fail:
+                pass
+        nets.append(net)
+    bench = net_new(100)
+    for i in range(99):
+        tr_add(t, bench, i, 99, i / 50.0 - 1.0)
+    nets.append(bench)
+    for _ in range(15):
+        n = rng.int(1, 9)
+        net = net_new(n)
+        for a in range(n):
+            for b in range(n):
+                if rng.int(0, 2) == 0:
+                    tr_add(t, net, a, b, float(rng.int(0, 20)) / 10.0 - 1.0)
+        nets.append(net)
+    edited = [Net(3, [[(1, 0.5)], []]), Net(2, [[(7, 0.5)], []]), Net(2, [[(1, 1.5)], []]), Net(2, [[(1, NAN)], []]),
+              Net(M64, [[]]), Net(2, [[(M64, 0.5)], [(0, -1.0)]]), Net(3, [[(1, 0.5)], [(9, 0.5)], [], []]),
+              Net(1, [[(0, 2.0), (0, -0.5)]]), Net(0, [])]
+    for net in nets + edited:
+        tk = net_toks(net)
+        lab = net_label(net)
+        row("TrustNetwork::validate", "A", tk, lambda net=net: tr_validate(t, net) or [],
+            f"TrustNetwork::validate({lab})")
+        if net.node_count < 200:
+            for a, b in [(0, 1), (1, 0), (0, 0), (2, 1), (net.node_count, 0), (0, M64), (M64, 1 << 63)]:
+                def get(net=net, a=a, b=b):
+                    w = tr_get(net, a, b)
+                    return [g.NONE if w is None else g.f(w)]
+                row("TrustNetwork::get_trust", "A", tk + [g.i(i64(a)), g.i(i64(b))], get,
+                    f"TrustNetwork::get_trust({lab}, {a}, {b})")
+            for target in sorted(set([0, 1, 2, max(net.node_count - 1, 0), net.node_count, M64, 99])):
+                row("reputation_aggregate", "B", tk + [g.i(i64(target))],
+                    lambda net=net, target=target: (lambda a, s: [g.i(i64(a)), g.f(s)])(*tr_reputation(net, target)),
+                    f"reputation_aggregate({lab}, {target})")
+    for net in nets[:6] + edited[:3] + [Net(1, [[(0, NAN)]]), Net(M64, [])]:
+        m.row("TrustNetwork::to_json", "A", net_toks(net), [g.s(tr_doc(net))])
+    ndocs = ['{"agent_count":3,"relations":[[[1,0.5]],[],[[0,-1.0]]]}', '[2, [[[1, 0.5], [0, -1]], []]]',
+             '{"agent_count":3,"relations":[[],[]]}', '{"agent_count":2,"relations":[[[7,0.5]],[]]}',
+             '{"agent_count":2,"relations":[[[1,1.5]],[]]}', '{"agent_count":2,"relations":[[[7,0.5]],[]]} [',
+             '{"agent_count":1,"relations":[[]]} [', '{"agent_count":1,"relations":[[[0,null]]]}',
+             '{"agent_count":9223372036854775808,"relations":[]}',
+             '{"agent_count":1,"relations":[[[9223372036854775808,1]]]}',
+             '{"agent_count":1,"relations":[[[0,1,2]]]}', '{"agent_count":1,"relations":[[0]]}', '{"relations":[]}',
+             '{"agent_count":0,"relations":[],"x":{"y":[]}}', '{"agent_count":1,"relations":[[[0,-0.0]]]}', '{}', '[]']
+    for d in ndocs:
+        raw = d.encode()
+        try:
+            outs = net_toks(read_trust_net(t, raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        except Fail as f:
+            outs = f.toks
+        m.row("TrustNetwork::from_json", "A", [g.sb(raw)], outs)
+    # ReputationScore: new and the JSON.
+    for a, sc in [(2, 0.75), (0, 0.0), (M64, NAN), (1 << 63, -0.0), (7, 1e300)]:
+        toks = [g.i(i64(a)), g.f(sc)]
+        m.row("ReputationScore::new", "A", toks, toks, text=f"ReputationScore::new({a}, {sc!r})")
+        m.row("ReputationScore::to_json", "A", toks, [g.s('{"agent":' + str(a) + ',"score":' + json_f64(sc) + "}")])
+    sdocs = ['{"agent":2,"score":0.75}', '[7, -0.5e0]', '{"agent":-1,"score":1}', '{"agent":1.0,"score":1}',
+             '{"agent":9223372036854775808,"score":1}', '{"agent":1,"score":null}', '{"score":1,"agent":0}',
+             '{"agent":1}',
+             '[1]', '{"agent":1,"score":1} x', '{"agent":1,"score":1e400}']
+    for d in sdocs:
+        raw = d.encode()
+        try:
+            got = read_struct(serde_parse(raw), ["agent", "score"])
+            outs = [g.i(i64(read_usize_node(got["agent"]))), g.f(read_f64_node(got["score"]))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("ReputationScore::from_json", "A", [g.sb(raw)], outs)
+    # trust_decay (C): 1.1.0's tests' and benchmark's calls, each check's edges and order, a grid, seeded calls.
+    decays = [(0.8, 0.0, 0.5), (0.8, 10.0, 0.1), (-0.5, 5.0, 0.2), (0.5, 1.0, -0.1), (NAN, -1.0, -1.0),
+              (0.5, -1.0, -1.0), (0.5, 1.0, INF), (1.5, 0.0, 0.0), (-0.0, 3.0, 0.5), (1.0, 0.0, 0.0),
+              (-1.0, 1e300, 1e300), (1.0, 700.0, 1.0), (1.0, 745.0, 1.0), (0.25, SUB, SUB), (1.0, MAX, 0.0),
+              (1.0, 0.0, MAX)]
+    for x in SPECIAL:
+        decays += [(x, 1.0, 0.5), (0.5, x, 0.5), (0.5, 1.0, x)]
+    for lv in (-1.0, -0.3, 0.0, 0.6, 1.0):
+        for ts in (0.0, 0.5, 2.0, 30.0):
+            for rate in (0.0, 0.05, 0.7, 3.0):
+                decays.append((lv, ts, rate))
+    for _ in range(60):
+        decays.append((rng.unit() * 2.0 - 1.0, rng.unit() * 50.0, rng.unit() * 2.0))
+    for lv, ts, rate in decays:
+        row("trust_decay", "C", [g.f(lv), g.f(ts), g.f(rate)],
+            lambda lv=lv, ts=ts, rate=rate: [g.f(tr_decay(t, lv, ts, rate))], f"trust_decay({lv!r}, {ts!r}, {rate!r})")
+    # betrayal_impact (B): 1.1.0's tests' calls (its 21 × 11 grid among them), each check's edges, signed zeros.
+    betrayals = [(0.8, 1.0), (0.8, 0.0), (0.8, 0.5), (0.5, 1.5), (0.5, -0.1), (-0.5, 0.5), (-0.8, 1.0), (0.0, 1.0),
+                 (-0.0, 0.5), (-0.0, 0.0), (1.5, NAN), (0.5, NAN), (-1.0, 1.0), (1.0, 1.0), (-1.0, 0.0), (SUB, 1.0),
+                 (-SUB, 0.5), (0.3, 0.1)]
+    for i in range(-10, 11):
+        for j in range(0, 11):
+            betrayals.append((i / 10.0, j / 10.0))
+    for x in SPECIAL:
+        betrayals += [(x, 0.5), (0.5, x)]
+    for cur, sev in betrayals:
+        row("betrayal_impact", "B", [g.f(cur), g.f(sev)], lambda cur=cur, sev=sev: [g.f(tr_betrayal(t, cur, sev))],
+            f"betrayal_impact({cur!r}, {sev!r})")
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
               "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective,
-              "coordination": gen_coordination, "coalition": gen_coalition}
+              "coordination": gen_coordination, "coalition": gen_coalition, "trust": gen_trust}
 
 
 def render_all():

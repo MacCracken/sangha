@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 338 ported; 40 at M5b, 47 at M6.
+**425 Rust tests:** 365 ported; 13 at M5b part 2, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -23,9 +23,9 @@
 | `src/network.rs` | 62 | 62 | 0 | — |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
-| `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 12 | 0 | 1 (M5b), 1 (M6) |
-| **Total** | **425** | **338** | **0** | |
+| `src/trust.rs` | 39 | 27 | 0 | 12 (M5b part 2) |
+| `tests/integration.rs` | 14 | 12 | 0 | 1 (M5b part 2), 1 (M6) |
+| **Total** | **425** | **365** | **0** | |
 
 ## Where each is ported
 
@@ -357,6 +357,33 @@
 | `src/population.rs` `test_sir_trajectory_huge_steps_is_error_not_panic` | `tests/population.tcyr` `test_sir_trajectory_huge_steps_is_error_not_panic` |
 | `src/population.rs` `test_sir_trajectory_length` | `tests/population.tcyr` `test_sir_trajectory_length` |
 | `src/population.rs` `test_sir_trajectory_validates_initial_state` | `tests/population.tcyr` `test_sir_trajectory_validates_initial_state` |
+| `src/trust.rs` `test_add_trust_updates_existing_relation` | `tests/trust.tcyr` `test_add_trust_updates_existing_relation` |
+| `src/trust.rs` `test_betrayal_deepens_distrust` | `tests/trust.tcyr` `test_betrayal_deepens_distrust` |
+| `src/trust.rs` `test_betrayal_full_severity` | `tests/trust.tcyr` `test_betrayal_full_severity` |
+| `src/trust.rs` `test_betrayal_half` | `tests/trust.tcyr` `test_betrayal_half` |
+| `src/trust.rs` `test_betrayal_invalid_severity` | `tests/trust.tcyr` `test_betrayal_invalid_severity` |
+| `src/trust.rs` `test_betrayal_zero_severity` | `tests/trust.tcyr` `test_betrayal_zero_severity` |
+| `src/trust.rs` `test_reputation_mixed` | `tests/trust.tcyr` `test_reputation_mixed` |
+| `src/trust.rs` `test_reputation_no_trusters` | `tests/trust.tcyr` `test_reputation_no_trusters` |
+| `src/trust.rs` `test_reputation_out_of_bounds` | `tests/trust.tcyr` `test_reputation_out_of_bounds` |
+| `src/trust.rs` `test_reputation_score_serde_roundtrip` | `tests/trust.tcyr` `test_reputation_score_serde_roundtrip` |
+| `src/trust.rs` `test_reputation_unanimous` | `tests/trust.tcyr` `test_reputation_unanimous` |
+| `src/trust.rs` `test_trust_decay_invalid_rate` | `tests/trust.tcyr` `test_trust_decay_invalid_rate` |
+| `src/trust.rs` `test_trust_decay_negative_trust` | `tests/trust.tcyr` `test_trust_decay_negative_trust` |
+| `src/trust.rs` `test_trust_decay_positive` | `tests/trust.tcyr` `test_trust_decay_positive` |
+| `src/trust.rs` `test_trust_decay_zero_time` | `tests/trust.tcyr` `test_trust_decay_zero_time` |
+| `src/trust.rs` `test_trust_network_add_and_get` | `tests/trust.tcyr` `test_trust_network_add_and_get` |
+| `src/trust.rs` `test_trust_network_asymmetric` | `tests/trust.tcyr` `test_trust_network_asymmetric` |
+| `src/trust.rs` `test_trust_network_deserialize_rejects_invalid` | `tests/trust.tcyr` `test_trust_network_deserialize_rejects_invalid` |
+| `src/trust.rs` `test_trust_network_get_nonexistent` | `tests/trust.tcyr` `test_trust_network_get_nonexistent` |
+| `src/trust.rs` `test_trust_network_out_of_bounds` | `tests/trust.tcyr` `test_trust_network_out_of_bounds` |
+| `src/trust.rs` `test_trust_network_serde_roundtrip` | `tests/trust.tcyr` `test_trust_network_serde_roundtrip` |
+| `src/trust.rs` `test_trust_relation_boundaries` | `tests/trust.tcyr` `test_trust_relation_boundaries` |
+| `src/trust.rs` `test_trust_relation_deserialize_rejects_invalid` | `tests/trust.tcyr` `test_trust_relation_deserialize_rejects_invalid` |
+| `src/trust.rs` `test_trust_relation_nan` | `tests/trust.tcyr` `test_trust_relation_nan` |
+| `src/trust.rs` `test_trust_relation_out_of_range` | `tests/trust.tcyr` `test_trust_relation_out_of_range` |
+| `src/trust.rs` `test_trust_relation_serde_roundtrip` | `tests/trust.tcyr` `test_trust_relation_serde_roundtrip` |
+| `src/trust.rs` `test_trust_relation_valid` | `tests/trust.tcyr` `test_trust_relation_valid` |
 | `tests/integration.rs` `test_barabasi_albert_small_world_property` | `tests/network.tcyr` `test_barabasi_albert_small_world_property` |
 | `tests/integration.rs` `test_borda_elects_broadly_preferred` | `tests/collective.tcyr` `test_borda_elects_broadly_preferred` |
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |

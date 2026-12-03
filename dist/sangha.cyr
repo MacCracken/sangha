@@ -1822,6 +1822,84 @@ fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64
     return SNG_ERR_NONE;
 }
 
+# ── serde's `Vec<Vec<(usize, f64)>>` (the network's edges, the trust network's relations) ───────────────
+# These call src/json.cyr's writers and readers, so a file that includes this one includes that one too.
+
+# A reader's arena for a document of these lists, in bytes per byte of document: a weighted network's documents need
+# about 28, bare `[0,0]` entries 41, so one parse does; a document of many empty lists (66) parses twice (M3a's
+# review: the default 24 parsed every network twice, 608 µs for 100 nodes). The network's and the trust network's
+# readers both start here.
+const _SNG_ADJ_JSON_ARENA = 48;
+
+# Appends the lists as serde writes them, `[[[1,0.5]],[],[[0,-1.5]]]`: each list an array of `[neighbour, weight]`
+# tuples, the neighbours as usizes (unsigned), a weight that is not finite as `null`. The caller reserves the room
+# (3 bytes a list, `_SNG_JSON_F64_ROOM` + 24 an entry, and its own text). SNG_ERR_NONE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_adj_w_json(sb, a: *SngAdjacency): i64 {
+    var table = a.table;
+    var e = _sng_json_w_lit(sb, "[");
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < a.n) {
+        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+        var data = load64(table + i * 24);
+        var len = load64(table + i * 24 + 8);
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < len) {
+            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+            var w: f64 = load64(data + k * 16 + 8);
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
+            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+            k = k + 1;
+        }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+        i = i + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
+# serde's derive of a `Vec<Vec<(usize, f64)>>` from the node v into a fresh adjacency at out: an array of arrays,
+# each entry a 2-tuple (exactly two values) of a usize and an f64 (any JSON number in its range, so finite). On failure
+# out holds what was read so far, for the caller to drop. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn _sng_adj_from_json(v, out: *SngAdjacency): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+    var lists = bayan_json_v_arr_len(v);
+    var e = _sng_adj_new(out, lists);
+    if (e != SNG_ERR_NONE) { return e; }
+    var pair[16];
+    var i = 0;
+    while (i < lists) {
+        var lv = bayan_json_v_arr_get(v, i);
+        if (lv == 0 || bayan_json_v_tag(lv) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
+        var m = bayan_json_v_arr_len(lv);
+        if (m > 0) {
+            e = _sng_adj_reserve(out, i, m);
+            if (e != SNG_ERR_NONE) { return e; }
+        }
+        var k = 0;
+        while (k < m) {
+            e = _sng_json_fixed_array(bayan_json_v_arr_get(lv, k), 2, &pair);
+            var j = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&pair), &j); }
+            var wb = 0;
+            if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&pair + 8), &wb); }
+            if (e != SNG_ERR_NONE) { return e; }
+            var w: f64 = 0.0;
+            store64(&w, wb);
+            e = _sng_adj_push(out, i, j, w);                   # reserved: never fails
+            if (e != SNG_ERR_NONE) { return e; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
 # ── the public adjacency (M3a; ADR-005 row 4, amended) ──────────────────────────────────
 # 1.1.0's `Vec<Vec<(usize, f64)>>` is public: `SocialNetwork.edges` and `TrustNetwork.relations` are public fields, and
 # the contagion functions take one. Cyrius takes no field's address, so `sng_network_edges` gives the network's, and
@@ -7273,7 +7351,6 @@ fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_network_to_json needs a network and a builder");
     }
     var lists = net.edges.n;
-    var table = net.edges.table;
     # At most 48 bytes around the lists, 3 per list (`[]` and a comma) and 56 per entry: `[`, 20 digits, `,`, the
     # f64's room, `]` and a comma. Each f64 then finds its room already there.
     var need = _sng_sz_add(_sng_sz_add(48, _sng_sz_mul(3, lists)),
@@ -7284,36 +7361,11 @@ fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
     e = _sng_json_w_key(sb, "node_count", 1);
     if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, net.node_count); }
     if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "edges", 0); }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-    var i = 0;
-    while (e == SNG_ERR_NONE && i < lists) {
-        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-        var data = load64(table + i * 24);
-        var len = load64(table + i * 24 + 8);
-        var k = 0;
-        while (e == SNG_ERR_NONE && k < len) {
-            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
-            var w: f64 = load64(data + k * 16 + 8);
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-            k = k + 1;
-        }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-        i = i + 1;
-    }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]}"); }
+    if (e == SNG_ERR_NONE) { e = _sng_adj_w_json(sb, _sng_net_adj(net)); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
     if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
     return SNG_ERR_NONE;
 }
-
-# The reader's arena, in bytes per byte of document: a weighted network's documents need about 28, bare `[0,0]` entries
-# 41, so one parse does; a document of many empty lists (66) parses twice (M3a's review: the default 24 parsed every
-# network twice, 608 µs for 100 nodes).
-const _SNG_NET_JSON_ARENA = 48;
 
 # serde's derive of 1.1.0's `Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }` from the node v into out (map
 # or sequence form; each entry a 2-tuple; each weight any JSON number in f64's range, so always finite). On failure
@@ -7329,38 +7381,8 @@ fn _sng_net_read(v, out: *SngSocialNetwork): i64 {
     var nc = 0;
     e = _sng_json_usize(load64(&slots), &nc);
     if (e != SNG_ERR_NONE) { return e; }
-    var ev = load64(&slots + 8);
-    if (bayan_json_v_tag(ev) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
-    var lists = bayan_json_v_arr_len(ev);
-    var adj = _sng_net_adj(out);
-    e = _sng_adj_new(adj, lists);
+    e = _sng_adj_from_json(load64(&slots + 8), _sng_net_adj(out));
     if (e != SNG_ERR_NONE) { return e; }
-    var pair[16];
-    var i = 0;
-    while (i < lists) {
-        var lv = bayan_json_v_arr_get(ev, i);
-        if (lv == 0 || bayan_json_v_tag(lv) != JTAG_ARR) { return SNG_ERR_DESERIALIZE; }
-        var m = bayan_json_v_arr_len(lv);
-        if (m > 0) {
-            e = _sng_adj_reserve(adj, i, m);
-            if (e != SNG_ERR_NONE) { return e; }
-        }
-        var k = 0;
-        while (k < m) {
-            e = _sng_json_fixed_array(bayan_json_v_arr_get(lv, k), 2, &pair);
-            var j = 0;
-            if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&pair), &j); }
-            var wb = 0;
-            if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&pair + 8), &wb); }
-            if (e != SNG_ERR_NONE) { return e; }
-            var w: f64 = 0.0;
-            store64(&w, wb);
-            e = _sng_adj_push(adj, i, j, w);                   # reserved: never fails
-            if (e != SNG_ERR_NONE) { return e; }
-            k = k + 1;
-        }
-        i = i + 1;
-    }
     out.node_count = nc;
     return SNG_ERR_NONE;
 }
@@ -7385,7 +7407,7 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
     var end = _sng_json_value_end(text, n);
     if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
     var doc[_SNG_JSON_DOC_SIZE];
-    var e = _sng_json_open_sized(&doc, text, end, _SNG_NET_JSON_ARENA);
+    var e = _sng_json_open_sized(&doc, text, end, _SNG_ADJ_JSON_ARENA);
     if (e == SNG_ERR_NONE) { e = _sng_net_read(_sng_json_root(&doc), out); }
     _sng_json_close(&doc);
     if (e != SNG_ERR_NONE) {
@@ -11097,5 +11119,476 @@ fn sng_split_coalition(s: *SngCoalitionStructure, coalition_idx, split_point, ou
     out.block = p;
     out.count = n;
     out.total = s.total;
+    return SNG_ERR_NONE;
+}
+
+# --- trust.cyr ---
+
+# trust.cyr — sangha 1.1.0's src/trust.rs: trust and reputation. M5b part 1 ports the types and the scalar models:
+# `TrustRelation` (validated, with its validating serde JSON), `TrustNetwork` (`new`, `add_trust`, `get_trust`,
+# `validate`, its validating serde JSON), `ReputationScore` with its JSON, `trust_decay` (class C, its `exp`),
+# `betrayal_impact` and `reputation_aggregate`; part 2 `trust_propagation`.
+#
+# `TrustNetwork { agent_count, relations: Vec<Vec<(usize, f64)>> }` is `SngTrustNetwork { agent_count; relations:
+# SngAdjacency }`, the network's own layout (ADR-008): one list of (target, trust level) per agent, in insertion
+# order, directed. `TrustRelation` and `ReputationScore` hold no vector, so each is a plain struct in the caller's
+# storage, filled by its constructor. An agent index or count is a usize's bits, compared and printed unsigned
+# (ADR-005 row 5). `get_trust`'s `Option<f64>` is a found flag with an out-pointer (row 2).
+
+# 1.1.0's `TrustRelation`: who trusts whom, and how much, in [-1, 1].
+struct SngTrustRelation {
+    truster;
+    trustee;
+    trust_level: f64;
+}
+
+# 1.1.0's `TrustNetwork`: agent_count agents and their directed relations, one list per agent.
+struct SngTrustNetwork {
+    agent_count;
+    relations: SngAdjacency;
+}
+
+# 1.1.0's `ReputationScore`: the agent and its aggregated reputation.
+struct SngReputationScore {
+    agent;
+    score: f64;
+}
+
+# The network's relations, its adjacency.
+#must_use
+fn _sng_trust_adj(net): *SngAdjacency {
+    return net + 8;
+}
+
+# 1.1.0's `validate_trust_level(level, name)`: `validate_finite`, then `{name} must be in [-1, 1], got {level}`.
+# SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded; the range is tested inline first.
+#must_use
+fn _sng_trust_level(level: f64, name, err: *SngError = 0): i64 {
+    if (level >= -1.0 && level <= 1.0) { return SNG_ERR_NONE; }
+    var c = _sng_validate_finite(level, name, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    return _sng_fail(err, SNG_ERR_COMPUTATION_ERROR, _SNG_FORM_MUST_BE, name, 0, "in [-1, 1]", load64(&level));
+}
+
+# ── TrustRelation ──────────────────────────────────────────────────────────────────────
+
+# `TrustRelation::new(truster, trustee, trust_level)`: fills *out. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_COMPUTATION_ERROR for a level that is not finite or not in [-1, 1], or a null out. The agents are usizes.
+#must_use
+fn sng_trust_relation_new(out: *SngTrustRelation, truster, trustee, trust_level: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_relation_new needs a relation"); }
+    var c = _sng_trust_level(trust_level, "trust_level", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    out.truster = truster;
+    out.trustee = trustee;
+    out.trust_level = trust_level;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"truster":0,"trustee":1,"trust_level":0.5}`, serde's derive (as it stands, `null` for a level that is not
+# finite). Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null relation or builder.
+#must_use
+fn sng_trust_relation_to_json(r: *SngTrustRelation, sb, err: *SngError = 0): i64 {
+    if (r == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_trust_relation_to_json needs a relation and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM + 96);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "truster", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, r.truster); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "trustee", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, r.trustee); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "trust_level", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, r.trust_level); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a TrustRelation document, text[0, n), into *out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"truster": …, "trustee": …, "trust_level": …}` (or `[0, 1, 0.5]`), then
+# `TrustRelation::new` checks the level, then only whitespace may follow. SNG_ERR_NONE, or (out untouched) the check's
+# code and record (ADR-005 row 15), even with malformed text after the document; SNG_ERR_DESERIALIZE for what
+# serde_json refuses itself (an agent of 2⁶³ or more among them: row 5) or text after a valid document;
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_trust_relation_from_json(text, n, out: *SngTrustRelation, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_trust_relation_from_json needs a relation and a text");
+    }
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var names[24];
+    store64(&names, "truster");
+    store64(&names + 8, "trustee");
+    store64(&names + 16, "trust_level");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[24];
+    var a[8];
+    var b[8];
+    var lv[8];
+    var e = _sng_json_open(&doc, text, end);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &a); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots + 8), &b); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &lv); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var level: f64 = load64(&lv);
+    var c = _sng_trust_level(level, "trust_level", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (_sng_json_tail_ok(text, end, n) == 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    out.truster = load64(&a);
+    out.trustee = load64(&b);
+    out.trust_level = level;
+    return SNG_ERR_NONE;
+}
+
+# ── TrustNetwork ───────────────────────────────────────────────────────────────────────
+
+# `TrustNetwork::new(n)`: fills out with n agents and no relations. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the n
+# lists can't be had, n of 2⁶³ or more among them (Rust panics: ADR-005 row 6), or SNG_ERR_COMPUTATION_ERROR for a
+# null out. On failure out is the empty network (0 agents).
+#must_use
+fn sng_trust_network_new(out: *SngTrustNetwork, n, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_new needs a network"); }
+    out.agent_count = 0;
+    var e = sng_adjacency_new(_sng_trust_adj(out), n, err);
+    if (e != SNG_ERR_NONE) { return e; }
+    out.agent_count = n;
+    return SNG_ERR_NONE;
+}
+
+# Frees every relation list; net is then the empty network. Safe twice, and on a null net.
+fn sng_trust_network_drop(net: *SngTrustNetwork): i64 {
+    if (net == 0) { return 0; }
+    _sng_adj_drop(_sng_trust_adj(net));
+    net.agent_count = 0;
+    return 0;
+}
+
+# The network's `relations`, its adjacency, for `sng_adjacency_*`; 0 for a null net.
+#must_use
+fn sng_trust_network_relations(net: *SngTrustNetwork): *SngAdjacency {
+    if (net == 0) { return 0; }
+    return _sng_trust_adj(net);
+}
+
+# 1.1.0's `check_shape`: `relations length {} != agent_count {}` (both usizes). SNG_ERR_NONE, or
+# SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_trust_shape(net: *SngTrustNetwork, err: *SngError = 0): i64 {
+    if (net.relations.n == net.agent_count) { return SNG_ERR_NONE; }
+    return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "relations length {} != agent_count {}", net.relations.n,
+      net.agent_count);
+}
+
+# 1.1.0's `check_pair`: both agents in range (`agent index {max} out of bounds for {n} agents`, the larger of the two
+# as a usize), then the shape. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the message recorded.
+#must_use
+fn _sng_trust_pair(net: *SngTrustNetwork, truster, trustee, err: *SngError = 0): i64 {
+    var n = net.agent_count;
+    if (_sng_uge(truster, n) == 1 || _sng_uge(trustee, n) == 1) {
+        return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "agent index {} out of bounds for {} agents",
+          _sng_umax(truster, trustee), n);
+    }
+    return _sng_trust_shape(net, err);
+}
+
+# `TrustNetwork::add_trust(truster, trustee, trust_level)`: sets the directed trust, updating the relation in place
+# when there is one (1.1.0's fix of 1.0's duplicate), else appending it. SNG_ERR_NONE, or (net unchanged)
+# SNG_ERR_COMPUTATION_ERROR, in 1.1.0's order, for an agent out of range, the network's shape, a level that is not
+# finite or not in [-1, 1], or a null net; SNG_ERR_OUT_OF_MEMORY when the list can't grow.
+#must_use
+fn sng_trust_network_add_trust(net: *SngTrustNetwork, truster, trustee, trust_level: f64, err: *SngError = 0): i64 {
+    if (net == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_add_trust needs a network");
+    }
+    var c = _sng_trust_pair(net, truster, trustee, err);
+    if (c == SNG_ERR_NONE) { c = _sng_trust_level(trust_level, "trust_level", err); }
+    if (c != SNG_ERR_NONE) { return c; }
+    var adj: *SngAdjacency = _sng_trust_adj(net);
+    var k = _sng_adj_find(adj, truster, trustee);
+    if (k >= 0) {
+        _sng_adj_set_weight(adj, truster, k, trust_level);
+        return SNG_ERR_NONE;
+    }
+    var e = _sng_adj_push(adj, truster, trustee, trust_level);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# `TrustNetwork::get_trust(truster, trustee)`: Ok(1) with the level at *level when the relation exists, Ok(0) (nothing
+# written) when it doesn't (1.1.0's `None`; ADR-005 row 2). Err(ComputationError) for an agent out of range, the
+# network's shape, or a null net; level may be null.
+#must_use
+fn sng_trust_network_get_trust(net: *SngTrustNetwork, truster, trustee, level, err: *SngError = 0): Result {
+    if (net == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_get_trust needs a network"));
+    }
+    var c = _sng_trust_pair(net, truster, trustee, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var adj: *SngAdjacency = _sng_trust_adj(net);
+    var k = _sng_adj_find(adj, truster, trustee);
+    if (k < 0) { return Ok(0); }
+    if (level != 0) { store64(level, load64(load64(adj.table + truster * 24) + k * 16 + 8)); }
+    return Ok(1);
+}
+
+# `TrustNetwork::validate()`: the shape, then each list's relations in order: `relations[{i}] has target {t} out of
+# bounds` (usizes), then the level (`trust_level`). SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR with the first
+# failure's message (a null net included).
+#must_use
+fn sng_trust_network_validate(net: *SngTrustNetwork, err: *SngError = 0): i64 {
+    if (net == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_validate needs a network");
+    }
+    var c = _sng_trust_shape(net, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var adj: *SngAdjacency = _sng_trust_adj(net);
+    var i = 0;
+    while (i < adj.n) {
+        var data = load64(adj.table + i * 24);
+        var len = load64(adj.table + i * 24 + 8);
+        var k = 0;
+        while (k < len) {
+            var target = load64(data + k * 16);
+            if (_sng_uge(target, net.agent_count) == 1) {
+                return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "relations[{}] has target {} out of bounds", i,
+                  target);
+            }
+            var w: f64 = load64(data + k * 16 + 8);
+            c = _sng_trust_level(w, "trust_level", err);
+            if (c != SNG_ERR_NONE) { return c; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
+# `PartialEq` (derived): 1 when the agent counts and the lists (targets equal, levels equal as f64s, in order) are,
+# else 0 (and 0 when either is null).
+#must_use
+fn sng_trust_network_eq(a: *SngTrustNetwork, b: *SngTrustNetwork): i64 {
+    if (a == 0 || b == 0 || a.agent_count != b.agent_count) { return 0; }
+    return _sng_adj_eq(_sng_trust_adj(a), _sng_trust_adj(b));
+}
+
+# `Clone` (derived): fills out with a copy of net, the same lists in the same order. out is overwritten, not dropped,
+# and must not be net. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with out the empty network, or SNG_ERR_COMPUTATION_ERROR
+# for a null network or out = net.
+#must_use
+fn sng_trust_network_clone(out: *SngTrustNetwork, net: *SngTrustNetwork, err: *SngError = 0): i64 {
+    if (out == 0 || net == 0 || out == net) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_clone needs two distinct networks");
+    }
+    out.agent_count = 0;
+    var e = _sng_adj_clone(_sng_trust_adj(out), _sng_trust_adj(net), err);
+    if (e != SNG_ERR_NONE) { return e; }
+    out.agent_count = net.agent_count;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"agent_count":3,"relations":[[[1,0.5]],[],[[0,-1.0]]]}`, serde's derive (as it stands, unvalidated; the
+# agents unsigned, a level that is not finite `null`). Room is reserved first, so sb gets all of it or nothing.
+# SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null network or builder.
+#must_use
+fn sng_trust_network_to_json(net: *SngTrustNetwork, sb, err: *SngError = 0): i64 {
+    if (net == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_trust_network_to_json needs a network and a builder");
+    }
+    var adj: *SngAdjacency = _sng_trust_adj(net);
+    var need = _sng_sz_add(_sng_sz_add(56, _sng_sz_mul(3, adj.n)),
+      _sng_sz_mul(_SNG_JSON_F64_ROOM + 24, _sng_adj_entries(adj)));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "agent_count", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, net.agent_count); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "relations", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_adj_w_json(sb, adj); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a TrustNetwork document, text[0, n), into out as 1.1.0's validating `Deserialize` does under serde_json's
+# `from_str`: serde's derive reads `{"agent_count": …, "relations": [[[target, level], …], …]}` (or the sequence
+# form), then `validate()` runs, then only whitespace may follow. SNG_ERR_NONE with out filled (drop it), or (out the
+# empty network) the validation's code and record (ADR-005 row 15) even with malformed text after the document;
+# SNG_ERR_DESERIALIZE for what serde_json refuses itself (an agent count or target of 2⁶³ or more among them: row 5)
+# or text after a valid document; SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a
+# negative n.
+#must_use
+fn sng_trust_network_from_json(text, n, out: *SngTrustNetwork, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_trust_network_from_json needs a network and a text");
+    }
+    out.agent_count = 0;
+    out.relations.n = 0;
+    out.relations.table = 0;
+    var end = _sng_json_value_end(text, n);
+    if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    var names[16];
+    store64(&names, "agent_count");
+    store64(&names + 8, "relations");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[16];
+    var ac[8];
+    var e = _sng_json_open_sized(&doc, text, end, _SNG_ADJ_JSON_ARENA);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &ac); }
+    if (e == SNG_ERR_NONE) { e = _sng_adj_from_json(load64(&slots + 8), _sng_trust_adj(out)); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) {
+        sng_trust_network_drop(out);
+        return _sng_fail_plain(err, e);
+    }
+    out.agent_count = load64(&ac);
+    var c = sng_trust_network_validate(out, err);
+    if (c == SNG_ERR_NONE && _sng_json_tail_ok(text, end, n) == 0) { c = _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
+    if (c != SNG_ERR_NONE) {
+        sng_trust_network_drop(out);
+        return c;
+    }
+    return SNG_ERR_NONE;
+}
+
+# ── ReputationScore ────────────────────────────────────────────────────────────────────
+
+# `ReputationScore::new(agent, score)`: fills *out. SNG_ERR_NONE; it fails only for a null out
+# (SNG_ERR_COMPUTATION_ERROR). agent is a usize.
+fn sng_reputation_score_new(out: *SngReputationScore, agent, score: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_reputation_score_new needs a score"); }
+    out.agent = agent;
+    out.score = score;
+    return SNG_ERR_NONE;
+}
+
+# Appends `{"agent":2,"score":0.75}`, serde's derive (the agent unsigned, `null` for a score that is not finite). Room
+# is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
+# for a null score or builder.
+#must_use
+fn sng_reputation_score_to_json(r: *SngReputationScore, sb, err: *SngError = 0): i64 {
+    if (r == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_reputation_score_to_json needs a score and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM + 48);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "agent", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, r.agent); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "score", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, r.score); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a ReputationScore document, text[0, n), into *out as serde's derive reads it: `{"agent":…,"score":…}` or
+# `[agent, score]`. SNG_ERR_NONE, or (out untouched) SNG_ERR_DESERIALIZE (an agent of 2⁶³ or more among them: ADR-005
+# row 5), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_reputation_score_from_json(text, n, out: *SngReputationScore, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_reputation_score_from_json needs a score and a text");
+    }
+    var names[16];
+    store64(&names, "agent");
+    store64(&names + 8, "score");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[16];
+    var a[8];
+    var sc[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &a); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &sc); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var score: f64 = load64(&sc);
+    out.agent = load64(&a);
+    out.score = score;
+    return SNG_ERR_NONE;
+}
+
+# ── the scalar models ──────────────────────────────────────────────────────────────────
+
+# `trust_decay(trust_level, time_steps, decay_rate)`: `trust_level · exp(−decay_rate · time_steps)`, the `exp`
+# correctly rounded (ADR-006, class C). Ok(its bits), or Err(ComputationError), in 1.1.0's order, for a level that is
+# not finite or not in [-1, 1], then a time or a rate that is negative or not finite.
+#must_use
+fn sng_trust_decay(trust_level: f64, time_steps: f64, decay_rate: f64, err: *SngError = 0): Result {
+    if (!(trust_level >= -1.0 && trust_level <= 1.0 && time_steps >= 0.0 && time_steps < _SNG_F64_INF &&
+        decay_rate >= 0.0 && decay_rate < _SNG_F64_INF)) {
+        var c = _sng_trust_level(trust_level, "trust_level", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(time_steps, "time_steps", err); }
+        if (c == SNG_ERR_NONE) { c = _sng_validate_non_negative(decay_rate, "decay_rate", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var neg: f64 = -decay_rate;
+    var x: f64 = neg * time_steps;
+    var f: f64 = _sng_exp(x);
+    var r: f64 = trust_level * f;
+    return Ok(load64(&r));
+}
+
+# `betrayal_impact(current_trust, severity)`: `max(−1, current_trust − severity · |current_trust|)`: trust shrinks
+# toward 0 and distrust deepens, floored at −1 (1.1.0's fix of 1.0, which weakened distrust). Ok(its bits), or
+# Err(ComputationError), in 1.1.0's order, for a trust that is not finite or not in [-1, 1], then a severity that is
+# not finite or not in [0, 1].
+#must_use
+fn sng_betrayal_impact(current_trust: f64, severity: f64, err: *SngError = 0): Result {
+    if (!(current_trust >= -1.0 && current_trust <= 1.0 && severity >= 0.0 && severity <= 1.0)) {
+        var c = _sng_trust_level(current_trust, "current_trust", err);
+        if (c == SNG_ERR_NONE) { c = _sng_validate_unit(severity, "severity", err); }
+        if (c != SNG_ERR_NONE) { return Err(c); }
+    }
+    var mag: f64 = f64_abs(current_trust);
+    var cut: f64 = severity * mag;
+    var left: f64 = current_trust - cut;
+    var r: f64 = _sng_max(left, -1.0);
+    return Ok(load64(&r));
+}
+
+# `reputation_aggregate(network, target)`: the target's reputation, `Σ t·|t| / Σ |t|` over every relation to it
+# (each list in order, each from +0), 0 when there is none. Fills *out. SNG_ERR_NONE, or (out untouched)
+# SNG_ERR_COMPUTATION_ERROR for a target out of range (`target agent index out of bounds`, target a usize) or a null
+# network or out. 1.1.0 runs no shape check here: every list the network holds is read. The walk steps a pointer
+# through the lists' records (28 % faster than indexing them, M5b part 1).
+#must_use
+fn sng_reputation_aggregate(net: *SngTrustNetwork, target, out: *SngReputationScore, err: *SngError = 0): i64 {
+    if (net == 0 || out == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_reputation_aggregate needs a network and a score");
+    }
+    if (_sng_uge(target, net.agent_count) == 1) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "target agent index out of bounds");
+    }
+    var weighted: f64 = 0.0;
+    var total: f64 = 0.0;
+    var rec = net.relations.table;
+    var stop = rec + net.relations.n * 24;
+    while (rec < stop) {
+        var q = load64(rec);
+        var end = q + load64(rec + 8) * 16;
+        while (q < end) {
+            if (load64(q) == target) {
+                var level: f64 = load64(q + 8);
+                var w: f64 = f64_abs(level);
+                var lw: f64 = level * w;
+                weighted = weighted + lw;
+                total = total + w;
+            }
+            q = q + 16;
+        }
+        rec = rec + 24;
+    }
+    var score: f64 = 0.0;
+    if (total > 0.0) { score = weighted / total; }
+    out.agent = target;
+    out.score = score;
     return SNG_ERR_NONE;
 }

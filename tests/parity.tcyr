@@ -66,6 +66,7 @@ include "src/collective_data.cyr"
 include "src/collective.cyr"
 include "src/coordination.cyr"
 include "src/coalition.cyr"
+include "src/trust.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -1047,15 +1048,15 @@ fn _par_bayan_strict(): i64 {
 # i64 with its bits. The harness builds it raw through the public adjacency, malformed ones included, as 1.1.0's
 # public fields allow, and writes one back through `sng_adjacency_entry`.
 
-# Builds the network whose tokens start at input k into out (drop it either way); the index past them, or −1.
-fn _par_in_net(k, out: *SngSocialNetwork): i64 {
-    out.node_count = 0;
-    out.edges.n = 0;
-    out.edges.table = 0;
+# Builds the lists whose tokens start at input k (`i:count v:lists`, then each list) into adj, the count into the word
+# at count (drop adj either way); the index past them, or −1. A network and a trust network share the form.
+fn _par_in_lists(k, count, adj: *SngAdjacency): i64 {
+    store64(count, 0);
+    adj.n = 0;
+    adj.table = 0;
     if (k + 1 >= _par_in_n || load64(_par_in_k + (k + 1) * 8) != 118) { return 0 - 1; }
-    var adj = sng_network_edges(out);
     if (sng_adjacency_new(adj, _par_in(k + 1)) != SNG_ERR_NONE) { return 0 - 1; }
-    out.node_count = _par_in(k);
+    store64(count, _par_in(k));
     var lists = sng_adjacency_nodes(adj);
     var at = k + 2;
     var i = 0;
@@ -1075,10 +1076,14 @@ fn _par_in_net(k, out: *SngSocialNetwork): i64 {
     return at;
 }
 
-# Appends a network's tokens.
-fn _par_got_net(net: *SngSocialNetwork) {
-    var adj = sng_network_edges(net);
-    _par_got_i(net.node_count);
+# Builds the network whose tokens start at input k into out (drop it either way); the index past them, or −1.
+fn _par_in_net(k, out: *SngSocialNetwork): i64 {
+    return _par_in_lists(k, out, sng_network_edges(out));
+}
+
+# Appends the count and the lists' tokens.
+fn _par_got_lists(count, adj: *SngAdjacency) {
+    _par_got_i(count);
     _par_got_seq(sng_adjacency_nodes(adj));
     var i = 0;
     while (i < sng_adjacency_nodes(adj)) {
@@ -1094,6 +1099,11 @@ fn _par_got_net(net: *SngSocialNetwork) {
         i = i + 1;
     }
     return 0;
+}
+
+# Appends a network's tokens.
+fn _par_got_net(net: *SngSocialNetwork) {
+    return _par_got_lists(net.node_count, sng_network_edges(net));
 }
 
 # 1.1.0's test helper `fingerprint` of a network: h ← (h ^ ((i << 32) | j)) · 1099511628211 from 1469598103934665603.
@@ -2208,6 +2218,172 @@ fn _par_coalition(fp, fl): i64 {
     return 0;
 }
 
+# ── trust rows (M5b part 1) ───────────────────────────────────────────────────────────
+# A trust network is the network's tokens: `i:agent_count v:lists`, then each list's `i:target f:level` entries.
+
+# Appends a reputation score's tokens.
+fn _par_got_rep(r: *SngReputationScore) {
+    var score: f64 = r.score;
+    _par_got_i(r.agent);
+    _par_got_f(load64(&score));
+    return 0;
+}
+
+# Appends a trust relation's tokens.
+fn _par_got_rel(r: *SngTrustRelation) {
+    var level: f64 = r.trust_level;
+    _par_got_i(r.truster);
+    _par_got_i(r.trustee);
+    _par_got_f(load64(&level));
+    return 0;
+}
+
+# Appends the JSON in _par_jsb after the writer's code c; -1 when the writer failed.
+fn _par_got_jsb(c): i64 {
+    if (c != SNG_ERR_NONE) { return 0 - 1; }
+    _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+    return 1;
+}
+
+# One TrustRelation or ReputationScore row: 1 handled, 0 not one of them, -1 unusable.
+fn _par_trust_records(fp, fl): i64 {
+    var e: SngError;
+    var r: SngTrustRelation;
+    var rs: SngReputationScore;
+    var c = SNG_ERR_NONE;
+    if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+    store64(_par_jsb + 8, 0);
+    if (_par_eq(fp, fl, "TrustRelation::new") == 1) {
+        c = sng_trust_relation_new(&r, _par_in(0), _par_in(1), _par_f(2), &e);
+        if (c == SNG_ERR_NONE) { _par_got_rel(&r); } else { _par_got_failure(c, &e); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TrustRelation::to_json") == 1) {
+        # 1.1.0's fields are public: the row's relation is built as written, a NaN level included.
+        var level: f64 = _par_f(2);
+        r.truster = _par_in(0);
+        r.trustee = _par_in(1);
+        r.trust_level = level;
+        return _par_got_jsb(sng_trust_relation_to_json(&r, _par_jsb));
+    }
+    if (_par_eq(fp, fl, "ReputationScore::new") == 1 || _par_eq(fp, fl, "ReputationScore::to_json") == 1) {
+        if (sng_reputation_score_new(&rs, _par_in(0), _par_f(1)) != SNG_ERR_NONE) { return 0 - 1; }
+        if (_par_eq(fp, fl, "ReputationScore::new") == 1) {
+            _par_got_rep(&rs);
+            return 1;
+        }
+        return _par_got_jsb(sng_reputation_score_to_json(&rs, _par_jsb));
+    }
+    var is_rel = _par_eq(fp, fl, "TrustRelation::from_json");
+    if (is_rel == 0 && _par_eq(fp, fl, "ReputationScore::from_json") == 0) { return 0; }
+    var n = 0;
+    var p = _par_in_bytes(0, &n);
+    if (p == 0) { return 0 - 1; }
+    if (is_rel == 1) {
+        c = sng_trust_relation_from_json(p, n, &r, &e);
+    } else {
+        c = sng_reputation_score_from_json(p, n, &rs, &e);
+    }
+    if (c == SNG_ERR_DESERIALIZE) {
+        _par_got_err(c);
+    } elif (c != SNG_ERR_NONE) {
+        _par_got_failure(c, &e);
+    } elif (is_rel == 1) {
+        _par_got_rel(&r);
+    } else {
+        _par_got_rep(&rs);
+    }
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return 1;
+}
+
+# Appends a trust network's tokens.
+fn _par_got_trust(net: *SngTrustNetwork) {
+    return _par_got_lists(net.agent_count, sng_trust_network_relations(net));
+}
+
+# One `trust` row: 1 handled, 0 pending, -1 unusable.
+fn _par_trust(fp, fl): i64 {
+    var e: SngError;
+    var net: SngTrustNetwork;
+    var c = SNG_ERR_NONE;
+    var rec = _par_trust_records(fp, fl);
+    if (rec != 0) { return rec; }
+    if (_par_eq(fp, fl, "trust_decay") == 1) {
+        var td, vd = sng_trust_decay(_par_f(0), _par_f(1), _par_f(2), &e);
+        _par_got_result(td, vd, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "betrayal_impact") == 1) {
+        var tb, vb = sng_betrayal_impact(_par_f(0), _par_f(1), &e);
+        _par_got_result(tb, vb, &e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TrustNetwork::add_trust*") == 1) {
+        if (sng_trust_network_new(&net, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
+        var ops = _par_in(1);
+        var k = 0;
+        while (k < ops) {
+            var at = 2 + k * 3;
+            c = sng_trust_network_add_trust(&net, _par_in(at), _par_in(at + 1), _par_f(at + 2), &e);
+            if (c == SNG_ERR_NONE) { _par_got_i(0); } else { _par_got_failure(c, &e); }
+            k = k + 1;
+        }
+        _par_got_trust(&net);
+        sng_trust_network_drop(&net);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TrustNetwork::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        c = sng_trust_network_from_json(p, n, &net, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_trust(&net);
+            sng_trust_network_drop(&net);
+        } elif (c == SNG_ERR_DESERIALIZE) {
+            _par_got_err(c);
+        } else {
+            _par_got_failure(c, &e);
+        }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    var at2 = _par_in_lists(0, &net, sng_trust_network_relations(&net));
+    if (at2 < 0) {
+        sng_trust_network_drop(&net);
+        return 0 - 1;
+    }
+    var rc = 1;
+    if (_par_eq(fp, fl, "TrustNetwork::validate") == 1) {
+        c = sng_trust_network_validate(&net, &e);
+        if (c != SNG_ERR_NONE) { _par_got_failure(c, &e); }
+    } elif (_par_eq(fp, fl, "TrustNetwork::get_trust") == 1) {
+        var level: f64 = 0.0;
+        var tg, vg = sng_trust_network_get_trust(&net, _par_in(at2), _par_in(at2 + 1), &level, &e);
+        if (is_err_result(tg) == 1) {
+            _par_got_failure(vg, &e);
+        } elif (vg == 0) {
+            _par_got_none();
+        } else {
+            _par_got_f(load64(&level));
+        }
+    } elif (_par_eq(fp, fl, "TrustNetwork::to_json") == 1) {
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        rc = _par_got_jsb(sng_trust_network_to_json(&net, _par_jsb));
+    } elif (_par_eq(fp, fl, "reputation_aggregate") == 1) {
+        var rs: SngReputationScore;
+        c = sng_reputation_aggregate(&net, _par_in(at2), &rs, &e);
+        if (c == SNG_ERR_NONE) { _par_got_rep(&rs); } else { _par_got_failure(c, &e); }
+    } else {
+        rc = 0;
+    }
+    sng_trust_network_drop(&net);
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return rc;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -2229,6 +2405,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "collective") == 1) { return _par_collective(fp, fl); }
     if (_par_eq(mp, ml, "coordination") == 1) { return _par_coordination(fp, fl); }
     if (_par_eq(mp, ml, "coalition") == 1) { return _par_coalition(fp, fl); }
+    if (_par_eq(mp, ml, "trust") == 1) { return _par_trust(fp, fl); }
     return 0;
 }
 
@@ -2239,7 +2416,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::ln") == 1 || _par_eq(fp, fl, "f64::ln_1p") == 1) { return 0; }
     if (_par_eq(fp, fl, "f64::powi") == 1) { return 0; }
     if (_par_eq(fp, fl, "social_loafing") == 1 || _par_eq(fp, fl, "jury_theorem") == 1) { return 0; }
-    if (_par_eq(fp, fl, "repeated_game_discount") == 1) { return 0; }
+    if (_par_eq(fp, fl, "repeated_game_discount") == 1 || _par_eq(fp, fl, "trust_decay") == 1) { return 0; }
     return 0 - 1;
 }
 

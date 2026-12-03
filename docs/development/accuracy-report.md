@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**95 functions, 42,558 rows, 169,261 float outputs; 143,151 correctly rounded, 26,110 not.**
+**105 functions, 43,201 rows, 170,037 float outputs; 143,798 correctly rounded, 26,239 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -112,19 +112,30 @@ validate.py checks each of them against the Rust text.
 | `coalition` | `CoalitionGame::from_json` | A | the decimals the document spells | 4 | 12 | 12 | 0 | 0.000 | coalition.tsv:351 [0] |
 | `coalition` | `ShapleyValues::new` | A | the values given | 3 | 9 | 9 | 2 | 0.000 | coalition.tsv:367 [0] |
 | `coalition` | `ShapleyValues::from_json` | A | the decimals the document spells | 2 | 5 | 5 | 0 | 0.000 | coalition.tsv:375 [0] |
+| `trust` | `TrustRelation::new` | A | the level given | 16 | 16 | 16 | 0 | 0.000 | trust.tsv:6 |
+| `trust` | `TrustRelation::from_json` | A | the decimal the document spells | 4 | 4 | 4 | 0 | 0.400 | trust.tsv:39 |
+| `trust` | `TrustNetwork::add_trust*` | A | the levels given, set in place per pair, in insertion order | 34 | 165 | 165 | 0 | 0.000 | trust.tsv:52 |
+| `trust` | `TrustNetwork::get_trust` | A | the level stored for the pair | 35 | 35 | 35 | 1 | 0.000 | trust.tsv:92 |
+| `trust` | `reputation_aggregate` | B | Σ t·\|t\| / Σ \|t\| over the relations to it, 0 for none, exact | 104 | 104 | 85 | 1 | ∞ | trust.tsv:540 |
+| `trust` | `TrustNetwork::from_json` | A | the decimals the document spells | 3 | 5 | 5 | 0 | 0.000 | trust.tsv:609 [0] |
+| `trust` | `ReputationScore::new` | A | the score given | 5 | 5 | 5 | 1 | 0.000 | trust.tsv:626 |
+| `trust` | `ReputationScore::from_json` | A | the decimal the document spells | 4 | 4 | 4 | 0 | 0.000 | trust.tsv:636 |
+| `trust` | `trust_decay` | C | trust · e^(−rate·steps) (MPFR) | 178 | 178 | 114 | 0 | 49.768 | trust.tsv:801 |
+| `trust` | `betrayal_impact` | B | max(−1, t − s·\|t\|), exact | 260 | 260 | 214 | 0 | 6.080 | trust.tsv:1024 |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.
 
 ## Findings: the outputs more than 0.5 ulp from the exact answer
 
-26,081 outputs, the 40 farthest first.
+26,207 outputs, the 40 farthest first.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
 | ∞ | collective.tsv:532 | wisdom_of_crowds(3 estimates, Mean) -> inf |
 | ∞ | collective.tsv:534 | wisdom_of_crowds(3 estimates, TrimmedMean) -> inf |
 | ∞ | collective.tsv:544 | wisdom_of_crowds(20 estimates, Mean) -> inf |
+| ∞ | trust.tsv:540 | reputation_aggregate(net(2 nodes, 1 entries), 1) -> 1, 0.0 |
 | 7.386e+15 | influence.tsv:1055 | bass_diffusion(9007199254740993, 9007199254740995, 0.03, 0.38) -> 1.820765760385256e-16 |
 | 7.206e+15 | collective.tsv:588 | wisdom_of_crowds(12 estimates, TrimmedMean) -> 0.0 |
 | 6.725e+15 | influence.tsv:1057 | bass_diffusion(9007199254740993, 9007199254740995, 1e300, 1e300) -> 8.88178419700125e284 |
@@ -161,4 +172,3 @@ golden value unless it is listed below with distance ∞.
 | 2.077e+04 | collective.tsv:1386 | jury_theorem(0.6, 500) -> 0.9999961839538974 |
 | 1.518e+04 | collective.tsv:1320 | jury_theorem(0.51, 500) -> 0.6564399889615888 |
 | 1.484e+04 | collective.tsv:1354 | jury_theorem(0.55, 1000) -> 0.9991534507850279 |
-| 1.403e+04 | collective.tsv:1355 | jury_theorem(0.55, 1001) -> 0.9992446080897409 |

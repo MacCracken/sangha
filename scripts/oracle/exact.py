@@ -64,6 +64,7 @@ for _f in ("mpfr_nan_p", "mpfr_inf_p", "mpfr_zero_p", "mpfr_signbit"):
     getattr(_m, _f).argtypes = [_P]
 for _f in ("mpfr_exp", "mpfr_expm1", "mpfr_log", "mpfr_log1p", "mpfr_sqrt"):
     getattr(_m, _f).argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_mul_d.argtypes = [_P, _P, ctypes.c_double, ctypes.c_int]
 _m.mpfr_set_emin(_m.mpfr_get_emin_min())
 _m.mpfr_set_emax(_m.mpfr_get_emax_max())
 PREC = 256
@@ -145,6 +146,14 @@ def mp_pown(x, n):
     """x^n for a finite non-zero double x and an integer n, to 256 bits."""
     _m.mpfr_set_d(ctypes.byref(_a), x, _RNDN)
     _m.mpfr_pow_si(ctypes.byref(_r), ctypes.byref(_a), n, _RNDN)
+    return _mpfr_value()
+
+
+def mp_exp_product(x, y):
+    """e^(x·y) for finite doubles x and y, to 256 bits: their product is exact at 256 bits (106 suffice)."""
+    _m.mpfr_set_d(ctypes.byref(_a), x, _RNDN)
+    _m.mpfr_mul_d(ctypes.byref(_a), ctypes.byref(_a), y, _RNDN)
+    _m.mpfr_exp(ctypes.byref(_r), ctypes.byref(_a), _RNDN)
     return _mpfr_value()
 
 
@@ -903,6 +912,79 @@ def d_ipd(spec1, spec2, rounds):
     return [Fraction(t1), Fraction(t2)]
 
 
+# ── trust (M5b part 1): the definitions in 1.1.0's documentation, exactly. The rows' inputs are its raw tokens ──
+
+def t_f(tok):
+    return from_bits(int(tok[2:], 16))
+
+
+def t_valid(n, lists, a, b):
+    """Both agents exist and the network has one list per agent: add_trust's and get_trust's preconditions."""
+    return a < n and b < n and len(lists) == n
+
+
+def t_add_trust(toks):
+    """`add_trust`'s documented effect, op by op: the directed level a → b set in place when the pair exists (1.1.0's
+    fix), else appended, for agents in range and a level in [-1, 1]; otherwise nothing changes."""
+    n = int(toks[0][2:]) % 2 ** 64
+    lists = [[] for _ in range(n)]
+    for k in range(int(toks[1][2:])):
+        a, b, w = int(toks[2 + 3 * k][2:]) % 2 ** 64, int(toks[3 + 3 * k][2:]) % 2 ** 64, t_f(toks[4 + 3 * k])
+        if not (t_valid(n, lists, a, b) and -1.0 <= w <= 1.0):
+            continue
+        at = next((j for j, (x, _) in enumerate(lists[a]) if x == b), None)
+        if at is None:
+            lists[a].append((b, w))
+        else:
+            lists[a][at] = (b, w)
+    return [ext(w) for lst in lists for _, w in lst]
+
+
+def t_get_trust(toks):
+    """The level stored for (a, b), or nothing (None, or a refusal)."""
+    nc, lists, at = d_net(toks)
+    a, b = int(toks[at][2:]) % 2 ** 64, int(toks[at + 1][2:]) % 2 ** 64
+    if not t_valid(nc, lists, a, b):
+        return []
+    return [ext(w) for x, w in lists[a] if x == b][:1]
+
+
+def t_reputation(toks):
+    """`Σ t·|t| / Σ |t|` over every relation to the target, 0 when there is none, exact (a non-finite level makes it
+    undefined)."""
+    nc, lists, at = d_net(toks)
+    target = int(toks[at][2:]) % 2 ** 64
+    levels = [w for lst in lists for x, w in lst if x == target]
+    if any(is_nan(w) or abs(w) == float("inf") for w in levels):
+        return [NAN]
+    q = [Fraction(w) for w in levels]
+    total = sum((abs(t) for t in q), Fraction(0))
+    return [sum((t * abs(t) for t in q), Fraction(0)) / total if total else Fraction(0)]
+
+
+def t_decay(toks):
+    """`trust · e^(−rate · steps)`: the exponential from MPFR at 256 bits, the product with the level exact."""
+    level, steps, rate = (t_f(t) for t in toks)
+    e = mp_exp_product(-rate, steps)
+    return [Fraction(level) * e if isinstance(e, Fraction) else e]
+
+
+def t_betrayal(toks):
+    """`max(−1, trust − severity · |trust|)`, exact."""
+    t, sev = Fraction(t_f(toks[0])), Fraction(t_f(toks[1]))
+    return [max(t - sev * abs(t), Fraction(-1))]
+
+
+def t_network_doc(toks):
+    v = d_json_tree(unquote(toks[0][2:]))
+    rel = v["relations"] if isinstance(v, dict) else v[1]
+    return [Fraction(w) for lst in rel for _, w in lst]
+
+
+def t_doc_last(toks, names):
+    return e_doc_fields(unquote(toks[0][2:]), names)[-1:]
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -1010,6 +1092,19 @@ def models(root):
                                 lambda a: [ext(a[1][sum(1 << (m % 2 ** 64) for m in set(a[2]))])])
     table["ShapleyValues::new"] = ("the values given", lambda a: [ext(x) for x in a[0]])
     table["ShapleyValues::from_json"] = ("the decimals the document spells", lambda a: e_doc_values(a[0]))
+    # trust (M5b part 1): raw tokens, as a network's.
+    table["TrustRelation::new"] = ("the level given", lambda a: [ext(t_f(a[2]))])
+    table["TrustRelation::from_json"] = ("the decimal the document spells",
+                                         lambda a: t_doc_last(a, ["truster", "trustee", "trust_level"]))
+    table["TrustNetwork::add_trust*"] = ("the levels given, set in place per pair, in insertion order", t_add_trust)
+    table["TrustNetwork::get_trust"] = ("the level stored for the pair", t_get_trust)
+    table["TrustNetwork::from_json"] = ("the decimals the document spells", t_network_doc)
+    table["ReputationScore::new"] = ("the score given", lambda a: [ext(t_f(a[1]))])
+    table["ReputationScore::from_json"] = ("the decimal the document spells",
+                                           lambda a: t_doc_last(a, ["agent", "score"]))
+    table["trust_decay"] = ("trust · e^(−rate·steps) (MPFR)", t_decay)
+    table["betrayal_impact"] = ("max(−1, t − s·|t|), exact", t_betrayal)
+    table["reputation_aggregate"] = ("Σ t·|t| / Σ |t| over the relations to it, 0 for none, exact", t_reputation)
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",
@@ -1097,8 +1192,10 @@ def rows(golden):
             fn, cls, ins, outs, note = line.split("\t")
             in_toks = [] if ins == "-" else ins.split(" ")
             floats = [from_bits(int(t[2:], 16)) for t in ([] if outs == "-" else outs.split(" ")) if t[:2] == "f:"]
-            # A network's tokens nest pairs in its lists, which read_values can't take: its models read the raw tokens.
-            yield module, n, fn, cls, in_toks if module == "network" else read_values(in_toks), floats, note
+            # A network's tokens nest pairs in its lists, which read_values can't take: its models (and trust's, whose
+            # networks are the same form) read the raw tokens.
+            raw = module in ("network", "trust")
+            yield module, n, fn, cls, in_toks if raw else read_values(in_toks), floats, note
 
 
 def fmt_d(d):

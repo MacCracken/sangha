@@ -8,6 +8,7 @@ include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/adjacency.cyr"
+include "src/json.cyr"
 
 # The f64 with these bits.
 fn ta_f(w): f64 {
