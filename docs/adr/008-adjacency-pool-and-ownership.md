@@ -268,3 +268,14 @@ network's clones refused this from the start; M5's review found the others did n
 
 Every one now refuses `out == input` with `SNG_ERR_COMPUTATION_ERROR` ("… needs two distinct …") and leaves the input
 untouched. 1.1.0's `s = merge_coalitions(&s, i, j)` becomes a merge into a second structure, then a drop of s.
+
+## Amendment, 2026-12-03 (M6's milestone-end review): a step's buffer and its adjacency
+
+The contagion steps write agent by agent into the caller's buffer while they read the states (or moods) and the
+adjacency. They refused a buffer overlapping the states from the start. M6's review found the adjacency was not
+tested: an out laid over the adjacency's table overwrote a list record, and the next row read a wild pointer. The steps
+now also refuse an out overlapping the table (n records of 24 bytes; one range test).
+
+An out laid over a list's entries is not tested. Walking the n records measured +8–12 % on a 100-agent step, a cost
+every call would pay for a misuse that needs `table`'s internals. It stays memory-safe: an overwritten neighbour is a
+double's bits, far past n, and is refused as InvalidNetwork. Its result is unspecified, and the steps' docs say so.

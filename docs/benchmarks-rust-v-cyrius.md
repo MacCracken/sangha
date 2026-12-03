@@ -121,6 +121,11 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       4. Stepped pointers and an inline clamp measured −5 % on the Hatfield step and nothing on mood, inside the noise,
       and were not kept.
     - `sis_step` is 5.0× Rust, as `sir_step` is 6.5×.
+  - M6's milestone-end review (2026-12-03) ran the four contagion twins together, three pinned runs at load 3.8
+    within 1 %: `hatfield_100` 6.93 µs, `sis_step` 46 ns, `mood_propagation_100` 3.69 µs and
+    `contagion_threshold_ws_200` 651 µs, each within 2 % of the reading in the table. The review's buffer check
+    against the adjacency's table is one range test. The lists' entries are not checked, because walking them
+    measured +8–12 % on a step.
   - ♥ The threshold twin (M6 part 2, 2026-12-03): the lowest of three pinned runs at load 4. On
     `watts_strogatz(200, 6, 0.1)` the iteration takes 101 steps over 1,200 entries, about 6.5 µs a step against Rust's
     0.95. Folding Σ w_i² into the row pass, in the same order, and stepping pointers took it from 674 to 652 µs

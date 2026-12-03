@@ -2498,3 +2498,56 @@ now have their Cyrius readings.
 - coverage is 191 of 191 public functions;
 - surface parity (14 of 14 modules), the ledgers (425 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the
   fuzz harness under `--poison --bounds` and the probes pass.
+
+## 36. M6's milestone-end review (2026-12-03)
+
+**An independent read.** A fresh agent read `src/contagion.cyr` against 1.1.0's text and the project's rules, without
+being shown the earlier conclusions. It traced every function and found no behaviour difference:
+- the validation order, messages and error kinds;
+- the expression trees, and which sums start at +0 and which at −0;
+- NaN and ±0, and unsigned neighbours;
+- the power iteration's tests, its swap and write-back, and the retry's refill;
+- the JSON reserves and reads;
+- every scratch path.
+
+It reported three things, each confirmed before acting:
+- **A buffer over the adjacency's table.** The steps checked their buffer against the states (or moods) only. A buffer
+  laid over the adjacency's table overwrote a list record, and the next row read a wild pointer. The steps now refuse
+  it, "… out overlaps its adjacency", with tests showing the table intact.
+  - Refusing a buffer inside a list's entries too was measured: walking the n records cost +8–12 % on a 100-agent
+    step, interleaved and pinned. It was declined (ADR-008 amended).
+  - That case stays memory-safe: an overwritten neighbour is a double's bits, far past n, and is refused as
+    InvalidNetwork. Its result is unspecified, and the docs say so.
+- **Null buffers.** The steps' docs called a null out `SNG_ERR_BUFFER_TOO_SMALL`; for n = 0 they return Ok(0) and
+  never read out. The docs now say "for n > 0".
+- **The threshold's error order.** Its doc listed out-of-memory after the iteration's failures; the claim comes first,
+  as 1.1.0's `vec!` does. The doc is corrected.
+
+A grep found no aborting construct and only f64 divisions. The threshold's one scratch claim is released before every
+error return after it.
+
+**Twins** together, three pinned runs at load 3.8 within 1 %:
+
+| Twin | Cyrius | Rust 1.1.0 | Cyrius / Rust |
+|---|---:|---:|---:|
+| `contagion/hatfield_100` | 6.93 µs | 788 ns | 8.8× |
+| `contagion/sis_step` | 46 ns | 9.23 ns | 5.0× |
+| `contagion/mood_propagation_100` | 3.69 µs | 439 ns | 8.4× |
+| `contagion/contagion_threshold_ws_200` | 651 µs | 96.4 µs | 6.8× |
+
+Each is within 2 % of its part's reading. The table check added afterwards is one range test.
+
+**Soak.** `tests/contagion.tcyr`'s 10³-round soak runs every contagion function, the threshold among them, with the
+heap and the pool unmoved.
+
+**Gates:** one run, at load 14–16, in 752 s. Every step passed but `cyrius test --win`. Under wine, six test files
+exited 0 without their output (no assert summary): the scaffold's smoke test, `pool`, `influence`, `coalition`, `trust`
+and `contagion`, three of which no part of M6 touched. The parity summary itself was the same line on all four
+targets (61,346 ok, 25 accepted).
+
+That step was then run alone as the gates run it (`WINEDEBUG=-all cyrius test --win`), still at load 15. It passed:
+20 of 20 files, and its output was identical to ELF's. The rest of that run:
+- coverage is 191 of 191 public functions;
+- surface parity, the ledgers (425 of 425 Rust tests), the audit, the fuzz harness and the probes pass.
+
+This is the wine flake already open with the maintainer. The gates are unchanged.

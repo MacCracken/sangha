@@ -533,6 +533,10 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   and the trust network's clones already refused it.
 - The doc comments of `sng_is_core_stable` and `sng_coalition_value` now give the order the code checks in: a null
   game, the slice, then the game's shape. `sng_coalition_game_validate`'s says it doesn't check the values pointer.
+- M6's milestone-end review: `sng_hatfield_contagion_step` and `sng_mood_propagation` refuse a buffer overlapping the
+  adjacency's table ("… out overlaps its adjacency"). Before, a buffer laid over the table overwrote a list record,
+  and the next row read a wild pointer (ADR-008 amended). Three doc comments are corrected: the steps take no buffer
+  for n = 0, and `sng_contagion_threshold` claims its vectors before it iterates.
 
 ### Performance
 

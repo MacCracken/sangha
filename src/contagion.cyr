@@ -289,7 +289,11 @@ fn sng_hatfield_config_from_json(text, n, out: *SngHatfieldConfig, err: *SngErro
 
 # ── the steps ──────────────────────────────────────────────────────────────────────────
 
-# 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive).
+# 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive). A step tests its out against its input
+# values and its adjacency's table (n records of 24 bytes): a table overwritten mid-step would be a wild list pointer
+# (M6's review). An out inside a list's entries is not tested, since the n records' walk measured +8–12 % on a step:
+# it stays memory-safe (an overwritten neighbour is a double's bits, far past n, refused as InvalidNetwork) and its
+# result is unspecified.
 #must_use
 fn _sng_ct_overlap(a, an, b, bn): i64 {
     if (an <= 0 || bn <= 0) { return 0; }
@@ -305,8 +309,8 @@ fn _sng_ct_overlap(a, an, b, bn): i64 {
 # adjacency or config too):
 # - ComputationError: dt not positive and finite; the config's check; `states length {} != adjacency length {}`;
 #   each state's check in turn;
-# - SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n) or ComputationError for an out overlapping the states, before
-#   anything is written;
+# - for n > 0, SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n), or ComputationError for an out overlapping the
+#   states or the adjacency's table, before anything is written (n = 0 is Ok(0), out unread);
 # - then agent by agent, its earlier agents written: InvalidNetwork `neighbor index {} out of bounds for {} agents`,
 #   ComputationError `adjacency weight of agent[{i}] must be finite`, then `valence is not finite (overflow)`.
 #must_use
@@ -344,6 +348,10 @@ fn sng_hatfield_contagion_step(states, n, adjacency: *SngAdjacency, config: *Sng
     if (_sng_ct_overlap(out, n * 16, states, n * 16) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
             "sng_hatfield_contagion_step's out overlaps its states"));
+    }
+    if (_sng_ct_overlap(out, n * 16, adjacency.table, n * 24) == 1) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+            "sng_hatfield_contagion_step's out overlaps its adjacency"));
     }
     var rec = adjacency.table;
     var i = 0;
@@ -458,8 +466,8 @@ fn sng_sis_endemic_equilibrium(beta: f64, gamma: f64, err: *SngError = 0): Resul
 # null adjacency too):
 # - ComputationError: decay not non-negative and finite; dt not positive and finite; `moods length {} != adjacency
 #   length {}`; the first mood that is not finite (`moods[{i}]`);
-# - SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n) or ComputationError for an out overlapping the moods, before
-#   anything is written;
+# - for n > 0, SNG_ERR_BUFFER_TOO_SMALL (a null out or cap < n), or ComputationError for an out overlapping the
+#   moods or the adjacency's table, before anything is written (n = 0 is Ok(0), out unread);
 # - then agent by agent, its earlier agents written: InvalidNetwork `neighbor index {} out of bounds for {} agents`,
 #   ComputationError `adjacency weight of agent[{i}] must be finite`, then `mood is not finite (overflow)`.
 #must_use
@@ -488,6 +496,9 @@ fn sng_mood_propagation(moods, n, adjacency: *SngAdjacency, decay: f64, dt: f64,
     if (out == 0 || cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
     if (_sng_ct_overlap(out, n * 8, moods, n * 8) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation's out overlaps its moods"));
+    }
+    if (_sng_ct_overlap(out, n * 8, adjacency.table, n * 24) == 1) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation's out overlaps its adjacency"));
     }
     var rec = adjacency.table;
     var i = 0;
@@ -645,10 +656,10 @@ fn _sng_power_iteration(adj: *SngAdjacency, shift: f64, vp, wp, lambda_out, done
 # by 1.1.0's power iteration (a shifted retry for a periodic matrix). Ok(its bits), or Err, in 1.1.0's order:
 # ComputationError `empty network`; each row in turn, its neighbours InvalidNetwork (`neighbor index {} out of bounds
 # for {} agents`, unsigned) and its weights ComputationError (`adjacency weight of agent[{i}]` negative or not
-# finite); SimulationFailed for a zero largest row sum or a zero spectral radius (`adjacency matrix has zero spectral
-# radius`), row sums that overflow, an iteration that overflows, or `power iteration did not converge after 1000
-# iterations`; SNG_ERR_OUT_OF_MEMORY when its two n-vectors (pool scratch) can't be had; ComputationError for a null
-# adjacency.
+# finite); SimulationFailed for a zero largest row sum (`adjacency matrix has zero spectral radius`) or row sums that
+# overflow; SNG_ERR_OUT_OF_MEMORY when its two n-vectors (pool scratch) can't be had, as 1.1.0's `vec!` comes next;
+# then SimulationFailed for an iteration that overflows, `power iteration did not converge after 1000 iterations`, or a
+# zero spectral radius; ComputationError for a null adjacency.
 #must_use
 fn sng_contagion_threshold(adjacency: *SngAdjacency, err: *SngError = 0): Result {
     if (adjacency == 0) {

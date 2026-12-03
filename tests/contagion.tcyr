@@ -981,6 +981,12 @@ fn test_messages_and_buffers() {
     t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, &st + 16, 3, &e);
     assert(is_err_result(t) == 1 &&
       tc_msg(&e, "computation error: sng_hatfield_contagion_step's out overlaps its states") == 1, "an overlap");
+    var table_before = a.table;
+    var row1 = load64(a.table + 24);
+    t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, 0.1, a.table + 24, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: sng_hatfield_contagion_step's out overlaps its adjacency") == 1 &&
+      a.table == table_before && load64(a.table + 24) == row1, "an out over the adjacency's table (M6's review)");
     t, v = sng_hatfield_contagion_step(&st, 3, &a, &c, nan, 0, 0, &e);
     assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: dt must be finite, got NaN") == 1,
       "1.1.0's checks before the buffer");
@@ -1001,6 +1007,10 @@ fn test_messages_and_buffers() {
     t, v = sng_mood_propagation(&m, 3, &a, 0.1, 0.1, &m + 8, 3, &e);
     assert(is_err_result(t) == 1 &&
       tc_msg(&e, "computation error: sng_mood_propagation's out overlaps its moods") == 1, "an overlap");
+    t, v = sng_mood_propagation(&m, 3, &a, 0.1, 0.1, a.table + 8, 3, &e);
+    assert(is_err_result(t) == 1 &&
+      tc_msg(&e, "computation error: sng_mood_propagation's out overlaps its adjacency") == 1 &&
+      load64(a.table + 24) == row1, "an out over the adjacency's table");
     t, v = sng_mood_propagation(&m, 0, &a, 0.1, 0.1, 0, 0, &e);
     assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: moods length 0 != adjacency length 3") == 1,
       "the lengths");
