@@ -1,0 +1,237 @@
+# sort.tcyr — src/sort.cyr (M1 part 4; probe 4): what the golden rows can't see. The harness matches a NaN against any
+# NaN, so the order of NaNs by sign and payload is checked here bit for bit; the rest against a reference sort, every
+# selection against the sorted order, the refusals, introsort's heapsort fallback, and the orders that make a
+# quicksort quadratic, at 10^5 elements.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/sort.cyr"
+
+var ts_x = 88172645463325252;
+
+# The next word of a seeded xorshift.
+fn ts_rand(): i64 {
+    var x = ts_x;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    ts_x = x;
+    return x;
+}
+
+# 1 when the n words at p are in ascending total order (as keys of f64 bits when f = 1, as integers when f = 0).
+fn ts_sorted(p, n, f): i64 {
+    var k = 1;
+    while (k < n) {
+        var a = load64(p + (k - 1) * 8);
+        var b = load64(p + k * 8);
+        if (f == 1) {
+            a = _sng_total_key(a);
+            b = _sng_total_key(b);
+        }
+        if (a > b) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The reference: an insertion sort of the n f64s at p by total-order key, comparing one pair at a time.
+fn ts_reference(p, n): i64 {
+    var i = 1;
+    while (i < n) {
+        var v = load64(p + i * 8);
+        var j = i - 1;
+        while (j >= 0 && _sng_total_key(load64(p + j * 8)) > _sng_total_key(v)) {
+            store64(p + (j + 1) * 8, load64(p + j * 8));
+            j = j - 1;
+        }
+        store64(p + (j + 1) * 8, v);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# NaNs by sign and payload, both zeros, both infinities: the exact total order, bit for bit.
+fn test_total_order_of_specials() {
+    test_group("total_order_of_specials");
+    var a: i64[12];
+    a[0] = 0x7FF8000000000000;                         # +qNaN
+    a[1] = 0x0000000000000000;                         # +0
+    a[2] = 0xFFF0000000000001;                         # −sNaN, the smallest payload
+    a[3] = 0x7FF0000000000000;                         # +inf
+    a[4] = 0xFFFFFFFFFFFFFFFF;                         # −NaN, the largest payload
+    a[5] = 0x8000000000000000;                         # −0
+    a[6] = 0x7FF0000000000001;                         # +sNaN
+    a[7] = 0xFFF0000000000000;                         # −inf
+    a[8] = 0x0000000000000001;                         # the smallest subnormal
+    a[9] = 0x7FFFFFFFFFFFFFFF;                         # +NaN, the largest payload
+    a[10] = 0xFFF8000000000000;                        # −qNaN
+    a[11] = 0x8000000000000001;                        # −(the smallest subnormal)
+    _sng_sort_f64(&a, 12);
+    var want: i64[12];
+    want[0] = 0xFFFFFFFFFFFFFFFF;
+    want[1] = 0xFFF8000000000000;
+    want[2] = 0xFFF0000000000001;
+    want[3] = 0xFFF0000000000000;
+    want[4] = 0x8000000000000001;
+    want[5] = 0x8000000000000000;
+    want[6] = 0x0000000000000000;
+    want[7] = 0x0000000000000001;
+    want[8] = 0x7FF0000000000000;
+    want[9] = 0x7FF0000000000001;
+    want[10] = 0x7FF8000000000000;
+    want[11] = 0x7FFFFFFFFFFFFFFF;
+    var same = 1;
+    var k = 0;
+    while (k < 12) {
+        if (a[k] != want[k]) { same = 0; }
+        k = k + 1;
+    }
+    assert(same == 1, "−NaN (big payload) < −qNaN < −sNaN < −inf < −sub < −0 < +0 < sub < inf < sNaN < qNaN < NaN");
+    var t, v = _sng_select_f64(&a, 12, 5);
+    assert(t == SNG_ERR_NONE && v == 0x8000000000000000, "the 5th is −0");
+    t, v = _sng_select_f64(&a, 12, 6);
+    assert(t == SNG_ERR_NONE && v == 0, "the 6th is +0");
+    return 0;
+}
+
+# Random arrays of every size up to 300 against the reference, and every selection against the sorted order.
+fn test_against_the_reference() {
+    test_group("against_the_reference");
+    var a: i64[300];
+    var r: i64[300];
+    var c: i64[300];
+    var bad_sort = 0;
+    var bad_select = 0;
+    var bad_split = 0;
+    var n = 0;
+    while (n <= 300) {
+        var k = 0;
+        while (k < n) {
+            var w = ts_rand();
+            var pick = ts_rand() & 7;
+            if (pick == 0) { w = w & 0x8000000000000007; }      # ±0 and tiny subnormals, many duplicates
+            if (pick == 1) { w = (w & 0x8000000000000003) | 0x7FF0000000000000; }    # ±inf and NaNs
+            a[k] = w;
+            r[k] = w;
+            k = k + 1;
+        }
+        _sng_sort_f64(&a, n);
+        ts_reference(&r, n);
+        k = 0;
+        while (k < n) {
+            if (a[k] != r[k]) { bad_sort = bad_sort + 1; }
+            k = k + 1;
+        }
+        var q = 0;
+        while (q < n) {
+            memcpy(&c, &r, n * 8);
+            var j = n - 1;
+            while (j > 0) {                                     # shuffle the sorted copy
+                var s = (ts_rand() >> 1) % (j + 1);
+                var tmp = c[j];
+                c[j] = c[s];
+                c[s] = tmp;
+                j = j - 1;
+            }
+            var t, v = _sng_select_f64(&c, n, q);
+            if (t != SNG_ERR_NONE || v != r[q] || c[q] != v) { bad_select = bad_select + 1; }
+            var i = 0;
+            while (i < n) {
+                var kc = _sng_total_key(c[i]);
+                var kq = _sng_total_key(v);
+                if ((i < q && kc > kq) || (i > q && kc < kq)) { bad_split = bad_split + 1; }
+                i = i + 1;
+            }
+            q = q + 1 + n / 16;
+        }
+        n = n + 1 + n / 8;
+    }
+    assert_eq(bad_sort, 0, "the sort is the reference's, element for element");
+    assert_eq(bad_select, 0, "every selection is the sorted order's element, at k");
+    assert_eq(bad_split, 0, "with nothing larger before it and nothing smaller after");
+    return 0;
+}
+
+# A k outside the slice is refused with the slice untouched; 0 and 1 elements are already sorted.
+fn test_refusals_and_edges() {
+    test_group("refusals_and_edges");
+    var a: i64[3];
+    a[0] = 3;
+    a[1] = 1;
+    a[2] = 2;
+    var e: SngError;
+    var t, v = _sng_select_f64(&a, 3, 3, &e);
+    assert(t == SNG_ERR_COMPUTATION_ERROR && v == 0, "k = n refused");
+    assert_eq(e.form, _SNG_FORM_TEXT, "with a fixed text");
+    t, v = _sng_select_f64(&a, 3, 0 - 1);
+    assert(t == SNG_ERR_COMPUTATION_ERROR, "k < 0 refused");
+    t, v = _sng_select_f64(&a, 0, 0);
+    assert(t == SNG_ERR_COMPUTATION_ERROR, "an empty slice has no element");
+    assert(a[0] == 3 && a[1] == 1 && a[2] == 2, "the slice untouched");
+    _sng_sort_f64(&a, 0);
+    _sng_sort_f64(&a, 1);
+    assert(a[0] == 3 && a[1] == 1, "0 and 1 elements: nothing moves");
+    var s: i64[6];
+    s[0] = 5;
+    s[1] = 0 - 7;
+    s[2] = 0;
+    s[3] = 9223372036854775807;
+    s[4] = 0 - 9223372036854775807 - 1;
+    s[5] = 5;
+    _sng_sort_i64(&s, 6);
+    assert(s[0] < 0 && s[1] == 0 - 7 && s[2] == 0 && s[3] == 5 && s[4] == 5, "integers, signed, both extremes");
+    assert_eq(s[5], 9223372036854775807, "i64::MAX last");
+    return 0;
+}
+
+# Introsort's heapsort fallback (depth 0 from the start), and 10^5 elements in the orders that make a plain quicksort
+# quadratic: sorted, reversed, all equal, organ pipe and sawtooth.
+fn test_fallback_and_adversarial_orders() {
+    test_group("fallback_and_adversarial_orders");
+    var n = 100000;
+    var p = alloc(n * 8);
+    var k = 0;
+    while (k < n) {
+        store64(p + k * 8, ts_rand());
+        k = k + 1;
+    }
+    _sng_introsort(p, 0, n - 1, 0);
+    assert_eq(ts_sorted(p, n, 0), 1, "the heapsort alone sorts 10^5 integers");
+    var form = 0;
+    while (form < 5) {
+        k = 0;
+        while (k < n) {
+            var v = k;
+            if (form == 1) { v = n - k; }
+            if (form == 2) { v = 7; }
+            if (form == 3) {
+                v = k;
+                if (k >= n / 2) { v = n - k; }
+            }
+            if (form == 4) { v = k % 13; }
+            var x: f64 = f64_from(v);
+            store64(p + k * 8, load64(&x));
+            k = k + 1;
+        }
+        _sng_sort_f64(p, n);
+        assert_eq(ts_sorted(p, n, 1), 1, "an adversarial order, sorted");
+        form = form + 1;
+    }
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_total_order_of_specials();
+    test_against_the_reference();
+    test_refusals_and_edges();
+    test_fallback_and_adversarial_orders();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -24,6 +24,7 @@
 #   the text byte for byte; its readers, an f64, a usize and `sng_error_from_json`, class A: the value, or the
 #   refusal (`E:Deserialize`). A usize of 2^63 or more, which Rust reads, is refused (ADR-005 row 5: accepted), and
 #   every read must leave no pool slot claimed;
+# - `sort` rows (M1 part 4): src/sort.cyr's total-order sort and select of f64s and its integer sort, class A;
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -39,6 +40,7 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
+include "src/sort.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -464,6 +466,49 @@ fn _par_json(fp, fl): i64 {
     return 1;
 }
 
+# ── sort rows (M1 part 4) ───────────────────────────────────────────────────────────
+
+var _par_words: i64[1024];
+
+# One `sort` row: the sorted sequence, or the selected element.
+fn _par_sort(fp, fl): i64 {
+    if (_par_in_n < 1 || load64(_par_in_k) != 118) { return 0 - 1; }
+    var n = _par_in(0);
+    if (n < 0 || n > 1024) { return 0 - 1; }
+    var k = 0;
+    while (k < n) {
+        _par_words[k] = _par_in(1 + k);
+        k = k + 1;
+    }
+    if (_par_eq(fp, fl, "slice::select_nth_unstable_by(f64::total_cmp)") == 1) {
+        if (_par_in_n != n + 2) { return 0 - 1; }
+        var t, v = _sng_select_f64(&_par_words, n, _par_in(n + 1));
+        if (t != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_f(v);
+        return 1;
+    }
+    _par_got_seq(n);
+    if (_par_eq(fp, fl, "slice::sort_unstable_by(f64::total_cmp)") == 1) {
+        _sng_sort_f64(&_par_words, n);
+        k = 0;
+        while (k < n) {
+            _par_got_f(_par_words[k]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "slice::sort_unstable") == 1) {
+        _sng_sort_i64(&_par_words, n);
+        k = 0;
+        while (k < n) {
+            _par_got_i(_par_words[k]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -474,6 +519,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "lcg") == 1) { return _par_lcg(fp, fl); }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
+    if (_par_eq(mp, ml, "sort") == 1) { return _par_sort(fp, fl); }
     return 0;
 }
 

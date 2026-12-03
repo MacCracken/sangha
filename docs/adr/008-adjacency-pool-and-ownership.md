@@ -123,3 +123,29 @@ wine. The fuzz harness repeats
 that over 20,000 mutated documents under `--poison --bounds`. A claim and release with a slot already big enough
 costs 20 ns. pramana's threaded test of the pool, four racing threads, is not ported: sangha has no thread library in
 its dependencies yet. It joins with the first consumer that calls sangha from several threads.
+
+## Amendment, 2026-12-02 (M1 part 4): the adjacency, as built
+
+`src/adjacency.cyr` is probe 2's form A on the counted allocator. `SngAdjacency` is `{n, table}`: a table of n records
+`{data, len, cap}`, and per node a block of 16-byte `(neighbour, weight bits)` entries that starts at 4 and doubles,
+freeing the block it outgrew. It carries the storage 1.1.0's `Vec<Vec<(usize, f64)>>` gives `network`, `trust` and
+the contagion steps, and nothing of their validation:
+- reads: length, neighbour and weight by index;
+- `push`;
+- `push_pair`, `add_edge`'s two pushes (one for a self-loop), with both reservations made before either write;
+- `find`, the first entry for a neighbour;
+- `set_weight`, `add_trust`'s update of an existing relation;
+- `remove_all`, the generators' `retain`, keeping order;
+- `eq`, the derived `PartialEq`, with weights compared as f64s so that 0.0 equals −0.0 and a NaN equals nothing;
+- `clone`, all-or-nothing.
+
+No operation sorts or dedups a list, so insertion order is kept (P8).
+
+`tests/adjacency.tcyr` repeats probes 2 and 3 on the module. A 50-node build makes 101 allocations: the table, and two
+blocks per node (4 entries, then 8). Refusing each in turn refused the build with `SNG_ERR_OUT_OF_MEMORY` and nothing
+leaked. A refused second reservation left both lists of a pair bit for bit as they were. A refused clone left nothing
+behind. 10⁵ build/drop cycles moved neither the bump heap, the freelist's arena nor the live blocks.
+
+A 50-node build and drop takes 14.8 µs, against probe 2's 20 µs. The counted allocator's atomic adds, two per
+allocation and one per free, cost 3% of that: 15.1 µs against 14.7 µs with plain increments, interleaved. They keep
+the counts exact under concurrent callers and are the fault-injection hook, so they stay.

@@ -85,6 +85,17 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     fault injection at every allocation of a decode and a 10⁵-decode soak. `tests/sangha.fcyr` fuzzes 20,000
     documents twice under `--poison --bounds`.
   - Upstream ledger: row L11 is new, and rows L4, L5 and L7 now point at their stand-ins in `src/`.
+- M1 part 4, completing M1: the adjacency and the sort.
+  - `src/adjacency.cyr` ([ADR-008](docs/adr/008-adjacency-pool-and-ownership.md), amended) is probe 2's per-node
+    arrays on the counted allocator. Each list keeps insertion order. `add_edge`'s pair of pushes is reserved
+    all-or-nothing. It also has find, update, `retain`, and 1.1.0's derived equality and clone. In
+    `tests/adjacency.tcyr`, refusing each of a 50-node build's 101 allocations in turn refuses the build with nothing
+    leaked, and 10⁵ build/drop cycles leave the heap unmoved.
+  - `src/sort.cyr` (ledger L3) is an in-place introsort and introselect on total-order keys, with no allocation. A new
+    golden `sort` module of 764 rows (both models) replays on four targets. `tests/sort.tcyr` checks the NaN order
+    bit for bit.
+  - Benchmarks: 10⁶ doubles sort in 129 ms. Probe 4's stand-in took 614 ms on its own array, where the new sort takes
+    152 ms, measured together.
 
 ### Changed
 

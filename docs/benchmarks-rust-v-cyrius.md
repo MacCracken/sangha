@@ -100,3 +100,15 @@ measured serde_json's table-driven f64 text (zmij) at about 20 ns.
 | `json/error_from_json` | 1.91 µs | the same document read back into a record: the pre-pass, a pool claim, bayan's parse into the claim, the newtype variant and the String (UTF-8 checked), the copy into the caller's buffer, the release |
 | `json/read_f64` | 1.02 µs | `0.30000000000000004` read: the same path with the f64 reader |
 | `pool/claim_release_4k` | 20 ns | one scratch claim and its release (a slot already big enough: two compare-and-swaps) |
+
+The sort and the adjacency (M1 part 4, 2026-12-02; `taskset -c 2`, the lowest of six runs at load 5–6 on the shared
+machine; the highest were up to twice these). 1.1.0's benchmarks of the functions that sort (Gini, Lorenz) and of the
+networks come with their modules (M2b, M3).
+
+| Benchmark | Cyrius 2.0.0 | Notes |
+|---|---|---|
+| `sort/f64_1e6` | 129 ms | 10⁶ distinct uniforms by total order: keys in place, an introsort, keys back. On probe 4's array (many duplicates), 152 ms against the probe's stand-in's 614 ms, measured together |
+| `sort/select_median_1e6` | 20.8 ms | the median of 10⁶ distinct uniforms; on probe 4's array 23 ms, the same as the probe's quickselect, measured together |
+| `sort/f64_1000` | 129 µs | 1,000 uniforms (Gini's benchmark size), the Lcg fill included |
+| `adjacency/build_ba_1e4_m3` | 4.06 ms | 10⁴ nodes, each linked to 3 earlier ones drawn by the Lcg (probe 2's BA-like build: 4.4 ms) |
+| `adjacency/build_drop_50` | 14.8 µs | a 50-node graph, 3 edges per node, built and dropped (probe 2: 20 µs). The counted allocator's atomic adds cost 3% of it: 15.1 µs against 14.7 µs with plain increments, interleaved |

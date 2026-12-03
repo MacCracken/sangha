@@ -27,7 +27,11 @@ Modules (in tests/golden/modules.txt order):
   as serde_json reads them (M1 part 3b): an f64 (`json::read_f64`), a usize (`json::read_usize`) and a
   `SanghaError` (`SanghaError::from_json`), each the value or `E:Deserialize`. The reading model is Python's json
   module with hooks for what serde_json does differently (`-0` and an underflowing integer are floats, NaN and
-  lone surrogates refuse), and the accurate value where serde_json's float parse can be an ulp off (ADR-004).
+  lone surrogates refuse), and the accurate value where serde_json's float parse can be an ulp off (ADR-004);
+- sort: Rust's slice sorts by total order (M1 part 4), class A: `sort_unstable_by(f64::total_cmp)`,
+  `select_nth_unstable_by(k, f64::total_cmp)` (the k-th element) and `sort_unstable` on usize, over arrays of special
+  values (NaNs of both signs and several payloads, ±0, ±inf, subnormals), duplicates, the orders that stress an
+  introsort, and seeded bits. Under total order equal elements have equal bits, so each result is unique.
 """
 import decimal
 import math
@@ -867,7 +871,44 @@ def gen_json():
     return m
 
 
-GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json}
+# ── sort (M1 part 4): total-order sorts and selection ──
+
+SORT_POOL = [from_bits(w) for w in (0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001, 0xFFF0000000000001,
+                                    0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x7FF4000000000000)]
+SORT_POOL += [INF, -INF, 0.0, -0.0, SUB, -SUB, TINY, -TINY, MAX, -MAX, 1.0, -1.0, 0.5, -0.5, 3.0, 1e300, -1e-300]
+
+
+def gen_sort():
+    import functools
+    m = g.Module("sort")
+    rng = Rng(0x736F7274)                    # "sort"
+    key = functools.cmp_to_key(total_cmp)
+    arrays = [[], [1.0], [-0.0, 0.0], [0.0, -0.0], [NAN, -1.0], [from_bits(0xFFF8000000000000), NAN]]
+    for n in list(range(2, 41)) + [64, 100, 257, 500, 1000]:
+        arrays.append([SORT_POOL[rng.int(0, len(SORT_POOL) - 1)] for _ in range(n)])
+        arrays.append([from_bits(rng.next()) for _ in range(n)])
+        if n <= 40:
+            arrays.append([float(rng.int(-3, 3)) for _ in range(n)])
+    for n in (17, 64, 300):                  # ascending, descending, all equal, organ pipe, sawtooth
+        up = [float(i) for i in range(n)]
+        arrays += [up, up[::-1], [2.5] * n, up[: n // 2] + up[: n - n // 2][::-1], [float(i % 5) for i in range(n)]]
+    for xs in arrays:
+        n = len(xs)
+        ins = [g.v(n)] + [g.f(x) for x in xs]
+        m.row("slice::sort_unstable_by(f64::total_cmp)", "A", ins, [g.v(n)] + [g.f(x) for x in sorted(xs, key=key)])
+        if n > 0:
+            for k in sorted({0, n // 2, n - 1, rng.int(0, n - 1)}):
+                m.row("slice::select_nth_unstable_by(f64::total_cmp)", "A", ins + [g.i(k)],
+                      [g.f(sorted(xs, key=key)[k])])
+    for n in list(range(0, 33)) + [100, 1000]:
+        for vals in ([rng.next() >> 1 for _ in range(n)], [rng.int(0, 4) for _ in range(n)]):
+            m.row("slice::sort_unstable", "A", [g.v(n)] + [g.i(v) for v in vals],
+                  [g.v(n)] + [g.i(v) for v in sorted(vals)])
+    return m
+
+
+GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
+              "sort": gen_sort}
 
 
 def render_all():

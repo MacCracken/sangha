@@ -722,3 +722,81 @@ of 4 public functions; the fuzz harness and the ledgers pass. The first run fail
 allocator test's refused 2⁴⁰-byte request made wine print its own `err:virtual` lines, so PE's output differed from
 ELF's although every test passed. The gates now run the tests with `WINEDEBUG=-all`, as `cr_verify.py` already ran
 wine. One SKIP remains: the example (M7).
+
+## 13. M1 part 4: the adjacency and the sort, completing M1 (2026-12-02)
+
+**`src/adjacency.cyr`** (ADR-008, amended) is probe 2's per-node arrays on the counted allocator. It is storage only:
+- reads by index;
+- `push`, and `add_edge`'s pair of pushes, reserved all-or-nothing;
+- `find` and `set_weight`, for `add_trust`'s upsert;
+- `remove_all`, for the generators' `retain`, keeping order;
+- the derived equality and clone.
+
+The validation 1.1.0 does around it stays with `network` and `trust`. `tests/adjacency.tcyr` (160 assertions) covers:
+- **Insertion order and growth:** 100 pushes stay in order, in one block of 128 entries, with every outgrown block
+  freed.
+- **Self-loops:** one counts once.
+- **The derived equality:** 0.0 equals −0.0, and a NaN weight equals nothing.
+- **Clone:** independent of the original.
+- **Fault injection:** a 50-node build makes 101 allocations. Refusing each in turn refused the build, and nothing
+  leaked. A refused second reservation left both lists of a pair bit for bit, and a refused clone left nothing.
+- **Soak:** 10⁵ build/drop cycles after a warm-up moved neither the bump heap, the freelist's arena nor the live
+  blocks.
+
+**`src/sort.cyr`** (L3) maps each double to its total-order key in place. That key is its own inverse and orders as a
+signed integer. The keys go through an introsort or introselect: Hoare partitions around a median of three, an
+insertion sort below 16 elements, and a heapsort past 2·log₂ n partitions. Then the keys are mapped back. Nothing is
+allocated, so the only failure is a k outside the slice, which is refused with the slice untouched. The usize sort is
+the same integer sort.
+
+**Golden rows:** a new `sort` module, class A.
+
+| Function | Rows |
+|---|---:|
+| `slice::sort_unstable_by(f64::total_cmp)` | 148 |
+| `slice::select_nth_unstable_by(f64::total_cmp)` | 546 |
+| `slice::sort_unstable` (usize) | 70 |
+
+The inputs are special values (NaNs of both signs and several payloads, ±0, ±inf, subnormals), duplicates, sorted,
+reversed, equal, organ-pipe and sawtooth orders, and seeded bits, up to 1,000 elements. Both models agree, gen.py's
+from its `total_cmp` and validate.py's from its own, on all 38,588 rows. The replay is identical on four targets. A
+scratch copy that skipped the sign fold failed 287 rows. `exact.py` finds every sorted and selected output to be
+exactly the input it should be.
+
+The harness matches a NaN with any NaN, so `tests/sort.tcyr` (20 assertions) covers what that hides, plus the paths
+the corpus can't reach:
+- 12 specials in the exact total order, bit for bit: −NaN (largest payload) < −qNaN < −sNaN < −∞ < … < +∞ < +sNaN <
+  +qNaN < +NaN;
+- every array size to 300 against a reference insertion sort;
+- selections at many k, each the sorted order's element with nothing larger before it and nothing smaller after;
+- the refusals;
+- the heapsort fallback alone;
+- 10⁵ elements sorted, reversed, all equal, organ pipe and sawtooth.
+
+**Benchmarks** (the lowest of six runs at load 5–6; the shared machine gave up to twice these):
+
+| Benchmark | Time | Comparison |
+|---|---|---|
+| 10⁶ doubles sorted | 129 ms | probe 4's stand-in took 614 ms on its own array, where this sort takes 152 ms, measured together |
+| the median of 10⁶ | 20.8 ms | 23 ms on probe 4's array, the same as the probe |
+| 1,000 doubles sorted | 129 µs | |
+| a 10⁴-node BA-like build | 4.06 ms | probe 2: 4.4 ms |
+| a 50-node build and drop | 14.8 µs | probe 2: 20 µs |
+
+The counted allocator's atomic adds cost 3% of the build and drop, measured interleaved against plain increments.
+
+**M1 is done.** The foundation layer ADR-004 names is in `src/`:
+- `error`, `math` with `crmath`, `json` with `fmtf`, `pool`, `adjacency`, `sort` and `constants`;
+- error.rs and math.rs fully ported: 18 of their 18 tests, and every public item;
+- 38,588 golden rows in six modules, ok on x86_64 ELF, `--bounds`, aarch64 and PE, with 2 accepted under ADR-005 row 5;
+- the accuracy report, the MPFR sweep and the table check;
+- 11 upstream ledger rows with 11 notes.
+
+Two things wait for M2 and M3's first types, by the third-instance rule. One is the struct and unit-variant JSON
+readers, with serde's answers for duplicate keys and deep nesting in ignored members. The other is the vector codecs.
+Probe 7 already proved those shapes byte for byte.
+
+**Gates:** all steps exit 0 in 218 s. That is longer than part 3b's 198 s because some benchmark runs overlapped it.
+The eight test files pass on x86_64 ELF, `--bounds`, PE and aarch64 with identical output. The parity summary is one
+line on all four, the fuzz harness and coverage (4 of 4) pass, and the upstream ledger has 11 rows and 11 notes. One
+SKIP remains: the example (M7).

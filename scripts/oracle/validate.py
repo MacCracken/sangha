@@ -812,6 +812,23 @@ def json_read_model(fn, raw):
         return ["E:Deserialize"]
 
 
+def sort_model(fn, ins):
+    """Rust's slice sorts by total order, from validate's own `r_total_cmp`: the elements in ascending order, or the
+    k-th of that order; integers in ascending order."""
+    import functools
+    if fn not in ("slice::sort_unstable_by(f64::total_cmp)", "slice::select_nth_unstable_by(f64::total_cmp)",
+                  "slice::sort_unstable"):
+        return None
+    n = int(ins[0][2:])
+    elems = ins[1:1 + n]
+    if fn == "slice::sort_unstable":
+        return [f"v:{n}"] + [f"i:{v}" for v in sorted(tok_i(t) for t in elems)]
+    order = sorted((tok_f(t) for t in elems), key=functools.cmp_to_key(r_total_cmp))
+    if fn == "slice::select_nth_unstable_by(f64::total_cmp)":
+        return [f_tok(order[tok_i(ins[1 + n])])]
+    return [f"v:{n}"] + [f_tok(x) for x in order]
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -863,6 +880,9 @@ def model(fn, ins, consts):
     json_rows = json_model(fn, ins)
     if json_rows is not None:
         return json_rows
+    sort_rows = sort_model(fn, ins)
+    if sort_rows is not None:
+        return sort_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

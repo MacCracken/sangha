@@ -1,0 +1,203 @@
+# sort.cyr — sorting and selection by total order, in place, with no allocation (M1 part 4; port plan §1.2 row 8,
+# probe 4; ledger L3).
+#
+# 1.1.0 sorts f64s with `sort_unstable_by(f64::total_cmp)` (Gini, Lorenz), selects with
+# `select_nth_unstable_by(k, f64::total_cmp)` (the wisdom of crowds' median and trimmed mean, the clustering paths) and
+# sorts usize neighbour lists with `sort_unstable`. Under total order, elements that compare equal have equal bits, so
+# any correct sort gives one sequence and any correct selection one value: no stability rule is needed (probe 4).
+#
+# The f64 forms map each element in place to its total-order key, `w ^ ((w >>> 63) >> 1)`: every bit but the sign
+# flipped for a negative. The key orders as a signed integer exactly as `total_cmp` orders the doubles (−NaN < −∞ < …
+# < −0 < +0 < … < +∞ < +NaN), and applying it twice gives the double back, so the forms sort or select the keys as
+# integers and map them back. The integer forms are an introsort and an introselect: Hoare partitions around a
+# median of three, an insertion sort below 16 elements, and a heapsort once the depth passes 2·log₂ n, so the worst
+# case is O(n log n) and the stack O(log n). Nothing is allocated, so nothing can fail but a bad argument.
+#
+# UPSTREAM(L3): cyrius: addendum to 2026-11-11-no-stable-sort (drafted in docs/development/issues/). `vec_sort_by`
+#   sorts a vec, not a slice, and `vec_select_nth` aborts on a bad k; convert to a stdlib slice sort and select with a
+#   key once there are some, and re-run the sort rows and the modules that sort (inequality, collective, network).
+
+# Below this many elements a range is insertion-sorted.
+const _SNG_SORT_SMALL = 16;
+
+# The total-order key of an f64's bits, and its inverse (the same map).
+#must_use
+#pure
+fn _sng_total_key(w): i64 {
+    return w ^ ((w >>> 63) >> 1);
+}
+
+# Maps the n words at p through `_sng_total_key`, in place.
+fn _sng_keys_in_place(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var w = load64(p + i * 8);
+        store64(p + i * 8, w ^ ((w >>> 63) >> 1));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Insertion sort of the words p[lo..hi] (inclusive), as signed integers.
+fn _sng_isort(p, lo, hi): i64 {
+    var i = lo + 1;
+    while (i <= hi) {
+        var v = load64(p + i * 8);
+        var j = i - 1;
+        while (j >= lo && load64(p + j * 8) > v) {
+            store64(p + (j + 1) * 8, load64(p + j * 8));
+            j = j - 1;
+        }
+        store64(p + (j + 1) * 8, v);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Restores the max-heap property below node r of the heap p[lo .. lo + n - 1] (node i is p[lo + i]).
+fn _sng_sift_down(p, lo, r, n): i64 {
+    var root = r;
+    while (2 * root + 1 < n) {
+        var child = 2 * root + 1;
+        if (child + 1 < n && load64(p + (lo + child + 1) * 8) > load64(p + (lo + child) * 8)) { child = child + 1; }
+        var a = load64(p + (lo + root) * 8);
+        var b = load64(p + (lo + child) * 8);
+        if (a >= b) { return 0; }
+        store64(p + (lo + root) * 8, b);
+        store64(p + (lo + child) * 8, a);
+        root = child;
+    }
+    return 0;
+}
+
+# Heapsort of p[lo..hi] (inclusive): introsort's fallback.
+fn _sng_heapsort(p, lo, hi): i64 {
+    var n = hi - lo + 1;
+    var s = n / 2 - 1;
+    while (s >= 0) {
+        _sng_sift_down(p, lo, s, n);
+        s = s - 1;
+    }
+    var end = n - 1;
+    while (end > 0) {
+        var t = load64(p + lo * 8);
+        store64(p + lo * 8, load64(p + (lo + end) * 8));
+        store64(p + (lo + end) * 8, t);
+        _sng_sift_down(p, lo, 0, end);
+        end = end - 1;
+    }
+    return 0;
+}
+
+# Swaps p[i] and p[j].
+fn _sng_swap(p, i, j): i64 {
+    var t = load64(p + i * 8);
+    store64(p + i * 8, load64(p + j * 8));
+    store64(p + j * 8, t);
+    return 0;
+}
+
+# Hoare's partition of p[lo..hi] (inclusive, hi > lo) around the median of p[lo], p[mid] and p[hi]: returns j with
+# lo ≤ j < hi, every word of p[lo..j] ≤ every word of p[j + 1..hi].
+#must_use
+fn _sng_partition(p, lo, hi): i64 {
+    var mid = lo + (hi - lo) / 2;
+    if (load64(p + mid * 8) < load64(p + lo * 8)) { _sng_swap(p, mid, lo); }
+    if (load64(p + hi * 8) < load64(p + lo * 8)) { _sng_swap(p, hi, lo); }
+    if (load64(p + hi * 8) < load64(p + mid * 8)) { _sng_swap(p, hi, mid); }
+    var pivot = load64(p + mid * 8);
+    var i = lo - 1;
+    var j = hi + 1;
+    while (1 == 1) {
+        i = i + 1;
+        while (load64(p + i * 8) < pivot) { i = i + 1; }
+        j = j - 1;
+        while (load64(p + j * 8) > pivot) { j = j - 1; }
+        if (i >= j) { return j; }
+        _sng_swap(p, i, j);
+    }
+    return j;
+}
+
+# 2·⌊log₂ n⌋, introsort's depth limit.
+#must_use
+#pure
+fn _sng_depth_limit(n): i64 {
+    var d = 0;
+    var m = n;
+    while (m > 1) {
+        m = m >> 1;
+        d = d + 2;
+    }
+    return d;
+}
+
+# Introsort of p[lo..hi] (inclusive) with `depth` partitions left before heapsort: recurses into the smaller side
+# and loops on the larger, so the stack stays O(log n).
+fn _sng_introsort(p, lo, hi, depth): i64 {
+    while (hi - lo + 1 > _SNG_SORT_SMALL) {
+        if (depth == 0) {
+            _sng_heapsort(p, lo, hi);
+            return 0;
+        }
+        depth = depth - 1;
+        var j = _sng_partition(p, lo, hi);
+        if (j - lo < hi - j) {
+            _sng_introsort(p, lo, j, depth);
+            lo = j + 1;
+        } else {
+            _sng_introsort(p, j + 1, hi, depth);
+            hi = j;
+        }
+    }
+    if (hi > lo) { _sng_isort(p, lo, hi); }
+    return 0;
+}
+
+# Sorts the n words at p ascending as signed integers (a usize list's `sort_unstable`, its values being ≥ 0).
+fn _sng_sort_i64(p, n): i64 {
+    if (n > 1) { _sng_introsort(p, 0, n - 1, _sng_depth_limit(n)); }
+    return 0;
+}
+
+# `xs.sort_unstable_by(f64::total_cmp)` on the n f64s at p.
+fn _sng_sort_f64(p, n): i64 {
+    _sng_keys_in_place(p, n);
+    _sng_sort_i64(p, n);
+    _sng_keys_in_place(p, n);
+    return 0;
+}
+
+# Rearranges the n words at p (signed integers) so that p[k] is the k-th smallest, every word before it ≤ it and
+# every word after it ≥ it, and returns p[k] (k in [0, n), which the caller guarantees). Introselect: Hoare partitions
+# into the side holding k, then a heapsort of what is left once the depth passes 2·log₂ n.
+fn _sng_select_i64(p, n, k): i64 {
+    var lo = 0;
+    var hi = n - 1;
+    var depth = _sng_depth_limit(n);
+    while (hi - lo + 1 > _SNG_SORT_SMALL) {
+        if (depth == 0) {
+            _sng_heapsort(p, lo, hi);
+            return load64(p + k * 8);
+        }
+        depth = depth - 1;
+        var j = _sng_partition(p, lo, hi);
+        if (k <= j) { hi = j; } else { lo = j + 1; }
+    }
+    if (hi > lo) { _sng_isort(p, lo, hi); }
+    return load64(p + k * 8);
+}
+
+# `xs.select_nth_unstable_by(k, f64::total_cmp)` on the n f64s at p: rearranges them (every element before index k is
+# ≤ it and every one after ≥ it, by total order) and returns (SNG_ERR_NONE, the k-th smallest's bits). Rust panics on
+# k ≥ n; here a k outside [0, n) returns (SNG_ERR_COMPUTATION_ERROR, 0) with p untouched.
+#must_use
+fn _sng_select_f64(p, n, k, err: *SngError = 0): (i64, i64) {
+    if (k < 0 || k >= n) {
+        return (_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "the selected index is past the slice"), 0);
+    }
+    _sng_keys_in_place(p, n);
+    var key = _sng_select_i64(p, n, k);
+    _sng_keys_in_place(p, n);
+    return (SNG_ERR_NONE, _sng_total_key(key));
+}

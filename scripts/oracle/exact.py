@@ -298,6 +298,16 @@ def d_json_number(text):
     return Fraction(decimal.Decimal(text.strip(" \t\n\r")))
 
 
+def total_order(xs):
+    """The doubles in IEEE 754's totalOrder: −NaN < −∞ < … < −0 < +0 < … < +∞ < +NaN, by the bits read as signed with
+    a negative's magnitude flipped."""
+    def key(x):
+        w = bits(x)
+        s = w - (1 << 64) if w >> 63 else w
+        return s ^ ((1 << 63) - 1) if s < 0 else s
+    return sorted(xs, key=key)
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -319,6 +329,10 @@ def models(root):
         "Lcg::next_f64": ("(s >> 11) / 2^53 per state", lambda a: d_next_f64(a[0], a[1], mult, inc)),
         "finite_result": ("x when finite", lambda a: [ext(a[0])]),
         "json::read_f64": ("the decimal the text spells", lambda a: [d_json_number(a[0])]),
+        "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
+                                                     lambda a: [ext(x) for x in total_order(a[0])]),
+        "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",
+                                                          lambda a: [ext(total_order(a[0])[a[1]])]),
     }
 
 

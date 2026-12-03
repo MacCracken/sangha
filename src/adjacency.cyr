@@ -1,0 +1,254 @@
+# adjacency.cyr — the one adjacency type (M1 part 4; ADR-008 and its probe-2 amendment, port plan P8).
+#
+# `SngAdjacency` is 1.1.0's `Vec<Vec<(usize, f64)>>`: `SocialNetwork.edges`, `TrustNetwork.relations`, and the
+# `adjacency` parameter of `hatfield_contagion_step`, `mood_propagation` and `contagion_threshold` (ADR-002 carried
+# over). It is probe 2's per-node arrays: a table of n records `{data, len, cap}` (24 bytes each), and for each node a
+# block of 16-byte entries `(neighbour, weight bits)` that starts at 4 entries, as Rust's `Vec` does, and doubles,
+# freeing the block it outgrew. Every block comes from the counted allocator (src/pool.cyr).
+#
+# What the type guarantees, and what 1.1.0 relies on:
+# - each node's list keeps insertion order (P8: it decides which path `shortest_path` returns among equal lengths, the
+#   summation order of betweenness, clustering and the contagion steps, and the seeded generators' output); nothing
+#   here sorts or dedups a list in place;
+# - a failed allocation returns SNG_ERR_OUT_OF_MEMORY and leaves the adjacency as it was: `_sng_adj_push_pair`
+#   reserves room in both lists before it writes either;
+# - reuse doesn't grow the heap: `_sng_adj_drop` frees every block (probe 2's 10⁵ build/drop soak, repeated in
+#   tests/adjacency.tcyr).
+# The validation 1.1.0 does around it (node bounds, finite weights, the shape check) belongs to the types that own an
+# adjacency, network and trust (M3, M5); the reads here take an index the caller has already checked.
+#
+# UPSTREAM(L4): cyrius: addendum to 2026-11-11-vec-keeps-outgrown-buffer-and-aborts (drafted). Per-node arrays on the
+#   counted allocator stand in for `vec`; convert once `vec_push_a` frees what it outgrows and reports a failed grow,
+#   and re-run the network, trust and contagion soaks.
+
+# An adjacency of `n` nodes; `table` holds n records {data, len, cap} (0 when n = 0).
+struct SngAdjacency {
+    n;
+    table;
+}
+
+# The first block a list gets, in entries (Rust's `Vec` starts a 16-byte element at 4).
+const _SNG_ADJ_FIRST = 4;
+
+# Fills out with an adjacency of n empty lists: SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY (n's table can't be had, or
+# n · 24 bytes passes 2⁶³ − 1), or SNG_ERR_COMPUTATION_ERROR for a negative n. out is left empty on failure.
+#must_use
+fn _sng_adj_new(out: *SngAdjacency, n, err: *SngError = 0): i64 {
+    out.n = 0;
+    out.table = 0;
+    if (n < 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a node count must be non-negative"); }
+    if (n == 0) { return SNG_ERR_NONE; }
+    var t = _sng_alloc(_sng_sz_mul(n, 24));
+    if (t == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var k = 0;
+    while (k < n * 3) {
+        store64(t + k * 8, 0);
+        k = k + 1;
+    }
+    out.n = n;
+    out.table = t;
+    return SNG_ERR_NONE;
+}
+
+# Frees every list and the table; a is then the empty adjacency. Safe twice.
+fn _sng_adj_drop(a: *SngAdjacency): i64 {
+    var k = 0;
+    while (k < a.n) {
+        _sng_free(load64(a.table + k * 24));
+        k = k + 1;
+    }
+    _sng_free(a.table);
+    a.n = 0;
+    a.table = 0;
+    return 0;
+}
+
+# The number of nodes.
+#must_use
+fn _sng_adj_nodes(a: *SngAdjacency): i64 {
+    return a.n;
+}
+
+# The number of entries in node's list (its degree, a self-loop counting once).
+#must_use
+fn _sng_adj_len(a: *SngAdjacency, node): i64 {
+    return load64(a.table + node * 24 + 8);
+}
+
+# The neighbour of entry k of node's list.
+#must_use
+fn _sng_adj_nbr(a: *SngAdjacency, node, k): i64 {
+    return load64(load64(a.table + node * 24) + k * 16);
+}
+
+# The weight of entry k of node's list.
+#must_use
+fn _sng_adj_weight(a: *SngAdjacency, node, k): f64 {
+    var w: f64 = load64(load64(a.table + node * 24) + k * 16 + 8);
+    return w;
+}
+
+# Sets the weight of entry k of node's list (`add_trust`'s update of an existing relation).
+fn _sng_adj_set_weight(a: *SngAdjacency, node, k, w: f64): i64 {
+    store64(load64(a.table + node * 24) + k * 16 + 8, load64(&w));
+    return 0;
+}
+
+# The first entry of node's list whose neighbour is nbr, or −1 (Rust's `iter().position` / `find`).
+#must_use
+fn _sng_adj_find(a: *SngAdjacency, node, nbr): i64 {
+    var rec = a.table + node * 24;
+    var data = load64(rec);
+    var len = load64(rec + 8);
+    var k = 0;
+    while (k < len) {
+        if (load64(data + k * 16) == nbr) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# The total number of entries over every list.
+#must_use
+fn _sng_adj_entries(a: *SngAdjacency): i64 {
+    var total = 0;
+    var k = 0;
+    while (k < a.n) {
+        total = total + load64(a.table + k * 24 + 8);
+        k = k + 1;
+    }
+    return total;
+}
+
+# Makes room for `extra` more entries in node's list: the block doubles (from _SNG_ADJ_FIRST) until it fits, the
+# entries move, and the outgrown block is freed. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with the list as it was.
+#must_use
+fn _sng_adj_reserve(a: *SngAdjacency, node, extra): i64 {
+    var rec = a.table + node * 24;
+    var len = load64(rec + 8);
+    var cap = load64(rec + 16);
+    var need = _sng_sz_add(len, extra);
+    if (need < 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    if (need <= cap) { return SNG_ERR_NONE; }
+    var want = cap;
+    if (want < _SNG_ADJ_FIRST) { want = _SNG_ADJ_FIRST; }
+    while (want < need) {
+        want = _sng_sz_mul(want, 2);
+        if (want < 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    }
+    var q = _sng_alloc(_sng_sz_mul(want, 16));
+    if (q == 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    var old = load64(rec);
+    var k = 0;
+    while (k < len * 2) {
+        store64(q + k * 8, load64(old + k * 8));
+        k = k + 1;
+    }
+    _sng_free(old);
+    store64(rec, q);
+    store64(rec + 16, want);
+    return SNG_ERR_NONE;
+}
+
+# Appends (nbr, w) to node's list, after reserving its room. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY with the list as
+# it was.
+#must_use
+fn _sng_adj_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
+    var e = _sng_adj_reserve(a, node, 1);
+    if (e != SNG_ERR_NONE) { return e; }
+    var rec = a.table + node * 24;
+    var len = load64(rec + 8);
+    var at = load64(rec) + len * 16;
+    store64(at, nbr);
+    store64(at + 8, load64(&w));
+    store64(rec + 8, len + 1);
+    return SNG_ERR_NONE;
+}
+
+# `SocialNetwork::add_edge`'s two pushes: (y, w) to x's list, then (x, w) to y's unless x = y. Room is reserved in
+# both lists before either is written, so on SNG_ERR_OUT_OF_MEMORY both are as they were.
+#must_use
+fn _sng_adj_push_pair(a: *SngAdjacency, x, y, w: f64): i64 {
+    var e = _sng_adj_reserve(a, x, 1);
+    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_reserve(a, y, 1); }
+    if (e != SNG_ERR_NONE) { return e; }
+    e = _sng_adj_push(a, x, y, w);
+    if (e == SNG_ERR_NONE && x != y) { e = _sng_adj_push(a, y, x, w); }
+    return e;
+}
+
+# Removes every entry of node's list whose neighbour is nbr, keeping the others in order (Rust's
+# `retain(|&(nb, _)| nb != nbr)`); returns how many went. The block keeps its size, as a `Vec`'s does.
+fn _sng_adj_remove_all(a: *SngAdjacency, node, nbr): i64 {
+    var rec = a.table + node * 24;
+    var data = load64(rec);
+    var len = load64(rec + 8);
+    var o = 0;
+    var k = 0;
+    while (k < len) {
+        var nb = load64(data + k * 16);
+        if (nb != nbr) {
+            store64(data + o * 16, nb);
+            store64(data + o * 16 + 8, load64(data + k * 16 + 8));
+            o = o + 1;
+        }
+        k = k + 1;
+    }
+    store64(rec + 8, o);
+    return len - o;
+}
+
+# 1 when a and b are equal as 1.1.0's derived `PartialEq` compares two `Vec<Vec<(usize, f64)>>`: the same node count,
+# and the same lists, entry by entry, neighbours equal and weights equal as f64s (so 0.0 equals −0.0 and a NaN equals
+# nothing); else 0.
+#must_use
+fn _sng_adj_eq(a: *SngAdjacency, b: *SngAdjacency): i64 {
+    if (a.n != b.n) { return 0; }
+    var k = 0;
+    while (k < a.n) {
+        var len = load64(a.table + k * 24 + 8);
+        if (load64(b.table + k * 24 + 8) != len) { return 0; }
+        var da = load64(a.table + k * 24);
+        var db = load64(b.table + k * 24);
+        var j = 0;
+        while (j < len) {
+            if (load64(da + j * 16) != load64(db + j * 16)) { return 0; }
+            var wa: f64 = load64(da + j * 16 + 8);
+            var wb: f64 = load64(db + j * 16 + 8);
+            if (wa != wb) { return 0; }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Fills out with a copy of a (1.1.0's derived `Clone`): the same lists, entries in the same order, each in the least
+# doubling of _SNG_ADJ_FIRST that holds it (a capacity is never observable). SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY
+# with out empty and nothing kept.
+#must_use
+fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64 {
+    var e = _sng_adj_new(out, a.n, err);
+    if (e != SNG_ERR_NONE) { return e; }
+    var k = 0;
+    while (k < a.n) {
+        var len = load64(a.table + k * 24 + 8);
+        if (len > 0) {
+            e = _sng_adj_reserve(out, k, len);
+            if (e != SNG_ERR_NONE) {
+                _sng_adj_drop(out);
+                return _sng_fail_plain(err, e);
+            }
+            var src = load64(a.table + k * 24);
+            var dst = load64(out.table + k * 24);
+            var j = 0;
+            while (j < len * 2) {
+                store64(dst + j * 8, load64(src + j * 8));
+                j = j + 1;
+            }
+            store64(out.table + k * 24 + 8, len);
+        }
+        k = k + 1;
+    }
+    return SNG_ERR_NONE;
+}

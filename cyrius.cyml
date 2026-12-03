@@ -26,6 +26,8 @@ modules = [
     "src/fmtf.cyr",
     "src/error.cyr",
     "src/pool.cyr",
+    "src/sort.cyr",
+    "src/adjacency.cyr",
     "src/crmath_data.cyr",
     "src/crmath.cyr",
     "src/math.cyr",

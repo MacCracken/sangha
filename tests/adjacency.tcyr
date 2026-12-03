@@ -1,0 +1,268 @@
+# adjacency.tcyr — src/adjacency.cyr (M1 part 4; ADR-008, probes 2 and 3): insertion order, growth that frees the
+# outgrown block, `add_edge`'s pair of pushes, `add_trust`'s find-and-update, `retain`, the derived equality and
+# clone, a failed allocation at every point of a build, and a build/drop soak that must leave the heap where it was.
+# 1.1.0 has no test of its own for the representation; network.rs's and trust.rs's tests port in M3 and M5.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/adjacency.cyr"
+
+# The f64 with these bits.
+fn ta_f(w): f64 {
+    var x: f64 = 0.0;
+    store64(&x, w);
+    return x;
+}
+
+# An FNV-1a digest of every list (neighbours and weight bits, in order) and the node count.
+fn ta_digest(a: *SngAdjacency): i64 {
+    var h = 0xCBF29CE484222325;
+    h = (h ^ a.n) * 1099511628211;
+    var k = 0;
+    while (k < a.n) {
+        var len = _sng_adj_len(a, k);
+        h = (h ^ len) * 1099511628211;
+        var j = 0;
+        while (j < len) {
+            var w: f64 = _sng_adj_weight(a, k, j);
+            h = (h ^ _sng_adj_nbr(a, k, j)) * 1099511628211;
+            h = (h ^ load64(&w)) * 1099511628211;
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return h;
+}
+
+# A 50-node graph, three edges per node to the next ones (probe 2's soak shape): SNG_ERR_NONE or the first failure.
+fn ta_build(a: *SngAdjacency, n): i64 {
+    var e = _sng_adj_new(a, n);
+    if (e != SNG_ERR_NONE) { return e; }
+    var i = 0;
+    while (i < n) {
+        var d = 1;
+        while (d <= 3) {
+            var x: f64 = f64_from(i * 10 + d);
+            var x2: f64 = x * 0.125;
+            e = _sng_adj_push_pair(a, i, (i + d) % n, x2);
+            if (e != SNG_ERR_NONE) { return e; }
+            d = d + 1;
+        }
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
+# Lists keep insertion order, grow from 4 entries by doubling, and free what they outgrow.
+fn test_order_and_growth() {
+    test_group("order_and_growth");
+    var a: SngAdjacency;
+    assert_eq(_sng_adj_new(&a, 3), SNG_ERR_NONE, "3 nodes");
+    var live = _sng_alloc_live_blocks();
+    var k = 0;
+    while (k < 100) {
+        var w: f64 = f64_from(k);
+        assert_eq(_sng_adj_push(&a, 1, 99 - k, w), SNG_ERR_NONE, "push");
+        k = k + 1;
+    }
+    assert_eq(_sng_adj_len(&a, 1), 100, "100 entries");
+    assert_eq(_sng_alloc_live_blocks(), live + 1, "in one block: every outgrown one was freed");
+    assert_eq(load64(a.table + 24 + 16), 128, "capacity 4 doubled to 128");
+    var inorder = 1;
+    k = 0;
+    while (k < 100) {
+        var w2: f64 = _sng_adj_weight(&a, 1, k);
+        if (_sng_adj_nbr(&a, 1, k) != 99 - k || w2 != f64_from(k)) { inorder = 0; }
+        k = k + 1;
+    }
+    assert(inorder == 1, "in insertion order, never sorted");
+    assert_eq(_sng_adj_len(&a, 0) + _sng_adj_len(&a, 2), 0, "the other lists untouched");
+    assert_eq(_sng_adj_entries(&a), 100, "100 entries in all");
+    _sng_adj_drop(&a);
+    _sng_adj_drop(&a);
+    assert_eq(_sng_alloc_live_blocks(), live - 1, "drop frees the lists and the table (twice is safe)");
+    assert_eq(_sng_adj_new(&a, 0), SNG_ERR_NONE, "0 nodes");
+    assert(a.n == 0 && a.table == 0, "an empty adjacency, nothing allocated");
+    assert_eq(_sng_adj_new(&a, 0 - 1), SNG_ERR_COMPUTATION_ERROR, "a negative count");
+    assert_eq(_sng_adj_new(&a, 9223372036854775807), SNG_ERR_OUT_OF_MEMORY, "n · 24 past 2^63 - 1");
+    assert_eq(_sng_adj_new(&a, 1 << 40), SNG_ERR_OUT_OF_MEMORY, "a table the freelist refuses");
+    return 0;
+}
+
+# add_edge's pair, add_trust's upsert, and the generators' retain.
+fn test_pairs_find_and_retain() {
+    test_group("pairs_find_and_retain");
+    var a: SngAdjacency;
+    assert_eq(_sng_adj_new(&a, 4), SNG_ERR_NONE, "4 nodes");
+    assert_eq(_sng_adj_push_pair(&a, 0, 1, 0.5), SNG_ERR_NONE, "0-1");
+    assert_eq(_sng_adj_push_pair(&a, 2, 2, 1.5), SNG_ERR_NONE, "a self-loop");
+    assert_eq(_sng_adj_push_pair(&a, 0, 1, 2.5), SNG_ERR_NONE, "a parallel edge");
+    assert(_sng_adj_len(&a, 0) == 2 && _sng_adj_len(&a, 1) == 2, "both ends, both times");
+    assert_eq(_sng_adj_len(&a, 2), 1, "a self-loop counts once");
+    var w: f64 = _sng_adj_weight(&a, 1, 1);
+    assert(_sng_adj_nbr(&a, 1, 1) == 0 && w == 2.5, "the reverse entry carries the weight");
+    assert_eq(_sng_adj_find(&a, 0, 1), 0, "find: the first entry");
+    assert_eq(_sng_adj_find(&a, 0, 3), 0 - 1, "find: none");
+    var nine: f64 = 0.9;
+    _sng_adj_set_weight(&a, 0, 1, nine);
+    var w2: f64 = _sng_adj_weight(&a, 0, 1);
+    assert(w2 == 0.9 && _sng_adj_len(&a, 0) == 2, "an update in place, no new entry");
+    assert_eq(_sng_adj_push(&a, 3, 0, 0.1), SNG_ERR_NONE, "3->0");
+    assert_eq(_sng_adj_push(&a, 3, 2, 0.2), SNG_ERR_NONE, "3->2");
+    assert_eq(_sng_adj_push(&a, 3, 0, 0.3), SNG_ERR_NONE, "3->0 again");
+    assert_eq(_sng_adj_push(&a, 3, 1, 0.4), SNG_ERR_NONE, "3->1");
+    assert_eq(_sng_adj_remove_all(&a, 3, 0), 2, "retain removes both 3->0 entries");
+    var r0: f64 = _sng_adj_weight(&a, 3, 0);
+    var r1: f64 = _sng_adj_weight(&a, 3, 1);
+    assert(_sng_adj_len(&a, 3) == 2 && _sng_adj_nbr(&a, 3, 0) == 2 && _sng_adj_nbr(&a, 3, 1) == 1, "the rest in order");
+    assert(r0 == 0.2 && r1 == 0.4, "with their weights");
+    assert_eq(_sng_adj_remove_all(&a, 3, 7), 0, "nothing to remove");
+    _sng_adj_drop(&a);
+    return 0;
+}
+
+# The derived equality (f64 ==: 0.0 equals −0.0, NaN equals nothing) and a clone that owns its blocks.
+fn test_eq_and_clone() {
+    test_group("eq_and_clone");
+    var a: SngAdjacency;
+    var b: SngAdjacency;
+    assert_eq(ta_build(&a, 50), SNG_ERR_NONE, "a 50-node build");
+    assert_eq(_sng_adj_clone(&b, &a), SNG_ERR_NONE, "its clone");
+    assert_eq(_sng_adj_eq(&a, &b), 1, "equal");
+    assert_eq(ta_digest(&a), ta_digest(&b), "the same lists, bit for bit");
+    var z: f64 = 0.0;
+    _sng_adj_set_weight(&b, 4, 0, z);
+    _sng_adj_set_weight(&a, 4, 0, ta_f(0x8000000000000000));
+    assert_eq(_sng_adj_eq(&a, &b), 1, "-0.0 equals 0.0");
+    _sng_adj_set_weight(&a, 4, 0, ta_f(0x7FF8000000000000));
+    _sng_adj_set_weight(&b, 4, 0, ta_f(0x7FF8000000000000));
+    assert_eq(_sng_adj_eq(&a, &b), 0, "a NaN weight equals nothing, itself included");
+    _sng_adj_set_weight(&a, 4, 0, z);
+    assert_eq(_sng_adj_eq(&a, &b), 0, "a different weight");
+    _sng_adj_set_weight(&b, 4, 0, z);
+    assert_eq(_sng_adj_eq(&a, &b), 1, "equal again");
+    assert_eq(_sng_adj_push(&b, 7, 8, 1.0), SNG_ERR_NONE, "one more entry in the clone");
+    assert_eq(_sng_adj_eq(&a, &b), 0, "a longer list");
+    assert(_sng_adj_len(&a, 7) + 1 == _sng_adj_len(&b, 7), "the original untouched");
+    var c: SngAdjacency;
+    assert_eq(_sng_adj_new(&c, 49), SNG_ERR_NONE, "49 nodes");
+    assert_eq(_sng_adj_eq(&a, &c), 0, "another node count");
+    _sng_adj_drop(&a);
+    _sng_adj_drop(&b);
+    _sng_adj_drop(&c);
+    return 0;
+}
+
+# A refused allocation at each point of a build: the call that meets it returns SNG_ERR_OUT_OF_MEMORY with every list
+# as it was, and the drop that follows frees everything (probe 3's 87 points, on the module itself). Then a clone.
+fn test_fault_injection() {
+    test_group("fault_injection");
+    var live = _sng_alloc_live_blocks();
+    var a: SngAdjacency;
+    var c0 = _sng_alloc_count;
+    assert_eq(ta_build(&a, 50), SNG_ERR_NONE, "a build, to count its allocations");
+    var points = _sng_alloc_count - c0;
+    _sng_adj_drop(&a);
+    var refused = 0;
+    var done = 0;
+    var bad = 0;
+    var k = 0;
+    while (k < points + 10) {
+        _sng_alloc_fail_after(k);
+        var e = ta_build(&a, 50);
+        _sng_alloc_fail_after(0 - 1);
+        if (e == SNG_ERR_OUT_OF_MEMORY) {
+            refused = refused + 1;
+        } elif (e == SNG_ERR_NONE) {
+            done = done + 1;
+        } else {
+            bad = bad + 1;
+        }
+        _sng_adj_drop(&a);
+        if (_sng_alloc_live_blocks() != live) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "every build refused cleanly or completed, nothing leaked");
+    assert(refused == points && done == 10, "each of the build's allocations, refused, refuses the build");
+    assert_eq(points, 101, "a table and two blocks per node (4 entries, then 8)");
+    # all-or-nothing: x has room, y needs a new block, which is refused.
+    assert_eq(_sng_adj_new(&a, 2), SNG_ERR_NONE, "2 nodes");
+    assert_eq(_sng_adj_push(&a, 0, 1, 1.0), SNG_ERR_NONE, "x gets a block with room");
+    var before = ta_digest(&a);
+    _sng_alloc_fail_after(0);
+    var e2 = _sng_adj_push_pair(&a, 0, 1, 2.0);
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(e2, SNG_ERR_OUT_OF_MEMORY, "the pair is refused");
+    assert_eq(ta_digest(&a), before, "and neither list changed");
+    _sng_adj_drop(&a);
+    var b: SngAdjacency;
+    var c: SngAdjacency;
+    assert_eq(ta_build(&b, 50), SNG_ERR_NONE, "a build to clone");
+    var base = _sng_alloc_live_blocks();
+    var cbad = 0;
+    k = 0;
+    while (k < 60) {
+        _sng_alloc_fail_after(k);
+        var ec = _sng_adj_clone(&c, &b);
+        _sng_alloc_fail_after(0 - 1);
+        if (ec == SNG_ERR_OUT_OF_MEMORY) {
+            if (c.n != 0 || _sng_alloc_live_blocks() != base) { cbad = cbad + 1; }
+        } else {
+            if (_sng_adj_eq(&c, &b) != 1) { cbad = cbad + 1; }
+            _sng_adj_drop(&c);
+        }
+        k = k + 1;
+    }
+    assert_eq(cbad, 0, "a refused clone leaves nothing; a completed one is equal");
+    _sng_adj_drop(&b);
+    assert_eq(_sng_alloc_live_blocks(), live, "nothing leaked at all");
+    return 0;
+}
+
+# 10^5 build/drop cycles of the 50-node graph, after 10^3 warm-up ones, leave the bump heap, the freelist's arena and
+# the live blocks where they were (probe 2's soak, on the module).
+fn test_build_drop_soak() {
+    test_group("build_drop_soak");
+    var a: SngAdjacency;
+    var bad = 0;
+    var k = 0;
+    while (k < 1000) {
+        bad = bad + ta_build(&a, 50);
+        _sng_adj_drop(&a);
+        k = k + 1;
+    }
+    var bump = alloc_used();
+    var arena = _fl_arena;
+    var live = _sng_alloc_live_blocks();
+    var h = 0;
+    k = 0;
+    while (k < 100000) {
+        bad = bad + ta_build(&a, 50);
+        h = h ^ ta_digest(&a);
+        _sng_adj_drop(&a);
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "10^5 builds");
+    assert_eq(h, 0, "each the same graph (an even count of equal digests)");
+    assert_eq(alloc_used(), bump, "the bump heap didn't move");
+    assert_eq(_fl_arena, arena, "nor the freelist's arena");
+    assert_eq(_sng_alloc_live_blocks(), live, "nor the live blocks");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_order_and_growth();
+    test_pairs_find_and_retain();
+    test_eq_and_clone();
+    test_fault_injection();
+    test_build_drop_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -12,7 +12,8 @@
 # `ln_1p` and `powi` (M1 part 2b), with the stdlib's f64_exp and f64_ln builtins beside them for scale (within 1 ulp,
 # not correctly rounded, and target-dependent: ADR-006), the JSON writers (M1 part 3a: an f64 in serde_json's form
 # and an error document), the readers (M1 part 3b: the same two read back, each a pre-pass, a pool claim, bayan's
-# parse, the reader and the release) and a pool claim. 1.1.0 has no benchmark of these.
+# parse, the reader and the release), a pool claim, and the total-order sort and select and the adjacency's builds
+# (M1 part 4: probe 4's and probe 2's workloads). 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
 include "src/fmtf.cyr"
@@ -22,6 +23,8 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
+include "src/sort.cyr"
+include "src/adjacency.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -302,6 +305,95 @@ fn bench_pool_claim(): i64 {
     return 0;
 }
 
+# Fills the n words at p with uniform doubles from the Lcg (seed `seed`).
+fn bench_uniforms(p, n, seed): i64 {
+    var r: SngLcg;
+    _sng_lcg_new(&r, seed);
+    var k = 0;
+    while (k < n) {
+        var u: f64 = _sng_lcg_next_f64(&r);
+        store64(p + k * 8, load64(&u));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Sorting by total order: 10^6 doubles once (probe 4's stand-in took 610 ms), 1,000 (Gini's benchmark size) 10^3
+# times, and the median of 10^6 by selection.
+fn bench_sort(): i64 {
+    var big = alloc(8000000);
+    bench_uniforms(big, 1000000, 3);
+    var b = bench_new("sort/f64_1e6");
+    bench_batch_start(b);
+    _sng_sort_f64(big, 1000000);
+    bench_batch_stop(b, 1);
+    bench_report(b);
+    bench_uniforms(big, 1000000, 5);
+    var c = bench_new("sort/select_median_1e6");
+    bench_batch_start(c);
+    var t, v = _sng_select_f64(big, 1000000, 500000);
+    bench_batch_stop(c, 1);
+    bench_report(c);
+    _bn_sink = _bn_sink + t + v;
+    var small = alloc(8000);
+    var d = bench_new("sort/f64_1000");
+    bench_batch_start(d);
+    var i = 0;
+    while (i < 1000) {
+        bench_uniforms(small, 1000, i);
+        _sng_sort_f64(small, 1000);
+        i = i + 1;
+    }
+    bench_batch_stop(d, 1000);
+    bench_report(d);
+    _bn_sink = _bn_sink + load64(small);
+    return 0;
+}
+
+# The adjacency (probe 2's workloads): a Barabási-Albert-like build (n = 10^4, each node linked to 3 earlier ones),
+# and build plus drop of a 50-node graph, 3 edges per node, 10^4 times.
+fn bench_adjacency(): i64 {
+    var a: SngAdjacency;
+    var r: SngLcg;
+    _sng_lcg_new(&r, 9);
+    var b = bench_new("adjacency/build_ba_1e4_m3");
+    bench_batch_start(b);
+    _bn_sink = _bn_sink + _sng_adj_new(&a, 10000);
+    var i = 1;
+    while (i < 10000) {
+        var j = 0;
+        while (j < 3) {
+            _bn_sink = _bn_sink + _sng_adj_push_pair(&a, i, _sng_lcg_next_index(&r, i), 1.0);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1);
+    bench_report(b);
+    _bn_sink = _bn_sink + _sng_adj_entries(&a);
+    _sng_adj_drop(&a);
+    var c = bench_new("adjacency/build_drop_50");
+    bench_batch_start(c);
+    var k = 0;
+    while (k < 10000) {
+        _bn_sink = _bn_sink + _sng_adj_new(&a, 50);
+        var n = 0;
+        while (n < 50) {
+            var d = 1;
+            while (d <= 3) {
+                _bn_sink = _bn_sink + _sng_adj_push_pair(&a, n, (n + d) % 50, 0.5);
+                d = d + 1;
+            }
+            n = n + 1;
+        }
+        _sng_adj_drop(&a);
+        k = k + 1;
+    }
+    bench_batch_stop(c, 10000);
+    bench_report(c);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -316,6 +408,8 @@ fn main(): i64 {
     bench_json_error_read();
     bench_json_f64_read();
     bench_pool_claim();
+    bench_sort();
+    bench_adjacency();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }
