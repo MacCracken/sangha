@@ -5262,6 +5262,20 @@ fn _sng_json_newtype_variant(v, names, n, out): i64 {
     return SNG_ERR_NONE;
 }
 
+# A tuple or fixed-size array (`(f64, f64)`, `[T; 2]`): an array of exactly n values, their nodes into slots[0, n).
+# serde reads both as a sequence of that length; fewer is "invalid length", more is serde_json's "trailing
+# characters", and an object refuses.
+#must_use
+fn _sng_json_fixed_array(v, n, slots): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR || bayan_json_v_arr_len(v) != n) { return SNG_ERR_DESERIALIZE; }
+    var i = 0;
+    while (i < n) {
+        store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
 # 1 for JSON's whitespace: space, tab, line feed, carriage return.
 #must_use
 #pure
@@ -6122,4 +6136,415 @@ fn sng_lorenz_curve(incomes, n, out, cap, err: *SngError = 0): Result {
         k = k + 1;
     }
     return Ok(n + 1);
+}
+
+# --- game_theory.cyr ---
+
+# game_theory.cyr — sangha 1.1.0's src/game_theory.rs (M2b part 2): 2×2 games, their pure-strategy Nash equilibria
+# and the iterated prisoner's dilemma.
+#
+# `PayoffMatrix.payoffs: [[(f64, f64); 2]; 2]` is eight consecutive f64 fields in row-major order (ADR-005 row 11):
+# payoffs[i][j] is (a<i><j>, b<i><j>), player 1's payoff then player 2's, when player 1 plays row i and player 2 column
+# j, 0 being Cooperate and 1 Defect. `NashEquilibrium.payoffs` is the pair `payoff1`, `payoff2`. The structs are the
+# caller's: constructors fill one and return a code, and `find_nash_equilibria` fills the caller's array.
+#
+# 1.1.0's strategies are `FnMut(Option<Strategy>) -> Strategy` closures. Here a strategy is a function pointer and a
+# context pointer (ADR-005 row 7, probe 6): `fn(opponent_last, ctx): move`, with `SNG_STRATEGY_NONE` for `None`
+# (row 2). A stateful strategy keeps its state behind its context, which the caller makes fresh for each game, as
+# each Rust call takes a fresh closure. `sng_tit_for_tat`, `sng_always_cooperate` and `sng_always_defect` have that
+# signature, with the context defaulting to 0, so they can also be called as 1.1.0's plain functions.
+
+# 1.1.0's `Strategy`, in declaration order (append-only, never renumbered: the Cyrius form of #[non_exhaustive]).
+enum SngStrategy {
+    SNG_STRATEGY_COOPERATE = 0;
+    SNG_STRATEGY_DEFECT = 1;
+}
+
+# The number of strategies: every strategy is in 0 .. SNG_STRATEGY_COUNT − 1.
+const SNG_STRATEGY_COUNT = 2;
+
+# `Option::<Strategy>::None`: the opponent's last move before the first round (ADR-005 row 2).
+const SNG_STRATEGY_NONE = -1;
+
+# The most pure equilibria a 2×2 game has: an array of this many SngNashEquilibrium always holds them.
+const SNG_NASH_MAX = 4;
+
+# 1.1.0's `PayoffMatrix`: payoffs[i][j] = (a<i><j>, b<i><j>), row-major.
+struct SngPayoffMatrix {
+    a00: f64;
+    b00: f64;
+    a01: f64;
+    b01: f64;
+    a10: f64;
+    b10: f64;
+    a11: f64;
+    b11: f64;
+}
+
+# 1.1.0's `NashEquilibrium`: each player's strategy, and the payoffs (player 1's, player 2's) there.
+struct SngNashEquilibrium {
+    player1;
+    player2;
+    payoff1: f64;
+    payoff2: f64;
+}
+
+# A strategy's Rust variant name ("Cooperate"), as serde writes it; "Unknown" for a value that is no strategy.
+#must_use
+fn sng_strategy_name(strategy): cstring {
+    match strategy {
+        SNG_STRATEGY_COOPERATE => { return "Cooperate"; }
+        SNG_STRATEGY_DEFECT => { return "Defect"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# 1 when the value is a strategy.
+#must_use
+#pure
+fn _sng_is_strategy(s): i64 {
+    if (s >= 0 && s < SNG_STRATEGY_COUNT) { return 1; }
+    return 0;
+}
+
+# ── the constructors ────────────────────────────────────────────────────────────────────
+
+# `PayoffMatrix::new(payoffs)`: fills *out with the eight payoffs, row-major. SNG_ERR_NONE; it fails only for a null
+# out (SNG_ERR_COMPUTATION_ERROR), as SirState's constructor, so its code needn't be read.
+fn sng_payoff_matrix_new(out: *SngPayoffMatrix, a00: f64, b00: f64, a01: f64, b01: f64, a10: f64, b10: f64,
+  a11: f64, b11: f64, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_payoff_matrix_new needs a matrix"); }
+    out.a00 = a00;
+    out.b00 = b00;
+    out.a01 = a01;
+    out.b01 = b01;
+    out.a10 = a10;
+    out.b10 = b10;
+    out.a11 = a11;
+    out.b11 = b11;
+    return SNG_ERR_NONE;
+}
+
+# `prisoners_dilemma()`: fills *out with the standard prisoner's dilemma, (3, 3), (0, 5) / (5, 0), (1, 1), from the
+# generated constants (src/constants.cyr). SNG_ERR_NONE; it fails only for a null out (SNG_ERR_COMPUTATION_ERROR).
+fn sng_prisoners_dilemma(out: *SngPayoffMatrix, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_prisoners_dilemma needs a matrix"); }
+    var a00: f64 = _SNG_PRISONERS_DILEMMA[0];
+    var b00: f64 = _SNG_PRISONERS_DILEMMA[1];
+    var a01: f64 = _SNG_PRISONERS_DILEMMA[2];
+    var b01: f64 = _SNG_PRISONERS_DILEMMA[3];
+    var a10: f64 = _SNG_PRISONERS_DILEMMA[4];
+    var b10: f64 = _SNG_PRISONERS_DILEMMA[5];
+    var a11: f64 = _SNG_PRISONERS_DILEMMA[6];
+    var b11: f64 = _SNG_PRISONERS_DILEMMA[7];
+    return sng_payoff_matrix_new(out, a00, b00, a01, b01, a10, b10, a11, b11, err);
+}
+
+# `NashEquilibrium::new(player1, player2, payoffs)`: fills *out. SNG_ERR_NONE, or SNG_ERR_COMPUTATION_ERROR (out
+# untouched) for a null out or a player that is no strategy.
+#must_use
+fn sng_nash_equilibrium_new(out: *SngNashEquilibrium, player1, player2, payoff1: f64, payoff2: f64,
+  err: *SngError = 0): i64 {
+    if (out == 0 || _sng_is_strategy(player1) == 0 || _sng_is_strategy(player2) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_nash_equilibrium_new needs two strategies");
+    }
+    out.player1 = player1;
+    out.player2 = player2;
+    out.payoff1 = payoff1;
+    out.payoff2 = payoff2;
+    return SNG_ERR_NONE;
+}
+
+# ── equilibria ──────────────────────────────────────────────────────────────────────────
+
+# Appends cell (i, j) and its payoffs as a 32-byte SngNashEquilibrium at found + count · 32; returns the new count.
+fn _sng_nash_push(found, count, i, j, p1: f64, p2: f64): i64 {
+    var at = found + count * 32;
+    store64(at, i);
+    store64(at + 8, j);
+    store64(at + 16, load64(&p1));
+    store64(at + 24, load64(&p2));
+    return count + 1;
+}
+
+# `find_nash_equilibria(matrix)`: every pure-strategy Nash equilibrium of the 2×2 game, cell (0, 0), (0, 1), (1, 0),
+# (1, 1) in that order, into the caller's array `out` of `cap` SngNashEquilibrium (ADR-005 row 3; SNG_NASH_MAX always
+# suffices). Cell (i, j) is one when player 1 can't do better by switching rows (payoffs[i][j].0 ≥
+# payoffs[1 − i][j].0) and player 2 by switching columns (payoffs[i][j].1 ≥ payoffs[i][1 − j].1): weak inequalities,
+# so ties give several; a cell whose comparison meets a NaN never qualifies, and a game with only mixed equilibria
+# gives none. The eight payoffs are read once and the four cells tested in 1.1.0's order (3.6× faster than reading
+# each through a helper, interleaved). Ok(the count), or Err: SNG_ERR_COMPUTATION_ERROR for a null matrix,
+# SNG_ERR_BUFFER_TOO_SMALL when there are more than cap (nothing written).
+#must_use
+fn sng_find_nash_equilibria(m: *SngPayoffMatrix, out, cap, err: *SngError = 0): Result {
+    if (m == 0) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_find_nash_equilibria needs a matrix"));
+    }
+    var a00: f64 = m.a00;
+    var b00: f64 = m.b00;
+    var a01: f64 = m.a01;
+    var b01: f64 = m.b01;
+    var a10: f64 = m.a10;
+    var b10: f64 = m.b10;
+    var a11: f64 = m.a11;
+    var b11: f64 = m.b11;
+    var found[128];
+    var count = 0;
+    if (a00 >= a10 && b00 >= b01) { count = _sng_nash_push(&found, count, 0, 0, a00, b00); }
+    if (a01 >= a11 && b01 >= b00) { count = _sng_nash_push(&found, count, 0, 1, a01, b01); }
+    if (a10 >= a00 && b10 >= b11) { count = _sng_nash_push(&found, count, 1, 0, a10, b10); }
+    if (a11 >= a01 && b11 >= b10) { count = _sng_nash_push(&found, count, 1, 1, a11, b11); }
+    if (count > cap || (out == 0 && count > 0)) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    var k = 0;
+    while (k < count * 4) {
+        store64(out + k * 8, load64(&found + k * 8));
+        k = k + 1;
+    }
+    return Ok(count);
+}
+
+# ── the iterated prisoner's dilemma ─────────────────────────────────────────────────────
+
+# `tit_for_tat(opponent_last)`: cooperate first, then copy the opponent's last move. A strategy (fn(opponent_last,
+# ctx)); the context is unused.
+#must_use
+fn sng_tit_for_tat(opponent_last, ctx = 0): i64 {
+    if (opponent_last == SNG_STRATEGY_NONE) { return SNG_STRATEGY_COOPERATE; }
+    return opponent_last;
+}
+
+# `always_cooperate(opponent_last)`: Cooperate. A strategy; the context is unused.
+#must_use
+fn sng_always_cooperate(opponent_last, ctx = 0): i64 {
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# `always_defect(opponent_last)`: Defect. A strategy; the context is unused.
+#must_use
+fn sng_always_defect(opponent_last, ctx = 0): i64 {
+    return SNG_STRATEGY_DEFECT;
+}
+
+# `iterated_prisoners_dilemma(strategy1, strategy2, rounds)`: `rounds` rounds of the standard prisoner's dilemma.
+# Each round strategy1 is called with the opponent's last move (SNG_STRATEGY_NONE in the first), then strategy2, each
+# with its own context; each player adds its payoff from 0.0. (SNG_ERR_NONE, score1, score2), or (the code, 0.0, 0.0)
+# for a negative rounds (ADR-005 row 5), a null strategy, or a move that is no strategy.
+#must_use
+fn sng_iterated_prisoners_dilemma(strategy1, ctx1, strategy2, ctx2, rounds, err: *SngError = 0): (i64, f64, f64) {
+    var c = _sng_validate_count(rounds, "rounds", err);
+    if (c == SNG_ERR_NONE && (strategy1 == 0 || strategy2 == 0)) {
+        c = _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "iterated_prisoners_dilemma needs two strategies");
+    }
+    if (c != SNG_ERR_NONE) { return (c, 0.0, 0.0); }
+    var score1: f64 = 0.0;
+    var score2: f64 = 0.0;
+    var prev1 = SNG_STRATEGY_NONE;
+    var prev2 = SNG_STRATEGY_NONE;
+    var r = 0;
+    while (r < rounds) {
+        var move1 = fncall2(strategy1, prev2, ctx1);
+        var move2 = fncall2(strategy2, prev1, ctx2);
+        if (_sng_is_strategy(move1) == 0 || _sng_is_strategy(move2) == 0) {
+            c = _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a strategy returned a value that is no strategy");
+            return (c, 0.0, 0.0);
+        }
+        var at = (move1 * 2 + move2) * 2;
+        var p1: f64 = _SNG_PRISONERS_DILEMMA[at];
+        var p2: f64 = _SNG_PRISONERS_DILEMMA[at + 1];
+        score1 = score1 + p1;
+        score2 = score2 + p2;
+        prev1 = move1;
+        prev2 = move2;
+        r = r + 1;
+    }
+    return (SNG_ERR_NONE, score1, score2);
+}
+
+# ── JSON (ADR-007) ──────────────────────────────────────────────────────────────────────
+
+# The names of the strategies, in value order, into names[0, SNG_STRATEGY_COUNT).
+fn _sng_strategy_names(names): i64 {
+    var k = 0;
+    while (k < SNG_STRATEGY_COUNT) {
+        store64(names + k * 8, sng_strategy_name(k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the strategy as serde writes a unit variant: `"Defect"`. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR (nothing written) for a value that is no strategy or a null builder.
+#must_use
+fn sng_strategy_to_json(strategy, sb, err: *SngError = 0): i64 {
+    if (sb == 0 || _sng_is_strategy(strategy) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_strategy_to_json needs a strategy and a builder");
+    }
+    var name = sng_strategy_name(strategy);
+    var e = _sng_json_w_reserve(sb, strlen(name) + 2);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, name); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a Strategy document, text[0, n), into *out as serde reads a unit variant: `"Defect"` or `{"Defect":null}`.
+# SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out untouched), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a
+# null out or text, or a negative n.
+#must_use
+fn sng_strategy_from_json(text, n, out, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_strategy_from_json needs a strategy and a text");
+    }
+    var names[16];
+    _sng_strategy_names(&names);
+    var doc[_SNG_JSON_DOC_SIZE];
+    var j[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(_sng_json_root(&doc), &names, SNG_STRATEGY_COUNT, &j); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    store64(out, load64(&j));
+    return SNG_ERR_NONE;
+}
+
+# Appends `[x,y]`, a pair of f64s as serde writes a tuple (room reserved by the caller).
+#must_use
+fn _sng_json_w_pair(sb, x: f64, y: f64): i64 {
+    var e = _sng_json_w_lit(sb, "[");
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, x); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, y); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
+# Appends `{"payoffs":[[[a00,b00],[a01,b01]],[[a10,b10],[a11,b11]]]}`, serde's derive of PayoffMatrix (a
+# non-finite payoff as `null`, as serde_json writes it). The room is reserved first, so sb gets the whole document or
+# nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null argument.
+#must_use
+fn sng_payoff_matrix_to_json(m: *SngPayoffMatrix, sb, err: *SngError = 0): i64 {
+    if (m == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_payoff_matrix_to_json needs a matrix and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, 8 * _SNG_JSON_F64_ROOM + 48);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "payoffs", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "[["); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_pair(sb, m.a00, m.b00); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_pair(sb, m.a01, m.b01); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "],["); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_pair(sb, m.a10, m.b10); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_pair(sb, m.a11, m.b11); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]]}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads the pair node v (an array of exactly two numbers) into the f64 words at out and out + 8.
+#must_use
+fn _sng_json_f64_pair(v, out): i64 {
+    var two[16];
+    var e = _sng_json_fixed_array(v, 2, &two);
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&two), out); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&two + 8), out + 8); }
+    return e;
+}
+
+# Reads a PayoffMatrix document, text[0, n), into *out as serde's derive reads it: the map form
+# `{"payoffs":[[[…],[…]],[[…],[…]]]}` (unknown members skipped) or the sequence form `[[[[…],[…]],[[…],[…]]]]`, every
+# array of exactly two and every payoff any JSON number in f64's range. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE for what
+# serde_json refuses (out untouched), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or
+# a negative n.
+#must_use
+fn sng_payoff_matrix_from_json(text, n, out: *SngPayoffMatrix, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_payoff_matrix_from_json needs a matrix and a text");
+    }
+    var names[8];
+    store64(&names, "payoffs");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slot[8];
+    var rows[16];
+    var cells[16];
+    var words[64];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slot); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_fixed_array(load64(&slot), 2, &rows); }
+    var i = 0;
+    while (e == SNG_ERR_NONE && i < 2) {
+        e = _sng_json_fixed_array(load64(&rows + i * 8), 2, &cells);
+        if (e == SNG_ERR_NONE) { e = _sng_json_f64_pair(load64(&cells), &words + i * 32); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_f64_pair(load64(&cells + 8), &words + i * 32 + 16); }
+        i = i + 1;
+    }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var a00: f64 = load64(&words);
+    var b00: f64 = load64(&words + 8);
+    var a01: f64 = load64(&words + 16);
+    var b01: f64 = load64(&words + 24);
+    var a10: f64 = load64(&words + 32);
+    var b10: f64 = load64(&words + 40);
+    var a11: f64 = load64(&words + 48);
+    var b11: f64 = load64(&words + 56);
+    return sng_payoff_matrix_new(out, a00, b00, a01, b01, a10, b10, a11, b11, err);
+}
+
+# Appends `{"player1":"Defect","player2":"Defect","payoffs":[1.0,1.0]}`, serde's derive of NashEquilibrium. The room
+# is reserved first, so sb gets the whole document or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR (nothing written) for a null argument or a player that is no strategy.
+#must_use
+fn sng_nash_equilibrium_to_json(ne: *SngNashEquilibrium, sb, err: *SngError = 0): i64 {
+    if (ne == 0 || sb == 0 || _sng_is_strategy(ne.player1) == 0 || _sng_is_strategy(ne.player2) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_nash_equilibrium_to_json needs an equilibrium of two strategies and a builder");
+    }
+    var e = _sng_json_w_reserve(sb, 2 * _SNG_JSON_F64_ROOM + 64);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "player1", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, sng_strategy_name(ne.player1)); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "player2", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_unit_variant(sb, sng_strategy_name(ne.player2)); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "payoffs", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_pair(sb, ne.payoff1, ne.payoff2); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a NashEquilibrium document, text[0, n), into *out as serde's derive reads it: the map form (unknown members
+# skipped) or the sequence form `["Defect","Defect",[1.0,1.0]]`, each player a unit variant (`"Defect"` or
+# `{"Defect":null}`) and the payoffs an array of exactly two numbers. SNG_ERR_NONE, or SNG_ERR_DESERIALIZE (out
+# untouched), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_nash_equilibrium_from_json(text, n, out: *SngNashEquilibrium, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+          "sng_nash_equilibrium_from_json needs an equilibrium and a text");
+    }
+    var fields[24];
+    store64(&fields, "player1");
+    store64(&fields + 8, "player2");
+    store64(&fields + 16, "payoffs");
+    var names[16];
+    _sng_strategy_names(&names);
+    var doc[_SNG_JSON_DOC_SIZE];
+    var slots[24];
+    var s1[8];
+    var s2[8];
+    var pay[16];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &fields, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(load64(&slots), &names, SNG_STRATEGY_COUNT, &s1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(load64(&slots + 8), &names, SNG_STRATEGY_COUNT, &s2); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64_pair(load64(&slots + 16), &pay); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    var x: f64 = load64(&pay);
+    var y: f64 = load64(&pay + 8);
+    out.player1 = load64(&s1);
+    out.player2 = load64(&s2);
+    out.payoff1 = x;
+    out.payoff2 = y;
+    return SNG_ERR_NONE;
 }

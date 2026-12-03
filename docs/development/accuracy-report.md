@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**38 functions, 36,242 rows, 96,151 float outputs; 72,298 correctly rounded, 23,853 not.**
+**45 functions, 37,978 rows, 103,941 float outputs; 80,088 correctly rounded, 23,853 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -55,6 +55,13 @@ validate.py checks each of them against the Rust text.
 | `opinion` | `echo_chamber_index` | B | min(4·variance, 1), exact | 290 | 290 | 143 | 0 | 4.504e+15 | opinion.tsv:1609 |
 | `inequality` | `gini_coefficient` | B | 2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n, at least 0, exact | 392 | 392 | 113 | 0 | 18.005 | inequality.tsv:844 |
 | `inequality` | `lorenz_curve` | B | (i/n, share of the i smallest), exact | 392 | 34,134 | 24,421 | 0 | 17.852 | inequality.tsv:847 [983] |
+| `game_theory` | `PayoffMatrix::new` | A | the payoffs given | 608 | 4,864 | 4,864 | 223 | 0.000 | game_theory.tsv:28 [0] |
+| `game_theory` | `find_nash_equilibria` | A | each pure equilibrium's payoffs | 550 | 1,554 | 1,554 | 38 | 0.000 | game_theory.tsv:30 [0] |
+| `game_theory` | `prisoners_dilemma` | A | the documented table | 1 | 8 | 8 | 0 | 0.000 | game_theory.tsv:1852 [0] |
+| `game_theory` | `PayoffMatrix::from_json` | A | the decimals the document spells | 35 | 280 | 280 | 0 | 0.460 | game_theory.tsv:1874 [0] |
+| `game_theory` | `NashEquilibrium::new` | A | the payoffs given | 26 | 52 | 52 | 3 | 0.000 | game_theory.tsv:1905 [0] |
+| `game_theory` | `NashEquilibrium::from_json` | A | the decimals the document spells | 27 | 54 | 54 | 0 | 0.489 | game_theory.tsv:1976 [0] |
+| `game_theory` | `iterated_prisoners_dilemma` | T | Σ the documented payoffs, exact | 489 | 978 | 978 | 0 | 0.000 | game_theory.tsv:1994 [0] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.

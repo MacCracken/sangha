@@ -1,0 +1,415 @@
+# game_theory.tcyr — rust-old/src/game_theory.rs's 16 unit tests and tests/integration.rs's
+# `test_prisoners_dilemma_nash`, ported (M2b part 2), each naming the Rust test it carries; then the port's own:
+# stateful strategies through their contexts, the refusals (ADR-005 rows 5 and 7), the equilibria's buffer (row 3) and
+# the JSON forms.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/game_theory.cyr"
+
+# |a − b| < tol.
+fn tg_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# A NaN.
+fn tg_nan(): f64 {
+    var x: f64 = 0.0;
+    store64(&x, 0x7FF8000000000000);
+    return x;
+}
+
+# 1 when the two matrices hold the same eight payoffs, bit for bit.
+fn tg_same_matrix(a, b): i64 {
+    return memeq(a, b, 64);
+}
+
+# 1 when the equilibrium at p is (player1, player2, (x, y)).
+fn tg_is_eq(p: *SngNashEquilibrium, player1, player2, x: f64, y: f64): i64 {
+    var u: f64 = p.payoff1;
+    var v: f64 = p.payoff2;
+    if (p.player1 == player1 && p.player2 == player2 && u == x && v == y) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tg_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# ── strategies with state, for the port's own tests ──
+
+# Grim trigger: cooperates until the opponent defects once, then defects for good (ctx word 0: triggered).
+fn tg_grim(last, ctx): i64 {
+    if (last == SNG_STRATEGY_DEFECT) { store64(ctx, 1); }
+    if (load64(ctx) == 1) { return SNG_STRATEGY_DEFECT; }
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# Records each opponent_last it is given (ctx word 0: the count, then the values), and cooperates.
+fn tg_recorder(last, ctx): i64 {
+    var n = load64(ctx);
+    store64(ctx + 8 + n * 8, last);
+    store64(ctx, n + 1);
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# Returns 7, which is no strategy.
+fn tg_broken(last, ctx): i64 {
+    return 7;
+}
+
+# rust src/game_theory.rs: test_prisoners_dilemma_payoffs
+fn test_prisoners_dilemma_payoffs() {
+    test_group("prisoners_dilemma_payoffs");
+    var pd: SngPayoffMatrix;
+    assert_eq(sng_prisoners_dilemma(&pd), SNG_ERR_NONE, "made");
+    var a00: f64 = pd.a00;
+    var b00: f64 = pd.b00;
+    var a01: f64 = pd.a01;
+    var b01: f64 = pd.b01;
+    var a10: f64 = pd.a10;
+    var b10: f64 = pd.b10;
+    var a11: f64 = pd.a11;
+    var b11: f64 = pd.b11;
+    assert(a00 == 3.0 && b00 == 3.0, "C,C: (3, 3)");
+    assert(a01 == 0.0 && b01 == 5.0, "C,D: (0, 5)");
+    assert(a10 == 5.0 && b10 == 0.0, "D,C: (5, 0)");
+    assert(a11 == 1.0 && b11 == 1.0, "D,D: (1, 1)");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_nash_equilibrium_pd
+fn test_nash_equilibrium_pd() {
+    test_group("nash_equilibrium_pd");
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var eq[128];
+    var t, v = sng_find_nash_equilibria(&pd, &eq, SNG_NASH_MAX);
+    assert(is_ok(t) == 1 && v == 1, "one equilibrium");
+    assert(tg_is_eq(&eq, SNG_STRATEGY_DEFECT, SNG_STRATEGY_DEFECT, 1.0, 1.0) == 1, "(Defect, Defect), (1, 1)");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_tit_for_tat_first_move
+fn test_tit_for_tat_first_move() {
+    test_group("tit_for_tat_first_move");
+    assert_eq(sng_tit_for_tat(SNG_STRATEGY_NONE), SNG_STRATEGY_COOPERATE, "cooperate first");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_tit_for_tat_copies
+fn test_tit_for_tat_copies() {
+    test_group("tit_for_tat_copies");
+    assert_eq(sng_tit_for_tat(SNG_STRATEGY_DEFECT), SNG_STRATEGY_DEFECT, "copies Defect");
+    assert_eq(sng_tit_for_tat(SNG_STRATEGY_COOPERATE), SNG_STRATEGY_COOPERATE, "copies Cooperate");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_iterated_pd_tft_vs_always_cooperate
+fn test_iterated_pd_tft_vs_always_cooperate() {
+    test_group("iterated_pd_tft_vs_always_cooperate");
+    var c, s1, s2 = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &sng_always_cooperate, 0, 10);
+    assert(c == SNG_ERR_NONE && tg_near(s1, 30.0, 0.0000000001) == 1 && tg_near(s2, 30.0, 0.0000000001) == 1,
+      "both cooperate: 30 each");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_iterated_pd_always_defect_dominates
+fn test_iterated_pd_always_defect_dominates() {
+    test_group("iterated_pd_always_defect_dominates");
+    var c, s1, s2 = sng_iterated_prisoners_dilemma(&sng_always_defect, 0, &sng_always_cooperate, 0, 10);
+    assert(c == SNG_ERR_NONE && tg_near(s1, 50.0, 0.0000000001) == 1 && tg_near(s2, 0.0, 0.0000000001) == 1,
+      "50 against 0");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_payoff_matrix_serde_roundtrip
+fn test_payoff_matrix_serde_roundtrip() {
+    test_group("payoff_matrix_serde_roundtrip");
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var sb = str_builder_new();
+    assert_eq(sng_payoff_matrix_to_json(&pd, sb), SNG_ERR_NONE, "written");
+    var back: SngPayoffMatrix;
+    assert_eq(sng_payoff_matrix_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(tg_same_matrix(&pd, &back), 1, "equal");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_strategy_serde_roundtrip
+fn test_strategy_serde_roundtrip() {
+    test_group("strategy_serde_roundtrip");
+    var all = 1;
+    var s = 0;
+    while (s < SNG_STRATEGY_COUNT) {
+        var sb = str_builder_new();
+        var back = 0 - 5;
+        if (sng_strategy_to_json(s, sb) != SNG_ERR_NONE) { all = 0; }
+        if (sng_strategy_from_json(load64(sb), load64(sb + 8), &back) != SNG_ERR_NONE || back != s) { all = 0; }
+        s = s + 1;
+    }
+    assert_eq(all, 1, "Cooperate and Defect");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_nash_equilibrium_serde_roundtrip
+fn test_nash_equilibrium_serde_roundtrip() {
+    test_group("nash_equilibrium_serde_roundtrip");
+    var ne: SngNashEquilibrium;
+    var c = sng_nash_equilibrium_new(&ne, SNG_STRATEGY_DEFECT, SNG_STRATEGY_DEFECT, 1.0, 1.0);
+    assert_eq(c, SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_nash_equilibrium_to_json(&ne, sb), SNG_ERR_NONE, "written");
+    var back: SngNashEquilibrium;
+    assert_eq(sng_nash_equilibrium_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert(tg_is_eq(&back, SNG_STRATEGY_DEFECT, SNG_STRATEGY_DEFECT, 1.0, 1.0) == 1, "equal");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_matching_pennies_has_no_pure_equilibrium
+fn test_matching_pennies_has_no_pure_equilibrium() {
+    test_group("matching_pennies_has_no_pure_equilibrium");
+    var m: SngPayoffMatrix;
+    var mo: f64 = -1.0;
+    sng_payoff_matrix_new(&m, 1.0, mo, mo, 1.0, mo, 1.0, 1.0, mo);
+    var eq[128];
+    var t, v = sng_find_nash_equilibria(&m, &eq, SNG_NASH_MAX);
+    assert(is_ok(t) == 1 && v == 0, "none");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_nan_payoff_cell_is_not_an_equilibrium
+fn test_nan_payoff_cell_is_not_an_equilibrium() {
+    test_group("nan_payoff_cell_is_not_an_equilibrium");
+    var m: SngPayoffMatrix;
+    sng_payoff_matrix_new(&m, tg_nan(), 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+    var eq[128];
+    var t, v = sng_find_nash_equilibria(&m, &eq, SNG_NASH_MAX);
+    assert(is_ok(t) == 1 && v == 1, "one");
+    assert(tg_is_eq(&eq, SNG_STRATEGY_DEFECT, SNG_STRATEGY_DEFECT, 1.0, 1.0) == 1, "(Defect, Defect), (1, 1)");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_coordination_game_two_equilibria
+fn test_coordination_game_two_equilibria() {
+    test_group("coordination_game_two_equilibria");
+    var m: SngPayoffMatrix;
+    sng_payoff_matrix_new(&m, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+    var eq[128];
+    var t, v = sng_find_nash_equilibria(&m, &eq, SNG_NASH_MAX);
+    assert(is_ok(t) == 1 && v == 2, "two");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_iterated_pd_zero_rounds
+fn test_iterated_pd_zero_rounds() {
+    test_group("iterated_pd_zero_rounds");
+    var c, s1, s2 = sng_iterated_prisoners_dilemma(&sng_always_cooperate, 0, &sng_always_defect, 0, 0);
+    assert(c == SNG_ERR_NONE && s1 == 0.0 && s2 == 0.0, "no rounds, no score");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_tit_for_tat_vs_always_defect
+fn test_tit_for_tat_vs_always_defect() {
+    test_group("tit_for_tat_vs_always_defect");
+    var c, s1, s2 = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &sng_always_defect, 0, 10);
+    assert(c == SNG_ERR_NONE && tg_near(s1, 9.0, 0.0000000001) == 1 && tg_near(s2, 14.0, 0.0000000001) == 1,
+      "0 + 9·1 against 5 + 9·1");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_payoff_matrix_new
+fn test_payoff_matrix_new() {
+    test_group("payoff_matrix_new");
+    var m: SngPayoffMatrix;
+    sng_payoff_matrix_new(&m, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0);
+    var a00: f64 = m.a00;
+    var b00: f64 = m.b00;
+    var a11: f64 = m.a11;
+    var b11: f64 = m.b11;
+    assert(a00 == 1.0 && b00 == 2.0, "payoffs[0][0] = (1, 2)");
+    assert(a11 == 7.0 && b11 == 8.0, "payoffs[1][1] = (7, 8)");
+    return 0;
+}
+
+# rust src/game_theory.rs: test_nash_equilibrium_new
+fn test_nash_equilibrium_new() {
+    test_group("nash_equilibrium_new");
+    var ne: SngNashEquilibrium;
+    var c = sng_nash_equilibrium_new(&ne, SNG_STRATEGY_COOPERATE, SNG_STRATEGY_DEFECT, 0.0, 5.0);
+    assert_eq(c, SNG_ERR_NONE, "made");
+    assert(tg_is_eq(&ne, SNG_STRATEGY_COOPERATE, SNG_STRATEGY_DEFECT, 0.0, 5.0) == 1, "(Cooperate, Defect), (0, 5)");
+    return 0;
+}
+
+# rust tests/integration.rs: test_prisoners_dilemma_nash
+fn test_prisoners_dilemma_nash() {
+    test_group("prisoners_dilemma_nash");
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var eq[128];
+    var t, v = sng_find_nash_equilibria(&pd, &eq, SNG_NASH_MAX);
+    var ne: *SngNashEquilibrium = &eq;
+    assert(v == 1 && ne.player1 == SNG_STRATEGY_DEFECT && ne.player2 == SNG_STRATEGY_DEFECT, "(Defect, Defect)");
+    return 0;
+}
+
+# The port's own: strategies with state behind their contexts, and the history each is given.
+fn test_contexts_and_history() {
+    test_group("contexts_and_history");
+    var log[128];
+    store64(&log, 0);
+    var trig[8];
+    store64(&trig, 0);
+    var c, s1, s2 = sng_iterated_prisoners_dilemma(&tg_recorder, &log, &sng_always_defect, 0, 5);
+    assert(c == SNG_ERR_NONE && load64(&log) == 5, "five rounds recorded");
+    assert(load64(&log + 8) == SNG_STRATEGY_NONE && load64(&log + 16) == SNG_STRATEGY_DEFECT,
+      "None first, then the opponent's last move");
+    var c2, g1, g2 = sng_iterated_prisoners_dilemma(&tg_grim, &trig, &sng_tit_for_tat, 0, 10);
+    assert(c2 == SNG_ERR_NONE && g1 == 30.0 && g2 == 30.0 && load64(&trig) == 0, "grim and tit-for-tat cooperate");
+    store64(&trig, 0);
+    var c3, h1, h2 = sng_iterated_prisoners_dilemma(&sng_always_defect, 0, &tg_grim, &trig, 4);
+    assert(c3 == SNG_ERR_NONE && h1 == 8.0 && h2 == 3.0 && load64(&trig) == 1, "grim triggered after round 1");
+    var c4, k1, k2 = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &sng_always_defect, 0, 1000000);
+    assert(c4 == SNG_ERR_NONE && k1 == 999999.0 && k2 == 1000004.0, "10^6 rounds");
+    return 0;
+}
+
+# The port's own: what Rust's types rule out is refused here, with the record filled.
+fn test_refusals() {
+    test_group("refusals");
+    var e: SngError;
+    var msg[256];
+    var c1, a1, b1 = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &sng_always_defect, 0, 0 - 2, &e);
+    var mt, mn = sng_error_message(&e, &msg, 256);
+    var want = "computation error: rounds must be non-negative, got -2";
+    assert(c1 == SNG_ERR_COMPUTATION_ERROR && mn == strlen(want) && memeq(&msg, want, mn) == 1, "negative rounds");
+    var c2, a2, b2 = sng_iterated_prisoners_dilemma(0, 0, &sng_always_defect, 0, 3, &e);
+    assert(c2 == SNG_ERR_COMPUTATION_ERROR && e.form == _SNG_FORM_TEXT, "a null strategy");
+    var c3, a3, b3 = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &tg_broken, 0, 3, &e);
+    assert(c3 == SNG_ERR_COMPUTATION_ERROR && a3 == 0.0 && b3 == 0.0, "a move that is no strategy");
+    var ne: SngNashEquilibrium;
+    ne.player1 = 9;
+    assert_eq(sng_nash_equilibrium_new(&ne, 2, SNG_STRATEGY_DEFECT, 0.0, 0.0), SNG_ERR_COMPUTATION_ERROR, "player 2");
+    assert_eq(ne.player1, 9, "out untouched");
+    var sb = str_builder_new();
+    assert_eq(sng_strategy_to_json(SNG_STRATEGY_NONE, sb), SNG_ERR_COMPUTATION_ERROR, "None has no JSON");
+    assert_eq(sng_nash_equilibrium_to_json(&ne, sb), SNG_ERR_COMPUTATION_ERROR, "nor a broken equilibrium");
+    assert_eq(load64(sb + 8), 0, "nothing written");
+    assert(memeq(sng_strategy_name(SNG_STRATEGY_DEFECT), "Defect", 7) == 1, "a name");
+    assert(memeq(sng_strategy_name(SNG_STRATEGY_NONE), "Unknown", 8) == 1, "None is no strategy");
+    var t4, v4 = sng_find_nash_equilibria(0, 0, 0, &e);
+    assert(is_err_result(t4) == 1 && v4 == SNG_ERR_COMPUTATION_ERROR, "a null matrix");
+    return 0;
+}
+
+# The port's own: the equilibria's buffer (ADR-005 row 3), all or nothing.
+fn test_equilibria_buffer() {
+    test_group("equilibria_buffer");
+    var m: SngPayoffMatrix;
+    sng_payoff_matrix_new(&m, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+    var eq[128];
+    store64(&eq, 77);
+    var t1, v1 = sng_find_nash_equilibria(&m, &eq, 3);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_BUFFER_TOO_SMALL && load64(&eq) == 77, "4 for 3: nothing written");
+    var t2, v2 = sng_find_nash_equilibria(&m, &eq, SNG_NASH_MAX);
+    var third: *SngNashEquilibrium = &eq + 64;
+    assert(v2 == 4 && third.player1 == SNG_STRATEGY_DEFECT && third.player2 == SNG_STRATEGY_COOPERATE,
+      "all four ties, cell (1, 0) third");
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var t3, v3 = sng_find_nash_equilibria(&pd, 0, 0);
+    assert(is_err_result(t3) == 1 && v3 == SNG_ERR_BUFFER_TOO_SMALL, "one for none");
+    var mp: SngPayoffMatrix;
+    var mo: f64 = -1.0;
+    sng_payoff_matrix_new(&mp, 1.0, mo, mo, 1.0, mo, 1.0, 1.0, mo);
+    var t4, v4 = sng_find_nash_equilibria(&mp, 0, 0);
+    assert(is_ok(t4) == 1 && v4 == 0, "none for none");
+    return 0;
+}
+
+# The port's own: the JSON forms serde writes and reads, and what it refuses.
+fn test_json_forms() {
+    test_group("json_forms");
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var sb = str_builder_new();
+    assert_eq(sng_payoff_matrix_to_json(&pd, sb), SNG_ERR_NONE, "written");
+    assert(tg_text(sb, "{\"payoffs\":[[[3.0,3.0],[0.0,5.0]],[[5.0,0.0],[1.0,1.0]]]}") == 1, "serde's bytes");
+    var m: SngPayoffMatrix;
+    sng_payoff_matrix_new(&m, tg_nan(), 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+    store64(sb + 8, 0);
+    assert_eq(sng_payoff_matrix_to_json(&m, sb), SNG_ERR_NONE, "a NaN written");
+    assert(tg_text(sb, "{\"payoffs\":[[[null,1.0],[0.0,0.0]],[[0.0,0.0],[1.0,1.0]]]}") == 1, "NaN as null");
+    var back: SngPayoffMatrix;
+    assert_eq(sng_payoff_matrix_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_DESERIALIZE, "null refuses");
+    var seq = "[[[[3,3],[0,5]],[[5,0],[1,1]]]]";
+    assert_eq(sng_payoff_matrix_from_json(seq, strlen(seq), &back), SNG_ERR_NONE, "the sequence form");
+    assert_eq(tg_same_matrix(&pd, &back), 1, "integers read as doubles");
+    var short = "{\"payoffs\":[[[3,3],[0,5]]]}";
+    var long = "{\"payoffs\":[[[3,3],[0,5]],[[5,0],[1,1,2]]]}";
+    var obj = "{\"payoffs\":{\"0\":[[3,3],[0,5]],\"1\":[[5,0],[1,1]]}}";
+    assert_eq(sng_payoff_matrix_from_json(short, strlen(short), &back), SNG_ERR_DESERIALIZE, "one row");
+    assert_eq(sng_payoff_matrix_from_json(long, strlen(long), &back), SNG_ERR_DESERIALIZE, "a triple");
+    assert_eq(sng_payoff_matrix_from_json(obj, strlen(obj), &back), SNG_ERR_DESERIALIZE, "an object for an array");
+    var ne: SngNashEquilibrium;
+    var c = sng_nash_equilibrium_new(&ne, SNG_STRATEGY_COOPERATE, SNG_STRATEGY_DEFECT, 0.0, 5.0);
+    assert_eq(c, SNG_ERR_NONE, "made");
+    store64(sb + 8, 0);
+    assert_eq(sng_nash_equilibrium_to_json(&ne, sb), SNG_ERR_NONE, "written");
+    var nej = "{\"player1\":\"Cooperate\",\"player2\":\"Defect\",\"payoffs\":[0.0,5.0]}";
+    assert(tg_text(sb, nej) == 1, "serde's bytes");
+    var nb: SngNashEquilibrium;
+    var mapped = "{\"payoffs\":[1,2],\"player2\":{\"Cooperate\":null},\"x\":0,\"player1\":\"Defect\"}";
+    assert_eq(sng_nash_equilibrium_from_json(mapped, strlen(mapped), &nb), SNG_ERR_NONE, "any order, the map variant");
+    assert(tg_is_eq(&nb, SNG_STRATEGY_DEFECT, SNG_STRATEGY_COOPERATE, 1.0, 2.0) == 1, "read");
+    var lower = "[\"defect\",\"Defect\",[1,1]]";
+    assert_eq(sng_nash_equilibrium_from_json(lower, strlen(lower), &nb), SNG_ERR_DESERIALIZE, "another case");
+    var st = 0 - 5;
+    assert_eq(sng_strategy_from_json("1", 1, &st), SNG_ERR_DESERIALIZE, "a variant index");
+    assert_eq(st, 0 - 5, "out untouched");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_prisoners_dilemma_payoffs();
+    test_nash_equilibrium_pd();
+    test_tit_for_tat_first_move();
+    test_tit_for_tat_copies();
+    test_iterated_pd_tft_vs_always_cooperate();
+    test_iterated_pd_always_defect_dominates();
+    test_payoff_matrix_serde_roundtrip();
+    test_strategy_serde_roundtrip();
+    test_nash_equilibrium_serde_roundtrip();
+    test_matching_pennies_has_no_pure_equilibrium();
+    test_nan_payoff_cell_is_not_an_equilibrium();
+    test_coordination_game_two_equilibria();
+    test_iterated_pd_zero_rounds();
+    test_tit_for_tat_vs_always_defect();
+    test_payoff_matrix_new();
+    test_nash_equilibrium_new();
+    test_prisoners_dilemma_nash();
+    test_contexts_and_history();
+    test_refusals();
+    test_equilibria_buffer();
+    test_json_forms();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

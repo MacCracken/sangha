@@ -46,7 +46,13 @@ Modules (in tests/golden/modules.txt order):
   `deffuant_interaction`, `echo_chamber_index` (B), `has_consensus` (A, its boolean, with slices at epsilon's
   boundary and math.rs's overflow fallback), `Opinion::new` and its JSON (A), read in serde_json's order (the number
   by its `parse_number`, then `validate_unit`, then the trailing text); `gini_coefficient` and `lorenz_curve` (B,
-  every point), over special values, the scale extremes and seeded slices. A slice is `v:n` then its elements.
+  every point), over special values, the scale extremes and seeded slices. A slice is `v:n` then its elements;
+- game_theory: src/game_theory.rs (M2b part 2), class A: `Strategy`'s JSON (its variants read from the source),
+  `PayoffMatrix::new`, `prisoners_dilemma` (the pinned literals), `find_nash_equilibria` (`v:count`, then each
+  equilibrium's players and payoffs, over 1.1.0's games, every payoff at the special values, signed-zero and NaN
+  ties and seeded games), PayoffMatrix's and NashEquilibrium's JSON written and read (fixed-length arrays and tuples
+  exactly); and class T: `iterated_prisoners_dilemma` between 1.1.0's three strategies and stateful test strategies
+  (grim trigger, Pavlov, cycled patterns), both scores and every round's moves.
 """
 import decimal
 import math
@@ -1674,9 +1680,248 @@ def gen_inequality():
         try_row(m, "lorenz_curve", "B", slice_ins(xs), lorenz)
     return m
 
+# ── game_theory (M2b part 2) ──
+
+GT_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct PayoffMatrix { pub "
+    "payoffs: [[(f64, f64); 2]; 2], }",
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct NashEquilibrium { pub "
+    "player1: Strategy, pub player2: Strategy, pub payoffs: (f64, f64), }",
+    "let strategies = [Strategy::Cooperate, Strategy::Defect]; for i in 0..2 { for j in 0..2 { let (p1, p2) = "
+    "matrix.payoffs[i][j]; let other_i = 1 - i; let other_j = 1 - j; let p1_alt = matrix.payoffs[other_i][j].0; let "
+    "p2_alt = matrix.payoffs[i][other_j].1; if p1 >= p1_alt && p2 >= p2_alt { equilibria.push(NashEquilibrium { "
+    "player1: strategies[i], player2: strategies[j], payoffs: (p1, p2), }); } } }",
+    "let pd = prisoners_dilemma(); let mut score1 = 0.0; let mut score2 = 0.0; let mut prev1 = None; let mut prev2 = "
+    "None; for _ in 0..rounds { let move1 = strategy1(prev2); let move2 = strategy2(prev1); let i = match move1 { "
+    "Strategy::Cooperate => 0, Strategy::Defect => 1, }; let j = match move2 { Strategy::Cooperate => 0, "
+    "Strategy::Defect => 1, }; let (p1, p2) = pd.payoffs[i][j]; score1 += p1; score2 += p2; prev1 = Some(move1); prev2 "
+    "= Some(move2); } (score1, score2)",
+    "pub fn tit_for_tat(opponent_last: Option<Strategy>) -> Strategy { opponent_last.unwrap_or(Strategy::Cooperate) }",
+    "pub fn always_cooperate(_opponent_last: Option<Strategy>) -> Strategy { Strategy::Cooperate }",
+    "pub fn always_defect(_opponent_last: Option<Strategy>) -> Strategy { Strategy::Defect }",
+)
+
+
+def strategy_variants():
+    """Strategy's variants, read from game_theory.rs (a unit enum with serde's derive), in declaration order."""
+    body = rustsrc.require("game_theory", "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] "
+                                          "#[non_exhaustive] pub enum Strategy { Cooperate, Defect, }")
+    return re.findall(r"\b([A-Z][a-z]+),", body.split("{", 1)[1])
+
+
+def gt_strategy(spec):
+    """A strategy for the IPD rows, called with the opponent's last move (None, 0 or 1), with state of its own: 1.1.0's
+    three, and the harness's stateful ones that check the history each player is given (grim trigger, Pavlov, a
+    cycled pattern of C and D)."""
+    if spec == "tit_for_tat":
+        return lambda last: 0 if last is None else last
+    if spec == "always_cooperate":
+        return lambda last: 0
+    if spec == "always_defect":
+        return lambda last: 1
+    state = [0]
+    if spec == "grim":
+        def grim(last):
+            if last == 1:
+                state[0] = 1
+            return state[0]
+        return grim
+    if spec == "pavlov":                         # cooperate when both made the same move last round
+        def pavlov(last):
+            move = 0 if last is None or state[0] == last else 1
+            state[0] = move
+            return move
+        return pavlov
+    if spec.startswith("pattern:"):
+        pattern = spec[len("pattern:"):]
+
+        def cycle(last):
+            move = 0 if pattern[state[0] % len(pattern)] == "C" else 1
+            state[0] += 1
+            return move
+        return cycle
+    raise ValueError(spec)
+
+
+def gt_ipd(spec1, spec2, rounds):
+    """iterated_prisoners_dilemma with fresh strategies: the scores and each round's (move1, move2) as 2·m1 + m2."""
+    pd = prisoners_dilemma()
+    f1, f2 = gt_strategy(spec1), gt_strategy(spec2)
+    score1, score2, prev1, prev2, moves = 0.0, 0.0, None, None, []
+    for _ in range(rounds):
+        m1 = f1(prev2)
+        m2 = f2(prev1)
+        at = (m1 * 2 + m2) * 2
+        score1 += pd[at]
+        score2 += pd[at + 1]
+        prev1, prev2 = m1, m2
+        moves.append(m1 * 2 + m2)
+    return score1, score2, moves
+
+
+def gt_nash(cells):
+    """find_nash_equilibria over cells[i][j] = (p1, p2): (i, j, p1, p2) for each pure equilibrium, in cell order."""
+    out = []
+    for i in (0, 1):
+        for j in (0, 1):
+            p1, p2 = cells[i][j]
+            if p1 >= cells[1 - i][j][0] and p2 >= cells[i][1 - j][1]:
+                out.append((i, j, p1, p2))
+    return out
+
+
+def gt_cells(w):
+    return [[(w[0], w[1]), (w[2], w[3])], [(w[4], w[5]), (w[6], w[7])]]
+
+
+def payoff_doc(w):
+    pair = lambda a, b: "[" + json_f64(a) + "," + json_f64(b) + "]"   # noqa: E731
+    return ('{"payoffs":[[' + pair(w[0], w[1]) + "," + pair(w[2], w[3]) + "],[" + pair(w[4], w[5]) + "," +
+            pair(w[6], w[7]) + "]]}")
+
+
+def nash_doc(p1, p2, x, y, variants):
+    return ('{"player1":' + json_str(variants[p1]) + ',"player2":' + json_str(variants[p2]) + ',"payoffs":[' +
+            json_f64(x) + "," + json_f64(y) + "]}")
+
+
+def read_fixed(v, n):
+    """serde's tuple or [T; n]: an array of exactly n values (an object refuses)."""
+    if not isinstance(v, list) or v[:1] == ["obj"] or len(v) != n:
+        raise Refuse()
+    return v
+
+
+def read_unit_variant(v, variants):
+    """serde's unit variant from a node: the string "Name" or the object {"Name": null}."""
+    if isinstance(v, str):
+        name = read_str(v)
+    elif isinstance(v, list) and v[:1] == ["obj"] and len(v[1]) == 1 and v[1][0][1] is None:
+        name = read_str(v[1][0][0])
+    else:
+        raise Refuse()
+    if name not in variants:
+        raise Refuse()
+    return variants.index(name)
+
+
+def read_payoffs(raw):
+    rows = read_fixed(read_struct(serde_parse(raw), ["payoffs"])["payoffs"], 2)
+    return [read_f64_node(x) for row in rows for cell in read_fixed(row, 2) for x in read_fixed(cell, 2)]
+
+
+def read_nash(raw, variants):
+    got = read_struct(serde_parse(raw), ["player1", "player2", "payoffs"])
+    pay = read_fixed(got["payoffs"], 2)
+    return (read_unit_variant(got["player1"], variants), read_unit_variant(got["player2"], variants),
+            read_f64_node(pay[0]), read_f64_node(pay[1]))
+
+
+def gen_game_theory():
+    m = g.Module("game_theory")
+    for snippet in GT_SNIPPETS:
+        rustsrc.require("game_theory", snippet)
+    variants = strategy_variants()
+    pd = prisoners_dilemma()
+    rng = Rng(0x67616D65)                    # "game"
+    E = lambda k: g.e("Strategy", variants[k])   # noqa: E731
+    # Strategy's JSON.
+    for k in range(len(variants)):
+        m.row("Strategy::to_json", "A", [E(k)], [g.s(json_str(variants[k]))])
+    docs = [json_str(v) for v in variants] + ['{"%s":null}' % v for v in variants]
+    docs += ['"cooperate"', '"DEFECT"', "0", "1", "null", "[]", "{}", '{"Defect":1}',
+             '{"Defect":null,"Cooperate":null}',
+             ' "Defect" ', '"\\u0044efect"', '{"Cooperate":[]}', '"Defect', '"Defect"x', '"Cooperate"\n', '"Tit"']
+    for d in docs:
+        try:
+            outs = [E(read_unit_variant(serde_parse(d.encode()), variants))]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("Strategy::from_json", "A", [g.s(d)], outs)
+    # The matrices: 1.1.0's tests' games, each payoff over the special values with the others the prisoner's dilemma,
+    # signed-zero and NaN ties, then seeded games, many with ties.
+    games = [list(pd), [1.0, -1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0], [NAN, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+             [2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [1.0] * 8, [0.0] * 8,
+             [-0.0, 0.0, 0.0, -0.0, 0.0, -0.0, -0.0, 0.0], [NAN] * 8, [INF, INF, -INF, -INF, INF, -INF, -INF, INF],
+             [4.0, 4.0, 1.0, 3.0, 3.0, 1.0, 2.0, 2.0], [3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 3.0]]
+    for k in range(8):
+        for x in SPECIAL:
+            w = list(pd)
+            w[k] = x
+            games.append(w)
+    games += [[float(rng.int(0, 3)) for _ in range(8)] for _ in range(300)]
+    games += [[rng.unit() * 10.0 - 5.0 for _ in range(8)] for _ in range(100)]
+    games += [[rng.choice([NAN, -0.0, 0.0, 1.0, INF]) for _ in range(8)] for _ in range(60)]
+    for w in games:
+        m.row("PayoffMatrix::new", "A", [g.f(x) for x in w], [g.f(x) for x in w])
+        m.row("PayoffMatrix::to_json", "A", [g.f(x) for x in w], [g.s(payoff_doc(w))])
+        eqs = gt_nash(gt_cells(w))
+        m.row("find_nash_equilibria", "A", [g.f(x) for x in w],
+              [g.v(len(eqs))] + [t for i, j, x, y in eqs for t in (E(i), E(j), g.f(x), g.f(y))])
+    m.row("prisoners_dilemma", "A", [], [g.f(x) for x in pd])
+    docs = [payoff_doc(w).encode() for w in games[:40] if all(math.isfinite(x) for x in w)]
+    docs += [d.encode() for d in (
+        "[[[[3,3],[0,5]],[[5,0],[1,1]]]]", '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,1]]],"x":[1,{"y":null}]}',
+        ' { "payoffs" : [ [ [ -0 , 1e-7 ] , [ 18446744073709551616 , 2 ] ] , [ [ 1E2 , 0.5 ] , [ 1 , 1 ] ] ] } ',
+        '{"payoffs":[[[3,3],[0,5]]]}', '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,1]],[[0,0],[0,0]]]}',
+        '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,1,2]]]}', '{"payoffs":[[[3,3],[0,5]],[[5,0],[1]]]}',
+        '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,null]]]}', '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,1e400]]]}',
+        '{"payoffs":[[[3,3],[0,5]],[[5,0],[1,"1"]]]}', '{"payoffs":{"0":[[3,3],[0,5]],"1":[[5,0],[1,1]]}}',
+        '{"payoffs":[[[3,3],[0,5]],[[5,0],{"0":1,"1":1}]]}', '{}', "[]", "null",
+        '{"Payoffs":[[[1,1],[1,1]],[[1,1],[1,1]]]}',
+        '{"payoffs":[[[1,1],[1,1]],[[1,1],[1,1]]],"payoffs":[[[1,1],[1,1]],[[1,1],[1,1]]]}',
+        '{"payoffs":[[[1,1],[1,1]],[[1,1],[1,1]]]} x', '[[[[1,1],[1,1]],[[1,1],[1,1]]],0]',
+        '{"payoffs":[[[1,1],[1,1]],[[1,1],[1,1],]]}')]
+    for d in docs:
+        try:
+            outs = [g.f(x) for x in read_payoffs(d)]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("PayoffMatrix::from_json", "A", [g.sb(d)], outs)
+    # NashEquilibrium: new, written, read.
+    vals = [(1, 1, 1.0, 1.0), (0, 1, 0.0, 5.0), (0, 0, 3.0, 3.0), (1, 0, -0.0, NAN), (0, 1, INF, -INF),
+            (1, 1, SUB, MAX)] + [(rng.int(0, 1), rng.int(0, 1), rng.unit() * 8.0 - 4.0, rng.unit()) for _ in range(20)]
+    for p1, p2, x, y in vals:
+        toks = [E(p1), E(p2), g.f(x), g.f(y)]
+        m.row("NashEquilibrium::new", "A", toks, toks)
+        m.row("NashEquilibrium::to_json", "A", toks, [g.s(nash_doc(p1, p2, x, y, variants))])
+    docs = [nash_doc(p1, p2, x, y, variants).encode() for p1, p2, x, y in vals if math.isfinite(x) and math.isfinite(y)]
+    docs += [d.encode() for d in (
+        '["Defect","Cooperate",[1,2]]', '{"payoffs":[1,2],"player2":{"Cooperate":null},"x":0,"player1":"Defect"}',
+        '{"player1":"Defect","player2":"Defect"}', '{"player1":"Defect","player2":"Defect","payoffs":[1]}',
+        '{"player1":"Defect","player2":"Defect","payoffs":[1,2,3]}', '{"player1":"defect","player2":"Defect",'
+        '"payoffs":[1,2]}', '{"player1":0,"player2":"Defect","payoffs":[1,2]}', '{"player1":"Defect","player2":'
+        '{"Defect":0},"payoffs":[1,2]}', '{"player1":"Defect","player2":"Defect","payoffs":{"0":1,"1":2}}',
+        '{"player1":"Defect","player2":"Defect","payoffs":[null,2]}', '["Defect","Cooperate",[1,2],4]',
+        '{"player1":"Defect","player1":"Defect","player2":"Defect","payoffs":[1,2]}',
+        '{"player1":"Defect","player2":"Defect","payoffs":[-0,18446744073709551616]}')]
+    for d in docs:
+        try:
+            p1, p2, x, y = read_nash(d, variants)
+            outs = [E(p1), E(p2), g.f(x), g.f(y)]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("NashEquilibrium::from_json", "A", [g.sb(d)], outs)
+    # The iterated prisoner's dilemma (class T): every pairing of 1.1.0's three strategies and the harness's stateful
+    # ones, at several lengths; the outputs are both scores and every round's moves.
+    specs = ["tit_for_tat", "always_cooperate", "always_defect", "grim", "pavlov", "pattern:CD", "pattern:CCD",
+             "pattern:DDC", "pattern:CCCCD"]
+    for a in specs:
+        for b in specs:
+            for rounds in (0, 1, 2, 3, 10, 101):
+                s1, s2, moves = gt_ipd(a, b, rounds)
+                m.row("iterated_prisoners_dilemma", "T", [g.s(a), g.s(b), g.i(rounds)],
+                      [g.f(s1), g.f(s2), g.v(len(moves))] + [g.i(x) for x in moves])
+    for a, b in (("tit_for_tat", "always_defect"), ("pavlov", "pattern:CCDCD"), ("grim", "pattern:CCCCCCCCCD")):
+        s1, s2, moves = gt_ipd(a, b, 2000)
+        m.row("iterated_prisoners_dilemma", "T", [g.s(a), g.s(b), g.i(2000)],
+              [g.f(s1), g.f(s2), g.v(len(moves))] + [g.i(x) for x in moves], text=f"{a} against {b}, 2000 rounds")
+    return m
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
-              "opinion": gen_opinion, "inequality": gen_inequality}
+              "opinion": gen_opinion, "inequality": gen_inequality,
+              "game_theory": gen_game_theory}
 
 
 def render_all():

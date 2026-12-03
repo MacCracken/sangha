@@ -28,6 +28,11 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   sorts its 100 incomes, already ascending, in one pass since the sort checks for an existing run (as Rust's does):
   6.1 µs before that change and 4.7 µs after, at the same load. Lorenz writes into one caller buffer where 1.1.0
   allocates its `Vec` on each call.
+  M2b part 2 (2026-12-02, load 18, also ‡): `find_nash_equilibria` reads the eight payoffs once and tests the four
+  cells inline; through a word-reader helper, four reads a cell, it took 254 ns (70 ns inline, interleaved). The
+  equilibria go into one caller array, where 1.1.0 allocates a `Vec` each call. The Cyrius-only
+  `game_theory/ipd_tft_vs_defect_1000` takes 47 µs for 1,000 rounds, 47 ns a round for two indirect calls and their
+  checks; 1.1.0 has no IPD benchmark.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -36,7 +41,7 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `inequality/lorenz_curve_1000` | 14.9 µs | B | 116 µs ‡ | 7.8× ‡ |
 | `population/sir_step` | 7.84 ns | B | 85 ns | 10.8× |
 | `population/logistic_growth` | 3.46 ns | A | 31 ns | 9.0× |
-| `game_theory/find_nash_equilibria` | 21.2 ns | A | — | — |
+| `game_theory/find_nash_equilibria` | 21.2 ns | A | 72 ns ‡ | 3.4× ‡ |
 | `network/clustering_coefficient` | 36.8 ns | B | — | — |
 | `network/average_clustering_ba_500` | 84.4 µs | A | — | — |
 | `network/density_100` | 225 ns | A | — | — |

@@ -34,6 +34,10 @@
 #   chamber, Gini, every Lorenz point) and A (`has_consensus`'s boolean, Opinion's new and JSON: a range refusal is
 #   its code and message, a JSON one `E:Deserialize`); a slice input is `v:n` then its elements, and every call must
 #   leave no pool slot claimed;
+# - `game_theory` rows (M2b part 2): src/game_theory.cyr, class A (Strategy's, PayoffMatrix's and NashEquilibrium's
+#   constructors and JSON, `prisoners_dilemma`, `find_nash_equilibria`'s list) and T (`iterated_prisoners_dilemma`:
+#   both scores and every round's moves, each strategy wrapped to log its moves; grim trigger, Pavlov and the cycled
+#   patterns are the harness's own strategies, behind their contexts);
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
@@ -55,6 +59,7 @@ include "src/influence.cyr"
 include "src/group.cyr"
 include "src/opinion.cyr"
 include "src/inequality.cyr"
+include "src/game_theory.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -784,6 +789,230 @@ fn _par_opinion_inequality(fp, fl): i64 {
     return 1;
 }
 
+# ── game_theory rows (M2b part 2) ───────────────────────────────────────────────────
+
+# The golden `e:` text of a Strategy ("Strategy.Defect").
+fn _par_strategy_token(s): i64 {
+    if (s == SNG_STRATEGY_COOPERATE) { return "Strategy.Cooperate"; }
+    if (s == SNG_STRATEGY_DEFECT) { return "Strategy.Defect"; }
+    return "Strategy.Unknown";
+}
+
+# The strategy an `e:Strategy.<V>` input k names, or -1.
+fn _par_strategy_in(k): i64 {
+    var vp = load64(_par_in_v + k * 8);
+    var vl = load64(_par_in_l + k * 8);
+    var s = 0;
+    while (s < SNG_STRATEGY_COUNT) {
+        if (_par_eq(vp, vl, _par_strategy_token(s)) == 1) { return s; }
+        s = s + 1;
+    }
+    return 0 - 1;
+}
+
+# Appends a matrix's eight payoffs, row-major.
+fn _par_got_matrix(m: *SngPayoffMatrix) {
+    var a00: f64 = m.a00;
+    var b00: f64 = m.b00;
+    var a01: f64 = m.a01;
+    var b01: f64 = m.b01;
+    var a10: f64 = m.a10;
+    var b10: f64 = m.b10;
+    var a11: f64 = m.a11;
+    var b11: f64 = m.b11;
+    _par_got_f(load64(&a00));
+    _par_got_f(load64(&b00));
+    _par_got_f(load64(&a01));
+    _par_got_f(load64(&b01));
+    _par_got_f(load64(&a10));
+    _par_got_f(load64(&b10));
+    _par_got_f(load64(&a11));
+    _par_got_f(load64(&b11));
+    return 0;
+}
+
+# Appends an equilibrium: its two players and its two payoffs.
+fn _par_got_nash(ne: *SngNashEquilibrium) {
+    var x: f64 = ne.payoff1;
+    var y: f64 = ne.payoff2;
+    _par_got_e(_par_strategy_token(ne.player1));
+    _par_got_e(_par_strategy_token(ne.player2));
+    _par_got_f(load64(&x));
+    _par_got_f(load64(&y));
+    return 0;
+}
+
+# The harness's stateful strategies, fn(opponent_last, ctx). Grim trigger (ctx word 0: triggered): cooperate until
+# the opponent defects once, then defect.
+fn _par_grim(last, ctx): i64 {
+    if (last == SNG_STRATEGY_DEFECT) { store64(ctx, 1); }
+    if (load64(ctx) == 1) { return SNG_STRATEGY_DEFECT; }
+    return SNG_STRATEGY_COOPERATE;
+}
+
+# Pavlov (ctx word 0: its own last move): cooperate first, then when both made the same move.
+fn _par_pavlov(last, ctx): i64 {
+    var m = SNG_STRATEGY_COOPERATE;
+    if (last != SNG_STRATEGY_NONE && load64(ctx) != last) { m = SNG_STRATEGY_DEFECT; }
+    store64(ctx, m);
+    return m;
+}
+
+# A cycled pattern of C and D (ctx words: the round, the pattern's bytes, its length).
+fn _par_pattern(last, ctx): i64 {
+    var k = load64(ctx);
+    store64(ctx, k + 1);
+    if (load8(load64(ctx + 8) + k % load64(ctx + 16)) == 67) { return SNG_STRATEGY_COOPERATE; }
+    return SNG_STRATEGY_DEFECT;
+}
+
+# A wrapper that logs each move of the strategy it wraps (ctx words: the strategy, its context, the log, the count).
+fn _par_logged(last, ctx): i64 {
+    var m = fncall2(load64(ctx), last, load64(ctx + 8));
+    var n = load64(ctx + 24);
+    store64(load64(ctx + 16) + n * 8, m);
+    store64(ctx + 24, n + 1);
+    return m;
+}
+
+# Sets up the wrapper w (32 bytes) for the strategy named by `s:` input k, its fresh state at st (24 bytes) and its
+# log; 0 when the name is unknown.
+fn _par_ipd_player(k, w, st, log): i64 {
+    var vp = load64(_par_in_v + k * 8);
+    var vl = load64(_par_in_l + k * 8);
+    store64(st, 0);
+    store64(st + 8, 0);
+    store64(st + 16, 0);
+    var f = 0;
+    if (_par_eq(vp, vl, "tit_for_tat") == 1) { f = &sng_tit_for_tat; }
+    if (_par_eq(vp, vl, "always_cooperate") == 1) { f = &sng_always_cooperate; }
+    if (_par_eq(vp, vl, "always_defect") == 1) { f = &sng_always_defect; }
+    if (_par_eq(vp, vl, "grim") == 1) { f = &_par_grim; }
+    if (_par_eq(vp, vl, "pavlov") == 1) { f = &_par_pavlov; }
+    if (vl > 8 && memeq(vp, "pattern:", 8) == 1) {
+        f = &_par_pattern;
+        store64(st + 8, vp + 8);
+        store64(st + 16, vl - 8);
+    }
+    if (f == 0) { return 0; }
+    store64(w, f);
+    store64(w + 8, st);
+    store64(w + 16, log);
+    store64(w + 24, 0);
+    return 1;
+}
+
+var _par_log1 = 0;
+var _par_log2 = 0;
+
+# One `game_theory` row: 1 handled, 0 pending, -1 unusable.
+fn _par_game_theory(fp, fl): i64 {
+    var e: SngError;
+    var pm: SngPayoffMatrix;
+    var ne: SngNashEquilibrium;
+    if (_par_eq(fp, fl, "Strategy::to_json") == 1) {
+        var s = _par_strategy_in(0);
+        if (s < 0) { return 0 - 1; }
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_strategy_to_json(s, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Strategy::from_json") == 1 || _par_eq(fp, fl, "PayoffMatrix::from_json") == 1 ||
+      _par_eq(fp, fl, "NashEquilibrium::from_json") == 1) {
+        var n = 0;
+        var p = _par_in_bytes(0, &n);
+        if (p == 0) { return 0 - 1; }
+        var c = SNG_ERR_NONE;
+        if (_par_eq(fp, fl, "Strategy::from_json") == 1) {
+            var got = 0;
+            c = sng_strategy_from_json(p, n, &got);
+            if (c == SNG_ERR_NONE) { _par_got_e(_par_strategy_token(got)); }
+        } elif (_par_eq(fp, fl, "PayoffMatrix::from_json") == 1) {
+            c = sng_payoff_matrix_from_json(p, n, &pm);
+            if (c == SNG_ERR_NONE) { _par_got_matrix(&pm); }
+        } else {
+            c = sng_nash_equilibrium_from_json(p, n, &ne);
+            if (c == SNG_ERR_NONE) { _par_got_nash(&ne); }
+        }
+        if (c != SNG_ERR_NONE) { _par_got_err(c); }
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "prisoners_dilemma") == 1) {
+        if (sng_prisoners_dilemma(&pm) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_matrix(&pm);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PayoffMatrix::new") == 1 || _par_eq(fp, fl, "PayoffMatrix::to_json") == 1 ||
+      _par_eq(fp, fl, "find_nash_equilibria") == 1) {
+        if (sng_payoff_matrix_new(&pm, _par_f(0), _par_f(1), _par_f(2), _par_f(3), _par_f(4), _par_f(5), _par_f(6),
+            _par_f(7)) != SNG_ERR_NONE) {
+            return 0 - 1;
+        }
+        if (_par_eq(fp, fl, "PayoffMatrix::new") == 1) {
+            _par_got_matrix(&pm);
+        } elif (_par_eq(fp, fl, "PayoffMatrix::to_json") == 1) {
+            if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+            store64(_par_jsb + 8, 0);
+            if (sng_payoff_matrix_to_json(&pm, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+            _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        } else {
+            var eqb[128];
+            var t, v = sng_find_nash_equilibria(&pm, &eqb, SNG_NASH_MAX, &e);
+            if (is_err_result(t) == 1) { return 0 - 1; }
+            _par_got_seq(v);
+            var k = 0;
+            while (k < v) {
+                _par_got_nash(&eqb + k * 32);
+                k = k + 1;
+            }
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "NashEquilibrium::new") == 1 || _par_eq(fp, fl, "NashEquilibrium::to_json") == 1) {
+        var c2 = sng_nash_equilibrium_new(&ne, _par_strategy_in(0), _par_strategy_in(1), _par_f(2), _par_f(3));
+        if (c2 != SNG_ERR_NONE) { return 0 - 1; }
+        if (_par_eq(fp, fl, "NashEquilibrium::new") == 1) {
+            _par_got_nash(&ne);
+            return 1;
+        }
+        if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+        store64(_par_jsb + 8, 0);
+        if (sng_nash_equilibrium_to_json(&ne, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+        _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "iterated_prisoners_dilemma") == 1) {
+        var rounds = _par_in(2);
+        if (rounds < 0 || rounds > 4000) { return 0 - 1; }
+        if (_par_log1 == 0) {
+            _par_log1 = alloc(4000 * 8);
+            _par_log2 = alloc(4000 * 8);
+        }
+        var w1[32];
+        var w2[32];
+        var st1[24];
+        var st2[24];
+        if (_par_ipd_player(0, &w1, &st1, _par_log1) == 0 || _par_ipd_player(1, &w2, &st2, _par_log2) == 0) {
+            return 0 - 1;
+        }
+        var ic, s1, s2 = sng_iterated_prisoners_dilemma(&_par_logged, &w1, &_par_logged, &w2, rounds, &e);
+        if (ic != SNG_ERR_NONE || load64(&w1 + 24) != rounds || load64(&w2 + 24) != rounds) { return 0 - 1; }
+        _par_got_f(load64(&s1));
+        _par_got_f(load64(&s2));
+        _par_got_seq(rounds);
+        var r = 0;
+        while (r < rounds) {
+            _par_got_i(load64(_par_log1 + r * 8) * 2 + load64(_par_log2 + r * 8));
+            r = r + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # 1 when bayan refuses the document at the current row's input 0 (after the pre-pass) for one of the checks serde_json
 # skips in an unknown member (ADR-005 row 14): nesting past 128, a repeated key, or a lone surrogate escape.
 fn _par_bayan_strict(): i64 {
@@ -823,6 +1052,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "opinion") == 1 || _par_eq(mp, ml, "inequality") == 1) {
         return _par_opinion_inequality(fp, fl);
     }
+    if (_par_eq(mp, ml, "game_theory") == 1) { return _par_game_theory(fp, fl); }
     return 0;
 }
 

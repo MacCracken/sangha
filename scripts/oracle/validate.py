@@ -1190,6 +1190,144 @@ def opinion_inequality_model(fn, ins):
     return None
 
 
+# ── game_theory (M2b part 2), modelled separately ──
+
+def vg_variants():
+    body = one("game_theory", r"pub enum Strategy \{([^}]*)\}")
+    return [w.strip() for w in body.split(",") if w.strip()]
+
+
+def vg_pd():
+    """prisoners_dilemma()'s eight payoffs, row-major, read from the function's literal."""
+    body = one("game_theory",
+               r"pub fn prisoners_dilemma\(\) -> PayoffMatrix \{ PayoffMatrix \{ payoffs: \[ (.*?) \], \}")
+    return [rust_float(t) for t in re.findall(r"-?\d+\.\d+", body)]
+
+
+class VgPlayer:
+    """A strategy of the IPD rows with its own memory: what the opponent has played so far, and its own moves."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.seen = []
+        self.mine = []
+
+    def move(self, last):
+        if last is not None:
+            self.seen.append(last)
+        s = self.spec
+        if s == "tit_for_tat":
+            m = self.seen[-1] if last is not None else 0
+        elif s == "always_cooperate":
+            m = 0
+        elif s == "always_defect":
+            m = 1
+        elif s == "grim":
+            m = 1 if 1 in self.seen else 0
+        elif s == "pavlov":                       # win-stay, lose-shift: keep the move after a payoff of 3 or 5
+            if not self.mine:
+                m = 0
+            else:
+                won = (self.mine[-1], self.seen[-1]) in ((0, 0), (1, 0))
+                m = self.mine[-1] if won else 1 - self.mine[-1]
+        elif s.startswith("pattern:"):
+            pat = s.split(":", 1)[1]
+            m = "CD".index(pat[len(self.mine) % len(pat)])
+        else:
+            raise ValueError(s)
+        self.mine.append(m)
+        return m
+
+
+def vg_unit(node, names):
+    if node[0] == "str":
+        name = v_read_str(node)
+    elif node[0] == "obj" and len(node[1]) == 1 and node[1][0][1][0] == "null":
+        name = v_read_str(node[1][0][0])
+    else:
+        raise VRefuse()
+    if name not in names:
+        raise VRefuse()
+    return name
+
+
+def vg_seq(node, n):
+    if node[0] != "arr" or len(node[1]) != n:
+        raise VRefuse()
+    return node[1]
+
+
+def vg_num(x):
+    return "null" if not math.isfinite(x) else v_json_f64(x)
+
+
+def game_theory_model(fn, ins):
+    names = vg_variants()
+    tok = lambda k: f"e:Strategy.{names[k]}"            # noqa: E731
+    if fn == "Strategy::to_json":
+        return [s_tok(json.dumps(ins[0].split(".", 1)[1]))]
+    if fn == "Strategy::from_json":
+        try:
+            return ["e:Strategy." + vg_unit(VDoc(tok_raw(ins[0])).document(), names)]
+        except VRefuse:
+            return ["E:Deserialize"]
+    if fn in ("PayoffMatrix::new", "NashEquilibrium::new"):
+        return list(ins)
+    if fn == "prisoners_dilemma":
+        return [f_tok(x) for x in vg_pd()]
+    if fn == "PayoffMatrix::to_json":
+        w = [tok_f(t) for t in ins]
+        cells = ["[" + vg_num(w[k]) + "," + vg_num(w[k + 1]) + "]" for k in range(0, 8, 2)]
+        return [s_tok('{"payoffs":[[' + cells[0] + "," + cells[1] + "],[" + cells[2] + "," + cells[3] + "]]}")]
+    if fn == "PayoffMatrix::from_json":
+        try:
+            fields = v_struct(VDoc(tok_raw(ins[0])).document(), ("payoffs",))
+            out = []
+            for row in vg_seq(fields["payoffs"], 2):
+                for cell in vg_seq(row, 2):
+                    out += [f_tok(v_f64_field(x)) for x in vg_seq(cell, 2)]
+            return out
+        except VRefuse:
+            return ["E:Deserialize"]
+    if fn == "NashEquilibrium::to_json":
+        p1, p2 = ins[0].split(".", 1)[1], ins[1].split(".", 1)[1]
+        return [s_tok('{"player1":' + json.dumps(p1) + ',"player2":' + json.dumps(p2) + ',"payoffs":[' +
+                      vg_num(tok_f(ins[2])) + "," + vg_num(tok_f(ins[3])) + "]}")]
+    if fn == "NashEquilibrium::from_json":
+        try:
+            fields = v_struct(VDoc(tok_raw(ins[0])).document(), ("player1", "player2", "payoffs"))
+            a = vg_unit(fields["player1"], names)
+            b = vg_unit(fields["player2"], names)
+            x, y = (v_f64_field(n) for n in vg_seq(fields["payoffs"], 2))
+            return ["e:Strategy." + a, "e:Strategy." + b, f_tok(x), f_tok(y)]
+        except VRefuse:
+            return ["E:Deserialize"]
+    if fn == "find_nash_equilibria":
+        w = [tok_f(t) for t in ins]
+        pay = {(i, j): (w[4 * i + 2 * j], w[4 * i + 2 * j + 1]) for i in (0, 1) for j in (0, 1)}
+        found = []
+        for cell in sorted(pay):
+            i, j = cell
+            best_row = pay[cell][0] >= pay[(1 - i, j)][0]
+            best_col = pay[cell][1] >= pay[(i, 1 - j)][1]
+            if best_row and best_col:
+                found += [tok(i), tok(j), f_tok(pay[cell][0]), f_tok(pay[cell][1])]
+        return [f"v:{len(found) // 4}"] + found
+    if fn == "iterated_prisoners_dilemma":
+        pd = vg_pd()
+        one_, two_ = VgPlayer(tok_s(ins[0])), VgPlayer(tok_s(ins[1]))
+        total = [0.0, 0.0]
+        moves = []
+        for _ in range(tok_i(ins[2])):
+            a = one_.move(two_.mine[-1] if two_.mine else None)
+            b = two_.move(one_.mine[-2] if len(one_.mine) > 1 else None)
+            total[0] = total[0] + pd[4 * a + 2 * b]
+            total[1] = total[1] + pd[4 * a + 2 * b + 1]
+            moves.append(f"i:{2 * a + b}")
+        return [f_tok(total[0]), f_tok(total[1]), f"v:{len(moves)}"] + moves
+    return None
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -1253,6 +1391,9 @@ def model(fn, ins, consts):
     oi_rows = opinion_inequality_model(fn, ins)
     if oi_rows is not None:
         return oi_rows
+    gt_rows = game_theory_model(fn, ins)
+    if gt_rows is not None:
+        return gt_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

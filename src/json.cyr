@@ -673,6 +673,20 @@ fn _sng_json_newtype_variant(v, names, n, out): i64 {
     return SNG_ERR_NONE;
 }
 
+# A tuple or fixed-size array (`(f64, f64)`, `[T; 2]`): an array of exactly n values, their nodes into slots[0, n).
+# serde reads both as a sequence of that length; fewer is "invalid length", more is serde_json's "trailing
+# characters", and an object refuses.
+#must_use
+fn _sng_json_fixed_array(v, n, slots): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR || bayan_json_v_arr_len(v) != n) { return SNG_ERR_DESERIALIZE; }
+    var i = 0;
+    while (i < n) {
+        store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+        i = i + 1;
+    }
+    return SNG_ERR_NONE;
+}
+
 # 1 for JSON's whitespace: space, tab, line feed, carriage return.
 #must_use
 #pure

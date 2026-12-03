@@ -144,6 +144,23 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - The Rust twins, measured at load 20 (the M2a twins ran 1.6–2.2× slow in the same runs; re-measured at M2's
     review): `deffuant_interaction` 88 ns (Rust 7.28), `echo_chamber_index_100` 2.23 µs (156 ns),
     `gini_coefficient_100` 4.73 µs (321 ns), `lorenz_curve_1000` 116 µs (14.9 µs).
+- M2b part 2, completing M2: `game_theory`.
+  - `src/game_theory.cyr` has `SngStrategy` (append-only values, `SNG_STRATEGY_NONE` for `None`), `SngPayoffMatrix`
+    (eight payoffs, row-major) with `new` and `prisoners_dilemma`, `SngNashEquilibrium` with `new`,
+    `find_nash_equilibria` (into the caller's array of up to `SNG_NASH_MAX`), the iterated prisoner's dilemma and
+    1.1.0's three strategies, plus serde JSON for all three types.
+  - A strategy is a function pointer and a context, `fn(opponent_last, ctx)`. The context defaults to 0, so the
+    built-in strategies are also plain functions. Negative rounds, a null strategy or a move that is no strategy are
+    refused ([ADR-005](docs/adr/005-port-api-divergences.md) rows 2, 3, 7 and 11, amended).
+  - The JSON layer gains serde's tuples and fixed arrays: exactly n values, never an object
+    ([ADR-007](docs/adr/007-serde-compatible-json.md) amended). The fuzz harness runs the three new readers.
+  - A golden `game_theory` module of 2,477 rows, agreed by both models, replays on four targets: class A for the
+    types, their JSON and the equilibria; class T for the iterated prisoner's dilemma, every round's moves compared,
+    with stateful test strategies (grim trigger, Pavlov, cycled patterns) checking what each player is given.
+  - game_theory.rs's 16 tests and the `test_prisoners_dilemma_nash` integration test are ported (132 of 425 in all).
+  - Every output is correctly rounded against its exact answer (the accuracy report now covers 45 functions).
+  - The Rust twin: `find_nash_equilibria` 72 ns (Rust 21.2) at load 18; a Cyrius-only IPD benchmark, 47 µs for 1,000
+    rounds of tit-for-tat against always-defect.
 
 ### Changed
 
@@ -151,6 +168,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M2b part 2: `find_nash_equilibria` reads the eight payoffs once and tests the four cells inline, in 1.1.0's order,
+  rather than reading four payoffs per cell through a helper: 254 ns to 70 ns (interleaved, pinned, three runs each
+  at load 18; every equilibrium row still bit-identical).
 - M2b part 1: the sort (`_sng_sort_i64`, under every f64 sort) first measures the run its input starts with, as
   Rust's does: an input already ascending is done in one pass, one strictly descending reversed. 100 sorted doubles
   went from 3.5 µs to 2.2 µs and 100 descending from 4.2 to 2.9 µs; 1,000 scrambled were unchanged within noise

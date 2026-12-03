@@ -37,4 +37,5 @@ modules = [
     "src/group.cyr",
     "src/opinion.cyr",
     "src/inequality.cyr",
+    "src/game_theory.cyr",
 ]

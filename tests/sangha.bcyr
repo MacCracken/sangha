@@ -30,6 +30,7 @@ include "src/influence.cyr"
 include "src/group.cyr"
 include "src/opinion.cyr"
 include "src/inequality.cyr"
+include "src/game_theory.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -590,6 +591,41 @@ fn bench_inequality_lorenz(): i64 {
     return 0;
 }
 
+# game_theory/find_nash_equilibria: find_nash_equilibria(&prisoners_dilemma()), 10^6 times, into one caller array.
+fn bench_game_nash(): i64 {
+    var pd: SngPayoffMatrix;
+    sng_prisoners_dilemma(&pd);
+    var eq[128];
+    var b = bench_new("game_theory/find_nash_equilibria");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000000) {
+        var t, v = sng_find_nash_equilibria(&pd, &eq, SNG_NASH_MAX);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000000);
+    bench_report(b);
+    _bn_sink = _bn_sink + load64(&eq);
+    return 0;
+}
+
+# game_theory/ipd_tft_vs_defect_1000 (Cyrius-only; 1.1.0 has no IPD benchmark): 1,000 rounds of tit-for-tat against
+# always-defect, two indirect calls a round, 10^3 times.
+fn bench_game_ipd(): i64 {
+    var b = bench_new("game_theory/ipd_tft_vs_defect_1000");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 1000) {
+        var c, x, y = sng_iterated_prisoners_dilemma(&sng_tit_for_tat, 0, &sng_always_defect, 0, 1000);
+        _bn_sink = _bn_sink + c + load64(&x) + load64(&y);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 1000);
+    bench_report(b);
+    return 0;
+}
+
 # Runs every benchmark.
 fn main(): i64 {
     alloc_init();
@@ -615,6 +651,8 @@ fn main(): i64 {
     bench_opinion_echo();
     bench_inequality_gini();
     bench_inequality_lorenz();
+    bench_game_nash();
+    bench_game_ipd();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

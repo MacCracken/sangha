@@ -6,7 +6,7 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 115 ported; 17 at M2b, 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 132 ported; 64 at M3, 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -15,7 +15,7 @@
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
 | `src/error.rs` | 11 | 11 | 0 | — |
-| `src/game_theory.rs` | 16 | 0 | 0 | 16 (M2b) |
+| `src/game_theory.rs` | 16 | 16 | 0 | — |
 | `src/group.rs` | 16 | 16 | 0 | — |
 | `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
@@ -24,8 +24,8 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 4 | 0 | 1 (M2b), 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **115** | **0** | |
+| `tests/integration.rs` | 14 | 5 | 0 | 2 (M3), 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **132** | **0** | |
 
 ## Where each is ported
 
@@ -42,6 +42,22 @@
 | `src/error.rs` `test_validate_non_negative` | `tests/error.tcyr` `test_validate_non_negative` |
 | `src/error.rs` `test_validate_positive` | `tests/error.tcyr` `test_validate_positive` |
 | `src/error.rs` `test_validate_unit` | `tests/error.tcyr` `test_validate_unit` |
+| `src/game_theory.rs` `test_coordination_game_two_equilibria` | `tests/game_theory.tcyr` `test_coordination_game_two_equilibria` |
+| `src/game_theory.rs` `test_iterated_pd_always_defect_dominates` | `tests/game_theory.tcyr` `test_iterated_pd_always_defect_dominates` |
+| `src/game_theory.rs` `test_iterated_pd_tft_vs_always_cooperate` | `tests/game_theory.tcyr` `test_iterated_pd_tft_vs_always_cooperate` |
+| `src/game_theory.rs` `test_iterated_pd_zero_rounds` | `tests/game_theory.tcyr` `test_iterated_pd_zero_rounds` |
+| `src/game_theory.rs` `test_matching_pennies_has_no_pure_equilibrium` | `tests/game_theory.tcyr` `test_matching_pennies_has_no_pure_equilibrium` |
+| `src/game_theory.rs` `test_nan_payoff_cell_is_not_an_equilibrium` | `tests/game_theory.tcyr` `test_nan_payoff_cell_is_not_an_equilibrium` |
+| `src/game_theory.rs` `test_nash_equilibrium_new` | `tests/game_theory.tcyr` `test_nash_equilibrium_new` |
+| `src/game_theory.rs` `test_nash_equilibrium_pd` | `tests/game_theory.tcyr` `test_nash_equilibrium_pd` |
+| `src/game_theory.rs` `test_nash_equilibrium_serde_roundtrip` | `tests/game_theory.tcyr` `test_nash_equilibrium_serde_roundtrip` |
+| `src/game_theory.rs` `test_payoff_matrix_new` | `tests/game_theory.tcyr` `test_payoff_matrix_new` |
+| `src/game_theory.rs` `test_payoff_matrix_serde_roundtrip` | `tests/game_theory.tcyr` `test_payoff_matrix_serde_roundtrip` |
+| `src/game_theory.rs` `test_prisoners_dilemma_payoffs` | `tests/game_theory.tcyr` `test_prisoners_dilemma_payoffs` |
+| `src/game_theory.rs` `test_strategy_serde_roundtrip` | `tests/game_theory.tcyr` `test_strategy_serde_roundtrip` |
+| `src/game_theory.rs` `test_tit_for_tat_copies` | `tests/game_theory.tcyr` `test_tit_for_tat_copies` |
+| `src/game_theory.rs` `test_tit_for_tat_first_move` | `tests/game_theory.tcyr` `test_tit_for_tat_first_move` |
+| `src/game_theory.rs` `test_tit_for_tat_vs_always_defect` | `tests/game_theory.tcyr` `test_tit_for_tat_vs_always_defect` |
 | `src/group.rs` `test_collective_intelligence` | `tests/group.tcyr` `test_collective_intelligence` |
 | `src/group.rs` `test_collective_intelligence_boundaries` | `tests/group.tcyr` `test_collective_intelligence_boundaries` |
 | `src/group.rs` `test_groupthink_high_risk` | `tests/group.tcyr` `test_groupthink_high_risk` |
@@ -145,4 +161,5 @@
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |
+| `tests/integration.rs` `test_prisoners_dilemma_nash` | `tests/game_theory.tcyr` `test_prisoners_dilemma_nash` |
 | `tests/integration.rs` `test_sir_r0_below_1_declines` | `tests/population.tcyr` `test_sir_declining_epidemic` |

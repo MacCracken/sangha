@@ -1038,3 +1038,69 @@ at that load. An A/B pinned and interleaved three times: 100 sorted doubles 3.5 
 - surface parity covers seven modules ported (`opinion` 7 of 7 items, `Opinion` mapped to its f64 functions;
   `inequality` 2 of 2);
 - the ledgers (115 of 425 Rust tests; 12 upstream rows, 12 notes), the fuzz harness and the probes pass.
+
+## 17. M2b part 2: game_theory, completing M2 (2026-12-02)
+
+**`src/game_theory.cyr`** has:
+- `SngStrategy` (Cooperate 0, Defect 1, append-only), with `SNG_STRATEGY_NONE` (−1) for `Option::None`;
+- `SngPayoffMatrix`: eight f64 fields in row-major order, `a<i><j>` for player 1 and `b<i><j>` for player 2. It comes
+  with `sng_payoff_matrix_new` and `sng_prisoners_dilemma`, from the generated constants;
+- `SngNashEquilibrium` (two players, `payoff1`, `payoff2`), with `sng_nash_equilibrium_new`;
+- `sng_find_nash_equilibria`, into the caller's array of up to `SNG_NASH_MAX`;
+- the iterated prisoner's dilemma, with 1.1.0's three strategies;
+- serde JSON for all three types.
+
+**Strategies** are `fn(opponent_last, ctx): move`, probe 6's design with the arguments swapped so the context can
+default to 0. The built-in three then work both as 1.1.0's plain functions and through a pointer. The game calls
+strategy1, then strategy2, each with the other's last move (`SNG_STRATEGY_NONE` first), as 1.1.0 does. It refuses
+what Rust's types rule out: negative rounds, a null strategy, a move that is no strategy (ADR-005 rows 2, 3, 7 and
+11, amended).
+
+**JSON:** serde's tuples and fixed arrays take an array of exactly their length, never an object (ADR-007 amended).
+The fuzz harness now runs the three new readers on every mutated document and round-trips what they accept.
+
+**Golden rows**, both models in agreement on all 50,298 rows:
+
+| Function | Class | Rows |
+|---|---|---:|
+| `Strategy::to_json` / `::from_json` | A | 2 / 20 |
+| `PayoffMatrix::new` / `::to_json` | A | 608 / 608 |
+| `prisoners_dilemma` | A | 1 |
+| `PayoffMatrix::from_json` | A | 52 |
+| `find_nash_equilibria` | A | 608 |
+| `NashEquilibrium::new` / `::to_json` / `::from_json` | A | 26 / 26 / 37 |
+| `iterated_prisoners_dilemma` | T (every round's moves) | 489 |
+
+The IPD rows pair 1.1.0's three strategies with stateful test strategies: grim trigger, Pavlov, and cycled patterns
+of C and D. Every round's moves, `2·move1 + move2`, are compared with both models. That checks what each strategy is
+given, not only the scores. The two models write Pavlov independently:
+- gen.py: "cooperate when both moves matched";
+- validate.py: win-stay, lose-shift on the payoffs.
+
+The parity harness wraps each strategy in one that logs its moves. The replay is identical on x86_64 ELF, `--bounds`,
+PE and aarch64: 50,292 ok and 6 accepted (rows 5 and 14).
+
+**The accuracy report** covers 45 functions: 103,941 float outputs, 80,088 of them correctly rounded. Every
+`game_theory` output is correctly rounded. The payoffs are copied, the documents read correctly rounded, and the IPD
+scores are sums of small integers, which exact.py replays a third time against the documented payoff table.
+
+**Tests:** `tests/game_theory.tcyr` (70 assertions) carries game_theory.rs's 16 tests and `test_prisoners_dilemma_nash`
+from `tests/integration.rs`. The port's own tests cover:
+- stateful strategies behind their contexts, and the history each is given (None first);
+- 10⁶ rounds;
+- the refusals;
+- the equilibria's buffer: four ties for three slots write nothing;
+- the JSON forms, NaN as `null`, and the refusals.
+
+All 109 unit tests of M2's six modules are ported, with their 5 integration tests: 132 of 425 Rust tests.
+
+**The Rust twin** at load 18 (pinned, the lowest of three runs): `find_nash_equilibria` 72 ns, against Rust's 21.2 ns
+(3.4×). Its first form read four payoffs a cell through a word-reader helper and took 254 ns. Reading the eight once
+and testing the cells inline, in 1.1.0's order, takes 70 ns (interleaved A/B, three runs). The Cyrius-only IPD
+benchmark plays 1,000 rounds of tit-for-tat against always-defect in 47 µs.
+
+**Gates:** all steps exit 0 in 387 s, at a load falling from 17 to 9, with no probe retry needed:
+- the fourteen test files pass on four targets with identical output;
+- coverage is 45 of 45 public functions;
+- surface parity covers eight modules ported (`game_theory` 19 of 19 items);
+- the ledgers (132 of 425 Rust tests; 12 upstream rows, 12 notes), the fuzz harness and the probes pass.

@@ -417,6 +417,68 @@ def d_lorenz(xs):
     return out
 
 
+# ── game_theory (M2b part 2): the definitions in 1.1.0's documentation, exactly ──
+
+# The prisoner's dilemma as `prisoners_dilemma`'s documentation tabulates it: (row, column) -> (player 1, player 2).
+PD_TABLE = {(0, 0): (3, 3), (0, 1): (0, 5), (1, 0): (5, 0), (1, 1): (1, 1)}
+
+
+def d_json_tree(text):
+    """A JSON document with every number as the decimal it spells (exactly), objects as dicts."""
+    import json as pyjson
+    return pyjson.loads(text, parse_float=decimal.Decimal, parse_int=decimal.Decimal,
+                        object_pairs_hook=lambda pairs: dict(pairs))
+
+
+def d_payoffs_from_json(text):
+    v = d_json_tree(text)
+    rows = v["payoffs"] if isinstance(v, dict) else v[0]
+    return [Fraction(x) for row in rows for cell in row for x in cell]
+
+
+def d_nash_from_json(text):
+    v = d_json_tree(text)
+    pay = v["payoffs"] if isinstance(v, dict) else v[2]
+    return [Fraction(x) for x in pay]
+
+
+def d_nash(w):
+    """The pure equilibria's payoffs: cell (i, j) where neither player gains by switching alone (a NaN never does)."""
+    out = []
+    for i in (0, 1):
+        for j in (0, 1):
+            a, b = w[4 * i + 2 * j], w[4 * i + 2 * j + 1]
+            if a >= w[4 * (1 - i) + 2 * j] and b >= w[4 * i + 2 * (1 - j) + 1]:
+                out += [ext(a), ext(b)]
+    return out
+
+
+def d_ipd(spec1, spec2, rounds):
+    """The two totals of `rounds` rounds of the documented prisoner's dilemma, each strategy seeing the other's
+    history."""
+    def move(spec, own, other):
+        if spec == "tit_for_tat":
+            return other[-1] if other else 0
+        if spec == "always_cooperate":
+            return 0
+        if spec == "always_defect":
+            return 1
+        if spec == "grim":
+            return 1 if 1 in other else 0
+        if spec == "pavlov":
+            return 0 if not own or own[-1] == other[-1] else 1
+        pattern = spec.split(":", 1)[1]
+        return 0 if pattern[len(own) % len(pattern)] == "C" else 1
+    h1, h2, t1, t2 = [], [], 0, 0
+    for _ in range(rounds):
+        a, b = move(spec1, h1, h2), move(spec2, h2, h1)
+        h1.append(a)
+        h2.append(b)
+        t1 += PD_TABLE[(a, b)][0]
+        t2 += PD_TABLE[(a, b)][1]
+    return [Fraction(t1), Fraction(t2)]
+
+
 def models(root):
     """{fn: (definition, callable(inputs) -> [exact value per float output])}."""
     mult, inc = lcg_constants(root)
@@ -459,6 +521,14 @@ def models(root):
         "echo_chamber_index": ("min(4·variance, 1), exact", lambda a: d_echo(a[0])),
         "gini_coefficient": ("2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n, at least 0, exact", lambda a: d_gini(a[0])),
         "lorenz_curve": ("(i/n, share of the i smallest), exact", lambda a: d_lorenz(a[0])),
+        "PayoffMatrix::new": ("the payoffs given", lambda a: [ext(x) for x in a]),
+        "prisoners_dilemma": ("the documented table", lambda a: [Fraction(x) for c in sorted(PD_TABLE)
+                                                                  for x in PD_TABLE[c]]),
+        "PayoffMatrix::from_json": ("the decimals the document spells", lambda a: d_payoffs_from_json(a[0])),
+        "NashEquilibrium::new": ("the payoffs given", lambda a: [ext(a[2]), ext(a[3])]),
+        "NashEquilibrium::from_json": ("the decimals the document spells", lambda a: d_nash_from_json(a[0])),
+        "find_nash_equilibria": ("each pure equilibrium's payoffs", lambda a: d_nash(a)),
+        "iterated_prisoners_dilemma": ("Σ the documented payoffs, exact", lambda a: d_ipd(a[0], a[1], a[2])),
         "slice::sort_unstable_by(f64::total_cmp)": ("the inputs in total order",
                                                      lambda a: [ext(x) for x in total_order(a[0])]),
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",

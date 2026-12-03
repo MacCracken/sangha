@@ -118,3 +118,26 @@ length 0 is the empty slice. Neither can happen in Rust, so no golden row has on
 `tests/inequality.tcyr` check both. A `Vec` result whose length is known goes to the caller's buffer (row 3):
 `lorenz_curve` writes n + 1 points, flat as x0, y0, x1, y1, …, into `out` of `cap` points and refuses with
 `SNG_ERR_BUFFER_TOO_SMALL` when `cap` < n + 1, after the incomes are validated, as 1.1.0 allocates after validating.
+
+**Amended 2026-12-02 (M2b part 2): rows 2, 3, 7 and 11 in `game_theory`.**
+- **Row 7, the strategies.** A strategy is `fn(opponent_last, ctx): move`, with `opponent_last` first, unlike probe 6's
+  order. Then the context can default to 0, and `sng_tit_for_tat`, `sng_always_cooperate` and `sng_always_defect`
+  can be called as 1.1.0's plain functions (`sng_tit_for_tat(SNG_STRATEGY_DEFECT)`) and passed by pointer to the
+  game. `sng_iterated_prisoners_dilemma(strategy1, ctx1, strategy2, ctx2, rounds)` returns `(code, score1, score2)`.
+  It refuses what Rust's types rule out, with `SNG_ERR_COMPUTATION_ERROR` and `(0.0, 0.0)`:
+  - a negative `rounds` (row 5's form 9);
+  - a null strategy;
+  - a move that is no strategy.
+  Each Rust call takes fresh closures, so a stateful strategy's context must be fresh for each game. The golden rows
+  check the wiring with stateful test strategies (grim trigger, Pavlov, cycled patterns) that both Python models and
+  the harness implement. Every round's moves are compared (class T).
+- **Row 2.** `SNG_STRATEGY_NONE` is −1, outside the append-only `SngStrategy` values.
+- **Row 3, the equilibria.** `sng_find_nash_equilibria(m, out, cap)` writes into the caller's array of
+  `SngNashEquilibrium` and returns Ok(count). `SNG_NASH_MAX` (4) always suffices. More equilibria than `cap` is
+  `SNG_ERR_BUFFER_TOO_SMALL`, with nothing written.
+- **Row 11, the fields.** `PayoffMatrix.payoffs[i][j]` is `a<i><j>` (player 1's payoff) and `b<i><j>` (player 2's),
+  row-major: `a00, b00, a01, b01, a10, b10, a11, b11`. `NashEquilibrium.payoffs` is `payoff1` and `payoff2`.
+  `sng_payoff_matrix_new` and `sng_prisoners_dilemma` can fail only for a null `out`, as `sng_sir_state_new` can, so
+  they aren't `#must_use`. `sng_nash_equilibrium_new` also refuses a player that is no strategy, which Rust's type
+  rules out.
+

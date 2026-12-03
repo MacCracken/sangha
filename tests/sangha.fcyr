@@ -1,6 +1,6 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
-# reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader and `sng_opinion_from_json`
-# (M2b part 1), on documents mutated from
+# reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
+# part 1) and game_theory's three readers (M2b part 2), on documents mutated from
 # valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
 # the text truncated; two documents spliced; deep nesting).
 #
@@ -22,13 +22,14 @@ include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/opinion.cyr"
+include "src/game_theory.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[16];
+var fz_seeds: i64[24];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -203,6 +204,65 @@ fn fz_opinion(p, n, ef, w) {
     return 0;
 }
 
+# 1 when the builders hold the same bytes.
+fn fz_same_text(): i64 {
+    if (load64(fz_sb + 8) != load64(fz_sb2 + 8)) { return 0; }
+    return memeq(load64(fz_sb), load64(fz_sb2), load64(fz_sb + 8));
+}
+
+# game_theory's readers on one document (M2b part 2): Strategy, PayoffMatrix and NashEquilibrium. A refusal of an
+# allowed kind, or a value whose document, read back and written again, is the same bytes.
+fn fz_game(p, n) {
+    var st = 0;
+    var e1 = sng_strategy_from_json(p, n, &st);
+    var pm: SngPayoffMatrix;
+    var e2 = sng_payoff_matrix_from_json(p, n, &pm);
+    var ne: SngNashEquilibrium;
+    var e3 = sng_nash_equilibrium_from_json(p, n, &ne);
+    fz_fold(e1 * 64 + e2 * 8 + e3);
+    var k = 0;
+    while (k < 3) {
+        var e = e1;
+        if (k == 1) { e = e2; }
+        if (k == 2) { e = e3; }
+        if (e != SNG_ERR_NONE && e != SNG_ERR_DESERIALIZE && e != SNG_ERR_OUT_OF_MEMORY) { fz_bad("game code", p, n); }
+        k = k + 1;
+    }
+    store64(fz_sb + 8, 0);
+    store64(fz_sb2 + 8, 0);
+    if (e1 == SNG_ERR_NONE) {
+        var st2 = 0 - 1;
+        var w1 = sng_strategy_to_json(st, fz_sb);
+        var r1 = sng_strategy_from_json(load64(fz_sb), load64(fz_sb + 8), &st2);
+        if (w1 != 0 || r1 != 0 || st2 != st) { fz_bad("strategy round trip", p, n); }
+    }
+    if (e2 == SNG_ERR_NONE) {
+        var pm2: SngPayoffMatrix;
+        store64(fz_sb + 8, 0);
+        var w2 = sng_payoff_matrix_to_json(&pm, fz_sb);
+        var r2 = sng_payoff_matrix_from_json(load64(fz_sb), load64(fz_sb + 8), &pm2);
+        var v2 = sng_payoff_matrix_to_json(&pm2, fz_sb2);
+        if (w2 != 0 || r2 != 0 || v2 != 0 || fz_same_text() != 1 || memeq(&pm, &pm2, 64) != 1) {
+            fz_bad("payoff matrix round trip", p, n);
+        }
+        fz_fold(load64(fz_sb + 8));
+    }
+    if (e3 == SNG_ERR_NONE) {
+        var ne2: SngNashEquilibrium;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w3 = sng_nash_equilibrium_to_json(&ne, fz_sb);
+        var r3 = sng_nash_equilibrium_from_json(load64(fz_sb), load64(fz_sb + 8), &ne2);
+        var v3 = sng_nash_equilibrium_to_json(&ne2, fz_sb2);
+        if (w3 != 0 || r3 != 0 || v3 != 0 || fz_same_text() != 1 || memeq(&ne, &ne2, 32) != 1) {
+            fz_bad("nash equilibrium round trip", p, n);
+        }
+        fz_fold(load64(fz_sb + 8));
+    }
+    if (e1 == SNG_ERR_NONE || e2 == SNG_ERR_NONE || e3 == SNG_ERR_NONE) { fz_accepted = fz_accepted + 1; }
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -258,6 +318,7 @@ fn fz_pass(seed, count) {
         var n = fz_mutate(s, strlen(s));
         fz_error(fz_doc, n);
         fz_numbers(fz_doc, n);
+        fz_game(fz_doc, n);
         if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
         fz_cases = fz_cases + 1;
         k = k + 1;
@@ -269,6 +330,7 @@ fn fz_pass(seed, count) {
 fn fuzz_main(data, len) {
     fz_error(data, len);
     fz_numbers(data, len);
+    fz_game(data, len);
     return 0;
 }
 
@@ -296,7 +358,10 @@ fn main() {
     fz_seeds[13] = "1.5 x";
     fz_seeds[14] = " 0.25e-0 ";
     fz_seeds[15] = "-0.0]";
-    fz_nseeds = 16;
+    fz_seeds[16] = "{\"payoffs\":[[[3.0,3.0],[0.0,5.0]],[[5.0,0.0],[1.0,1.0]]]}";
+    fz_seeds[17] = "{\"player1\":\"Defect\",\"player2\":{\"Cooperate\":null},\"payoffs\":[1.0,-0.0]}";
+    fz_seeds[18] = " [\"Cooperate\",\"Defect\",[0,5]] ";
+    fz_nseeds = 19;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

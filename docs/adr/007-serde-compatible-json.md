@@ -192,3 +192,15 @@ grammar as a transcription of `parse_number`, validate.py as a regex plus the by
 module's 220 read rows include ranges with malformed tails and malformed numbers with good ones. The other nine
 validating types are structs, whose extent the same rule needs when they arrive.
 
+## Amendment, 2026-12-02 (M2b part 2): tuples and fixed arrays
+
+`PayoffMatrix.payoffs` (`[[(f64, f64); 2]; 2]`) and `NashEquilibrium.payoffs` (`(f64, f64)`) bring serde's tuples and
+fixed arrays. serde reads both as a sequence of exactly their length. A shorter array is "invalid length", a longer
+one fails serde_json's `end_seq` ("trailing characters"), and an object is refused. Unlike a struct, which also
+accepts the map form, `_sng_json_fixed_array(v, n, slots)` takes only an array of exactly n values. The writers emit
+`[x,y]` (`_sng_json_w_pair`) and nest it. `Strategy` reads through the unit-variant reader, also as a struct field.
+gen.py models the arrays on Python's json module, validate.py on its own tagged tree. The `game_theory` corpus reads
+52 PayoffMatrix and 37 NashEquilibrium documents: rows of one and three cells, a triple for a pair, an object for an
+array, a null or out-of-range payoff, duplicate fields, the sequence forms and integers read as doubles. The fuzz
+harness now runs all three readers on every mutated document and round-trips what they accept.
+
