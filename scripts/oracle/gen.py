@@ -5560,8 +5560,120 @@ def render_all():
         "each\n" + "".join(f"{name}\n" for name in GENERATORS)
     files["src/constants.cyr"] = gen_constants_cyr()
     files["src/collective_data.cyr"] = gen_collective_data()
+    files["docs/examples/basic.expected"] = example_basic()
     return files, {name: len(mod) for name, mod in mods.items()}
 
+
+# ── the example (M7): rust-old/examples/basic.rs's output ──
+#
+# The program's calls on the models above, each value formatted as Rust's: `{:.p}` the double's exact value rounded
+# half to even at p decimals (Rust since 1.67, and Python's `f` format, round the same way); `{:?}` of an f64 its
+# shortest round-trip digits with ".0" on an integer; `{:?}` of an `Option<usize>` `Some(i)` or `None`; `{}` of a
+# bool `true` or `false`. Every line the model reproduces is pinned to the example's text.
+
+BASIC_TEXT = (
+    'let net = sangha::network::barabasi_albert_with_seed(100, 3, 42).unwrap();',
+    'println!("BA network (100 nodes): density={d:.3}, avg path={avg_path:.2}");',
+    'let ws = sangha::network::watts_strogatz(100, 4, 0.1).unwrap();',
+    'println!("WS network: clustering={cc:.3}");',
+    'println!("\\nPrisoner\'s dilemma Nash equilibria: {}", eq.len());',
+    'sangha::game_theory::tit_for_tat, sangha::game_theory::always_defect, 100,',
+    'println!("TFT vs Always-Defect (100 rounds): {s1:.0} vs {s2:.0}");',
+    'let pgg = sangha::coordination::PublicGoodsGame::new(10, 2.0, 10.0).unwrap();',
+    '"\\nPublic goods: Nash contribution={:.1}, optimal={:.1}", nash[0], opt[0]',
+    'let commons = sangha::coordination::TragedyOfCommons::new(10, 1000.0, 5.0).unwrap();',
+    '"Commons: Nash extraction={:.1}/player, optimal={:.1}/player", nash_e[0], opt_e[0]',
+    'let coop = sangha::coordination::folk_theorem_threshold(5.0, 3.0, 1.0, 0.9).unwrap();',
+    'println!("Folk theorem (delta=0.9): cooperation sustainable = {coop}");',
+    'values[0b011] = 1.0; values[0b101] = 1.0; values[0b110] = 1.0; values[0b111] = 1.0;',
+    'println!("\\nShapley values (3-player majority): {:?}", sv.values);',
+    'sangha::collective::RankedBallot::new(vec![0, 1, 2]), sangha::collective::RankedBallot::new(vec![1, 0, 2]), '
+    'sangha::collective::RankedBallot::new(vec![0, 2, 1]),',
+    '"\\nBorda count winner: {:?}, scores: {:?}", borda.winner, borda.scores',
+    'let prob = sangha::collective::jury_theorem(0.6, 101).unwrap();',
+    'println!("Jury theorem (p=0.6, n=101): P(correct)={prob:.4}");',
+    'trust_net.add_trust(0, 1, 0.9).unwrap(); trust_net.add_trust(1, 2, 0.8).unwrap(); trust_net.add_trust(2, 3, '
+    '0.7).unwrap(); let indirect = sangha::trust::trust_propagation(&trust_net, 0, 3, 5, 0.9).unwrap(); '
+    'println!("\\nTrust 0->3 via chain: {indirect:.4}");',
+    'let decayed = sangha::trust::trust_decay(0.9, 30.0, 0.05).unwrap(); println!("Trust after 30 time steps '
+    '(decay=0.05): {decayed:.4}");',
+    'let post_betrayal = sangha::trust::betrayal_impact(0.9, 0.7).unwrap(); println!("Trust after betrayal '
+    '(severity=0.7): {post_betrayal:.4}");',
+    'sangha::contagion::EmotionalState::new(0.9, 1.0).unwrap(), sangha::contagion::EmotionalState::new(0.1, '
+    '1.0).unwrap(),',
+    'let adj = vec![vec![(1, 1.0)], vec![(0, 1.0)]]; let config = sangha::contagion::HatfieldConfig::new(0.5, '
+    '0.2).unwrap(); let after = sangha::contagion::hatfield_contagion_step(&states, &adj, &config, 0.1).unwrap();',
+    '"\\nHatfield step: [{:.3}, {:.3}] -> [{:.3}, {:.3}]", states[0].valence, states[1].valence, after[0].valence, '
+    'after[1].valence',
+    'let r0 = sangha::population::r_naught(0.5, 0.2).unwrap(); let h = '
+    'sangha::population::herd_immunity_threshold(r0).unwrap(); println!("\\nR0={r0:.1}, herd immunity '
+    'threshold={:.1}%", h * 100.0);',
+    'let incomes = vec![20.0, 30.0, 50.0, 100.0, 200.0]; let g = '
+    'sangha::inequality::gini_coefficient(&incomes).unwrap(); println!("\\nGini coefficient: {g:.3}");',
+)
+
+
+def rust_debug_f64(x):
+    """`{:?}` of an f64 in this example's range (10⁻⁴ ≤ |x| < 10¹⁶, or 0): the shortest round-trip digits, ".0" on an
+    integer."""
+    if x != 0.0 and not 1e-4 <= abs(x) < 1e16:
+        raise SystemExit(f"gen: the example's {x!r} is outside the modelled Debug range")
+    text = repr(x)
+    return text if any(c in text for c in ".e") else text + ".0"
+
+
+def example_basic():
+    text = (rustsrc.ROOT / "rust-old/examples/basic.rs").read_text()
+    squashed = "".join(text.split())
+    for line in BASIC_TEXT:
+        if "".join(line.split()) not in squashed:
+            raise SystemExit(f"gen: examples/basic.rs no longer holds the modelled line {line!r}")
+    t = error_templates()
+    ba = gen_ba(t, 100, 3, 42)
+    d, avg_path = net_density(ba), net_average_path_length(t, ba)
+    cc = net_average_clustering(t, gen_ws(t, 100, 4, 0.1, 42))
+    eq = gt_nash(gt_cells(prisoners_dilemma()))
+    s1, s2, _ = gt_ipd("tit_for_tat", "always_defect", 100)
+    nash, opt = coord_free_rider(t, 10, 2.0, 10.0), coord_optimum(t, 10, 2.0, 10.0)
+    nash_e, opt_e = toc_fill(t, 10, 1000.0, 5.0, True), toc_fill(t, 10, 1000.0, 5.0, False)
+    coop = folk(t, 5.0, 3.0, 1.0, 0.9)
+    values = [0.0] * 8
+    for mask in (0b011, 0b101, 0b110, 0b111):
+        values[mask] = 1.0
+    sv = coal_shapley(3, values)
+    winner, scores = col_borda(t, [[0, 1, 2], [1, 0, 2], [0, 2, 1]], 3)
+    prob = col_jury(t, 0.6, 101)
+    trust_net = net_new(4)
+    for a, b, w in ((0, 1, 0.9), (1, 2, 0.8), (2, 3, 0.7)):
+        tr_add(t, trust_net, a, b, w)
+    indirect = tr_propagation(t, trust_net, 0, 3, 5, 0.9)
+    decayed = tr_decay(t, 0.9, 30.0, 0.05)
+    post_betrayal = tr_betrayal(t, 0.9, 0.7)
+    states = [(0.9, 1.0), (0.1, 1.0)]
+    after = ct_hatfield(t, states, [[(1, 1.0)], [(0, 1.0)]], (0.5, 0.2), 0.1)
+    r0 = pop_r_naught(t, 0.5, 0.2)
+    h = pop_herd(t, r0)
+    g_ = ineq_gini(t, [20.0, 30.0, 50.0, 100.0, 200.0])
+
+    def debug_list(xs):
+        return "[" + ", ".join(rust_debug_f64(x) for x in xs) + "]"
+    out = [f"BA network (100 nodes): density={d:.3f}, avg path={avg_path:.2f}",
+           f"WS network: clustering={cc:.3f}",
+           "", f"Prisoner's dilemma Nash equilibria: {len(eq)}",
+           f"TFT vs Always-Defect (100 rounds): {s1:.0f} vs {s2:.0f}",
+           "", f"Public goods: Nash contribution={nash[0]:.1f}, optimal={opt[0]:.1f}",
+           f"Commons: Nash extraction={nash_e[0]:.1f}/player, optimal={opt_e[0]:.1f}/player",
+           f"Folk theorem (delta=0.9): cooperation sustainable = {'true' if coop else 'false'}",
+           "", f"Shapley values (3-player majority): {debug_list(sv)}",
+           "", f"Borda count winner: {'None' if winner is None else f'Some({winner})'}, scores: {debug_list(scores)}",
+           f"Jury theorem (p=0.6, n=101): P(correct)={prob:.4f}",
+           "", f"Trust 0->3 via chain: {indirect:.4f}",
+           f"Trust after 30 time steps (decay=0.05): {decayed:.4f}",
+           f"Trust after betrayal (severity=0.7): {post_betrayal:.4f}",
+           "", f"Hatfield step: [{states[0][0]:.3f}, {states[1][0]:.3f}] -> [{after[0][0]:.3f}, {after[1][0]:.3f}]",
+           "", f"R0={r0:.1f}, herd immunity threshold={h * 100.0:.1f}%",
+           "", f"Gini coefficient: {g_:.3f}"]
+    return "\n".join(out) + "\n"
 
 JURY_TABLE = 1025       # log-factorials 0 … 1024: every jury of up to 1,024 reads them (M4's review)
 

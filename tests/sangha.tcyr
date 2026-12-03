@@ -1,12 +1,37 @@
-# sangha test suite
-# Stdlib auto-included via cyrius.cyml
+# sangha.tcyr — the crate's own test: rust-old/src/lib.rs's doc test (M7), through the [lib] bundle as a consumer
+# would use it, so it also checks that dist/sangha.cyr builds and answers on every target the suite runs on.
 
-# Smoke test of the scaffold; the module suites and the parity harness replace it from M0 step 7.
+include "dist/sangha.cyr"
+
+# rust src/lib.rs: doc test
+fn test_crate_doc_example() {
+    test_group("crate_doc_example");
+    # Herd immunity threshold for R0 = 3: about 66.7 %.
+    var th, vh = sng_herd_immunity_threshold(3.0);
+    var h: f64 = vh;
+    var two_thirds: f64 = 2.0 / 3.0;
+    var dh: f64 = h - two_thirds;
+    var adh: f64 = f64_abs(dh);
+    assert(is_ok(th) == 1 && adh < 0.0000000001, "herd immunity at R0 = 3");
+    # The Gini coefficient of an equal distribution: perfect equality.
+    var incomes[24];
+    var hundred: f64 = 100.0;
+    var k = 0;
+    while (k < 3) {
+        store64(&incomes + k * 8, load64(&hundred));
+        k = k + 1;
+    }
+    var tg, vg = sng_gini_coefficient(&incomes, 3);
+    var gv: f64 = vg;
+    var ag: f64 = f64_abs(gv);
+    assert(is_ok(tg) == 1 && ag < 0.0000000001, "Gini of [100, 100, 100]");
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
-    test_group("smoke");
-    assert(1, "true is true");
-    assert_eq(1 + 1, 2, "math works");
+    test_crate_doc_example();
     return assert_summary();
 }
 

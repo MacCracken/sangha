@@ -2551,3 +2551,47 @@ That step was then run alone as the gates run it (`WINEDEBUG=-all cyrius test --
 - surface parity, the ledgers (425 of 425 Rust tests), the audit, the fuzz harness and the probes pass.
 
 This is the wine flake already open with the maintainer. The gates are unchanged.
+
+## 37. M7 part 1: the doc test and the example (2026-12-03)
+
+M7 is split in three:
+- part 1, the doc test and the example;
+- part 2, the user documentation (the migration guide for bhava, README, getting-started);
+- part 3, the release (`VERSION` 2.0.0, the CHANGELOG's 2.0.0 section, the release gates).
+
+**The doc test.** `src/lib.rs`'s example asserts the herd immunity threshold at R₀ = 3 is 2/3 and the Gini
+coefficient of three equal incomes is 0. It is now `tests/sangha.tcyr`, which replaces the scaffold's smoke test. It
+includes `dist/sangha.cyr`, the [lib] bundle, as a consumer would. So the suite also checks, on all four targets, that
+the bundle builds and answers.
+
+The rust-test ledger now counts doc tests: a Rust code fence in a `//!` or `///` comment, `text` and `ignore` fences
+aside (contagion.rs's two formula blocks are `text`). 1.1.0 has one, so the ledger stands at 426 of 426: 411 unit, 14
+integration, 1 doc.
+
+**The example.** `docs/examples/basic.cyr` is `examples/basic.rs` in Cyrius, section by section, through the bundle:
+- a Barabási-Albert network's density and mean path length, a Watts-Strogatz network's clustering;
+- the prisoner's dilemma's equilibria, tit-for-tat against always-defect;
+- the public goods game, the commons, the folk theorem;
+- the majority game's Shapley values;
+- a Borda count and the jury theorem;
+- trust along a chain, its decay, a betrayal;
+- a Hatfield step;
+- R₀ and herd immunity;
+- a Gini coefficient.
+
+Rust's formatting is reproduced exactly, after rasayan's example:
+- `{:.p}` rounds the double's exact value half to even at p decimals, comparing on fmtf's bignum;
+- `{:?}` of an f64 is its shortest round-trip digits with ".0" on an integer;
+- an `Option<usize>` prints as `Some(i)`, a bool as `true` or `false`.
+
+gen.py's `example_basic` pins each line it models to `basic.rs`'s text and makes the same calls on its own models.
+It writes `docs/examples/basic.expected`, which `gen.py --check` keeps current. The gates build and run the example and
+compare its output byte for byte. The first run differed in one place: `{:?}` of 5.0 printed `5`, because the
+example's test for a point misread the stdlib's `memchr`. A plain scan fixed it.
+
+**Gates:** all steps exit 0 in 428 s, at load 4–6, on the first run, with no SKIP left:
+- the example builds, runs and matches `basic.expected` byte for byte;
+- the twenty test files pass on four targets, with one parity summary line on all four (61,346 ok, 25 accepted);
+- coverage is 191 of 191 public functions;
+- surface parity, the ledgers (426 of 426 Rust tests), the audit, the fuzz harness under `--poison --bounds` and the
+  probes pass.

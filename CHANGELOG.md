@@ -519,6 +519,17 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     soak.
   - The last Rust twin, `contagion_threshold_ws_200`, takes 659 µs (Rust 96.4 µs) at load 4: 101 steps over 1,200
     entries.
+- M7 part 1, the doc test and the example.
+  - `tests/sangha.tcyr` replaces the scaffold's smoke test with `src/lib.rs`'s doc test: the herd immunity threshold
+    at R₀ = 3 and the Gini coefficient of an equal distribution. It goes through the [lib] bundle,
+    `dist/sangha.cyr`, as a consumer would. The rust-test ledger counts doc tests, so all 426 of 1.1.0's tests are
+    ported.
+  - `docs/examples/basic.cyr` is `examples/basic.rs` in Cyrius, section by section, through the bundle. It covers
+    networks, game theory, coordination, coalitions, collective choice, trust, contagion, population and inequality.
+    Rust's `{:.p}` is printed exactly (half to even on the double's exact value, on fmtf's bignum) and `{:?}` of an
+    f64 with its ".0".
+  - gen.py writes `docs/examples/basic.expected` from the same calls on its models, each modelled line pinned to
+    `basic.rs`'s text. The gates build and run the example and compare its output byte for byte.
 
 ### Changed
 

@@ -4,9 +4,10 @@
 > of the frozen Rust spec (`rust-old/`, sangha 1.1.0) ports to a Cyrius test whose doc comment names it
 > (`# rust <file>: <test>`), at its module's milestone. Nothing is deferred: a test not ported yet is one whose
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
-> besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
+> besides. The doc test (`src/lib.rs`) counts here; the example (`examples/basic.rs`) is
+> `docs/examples/basic.cyr`, its output gated against `basic.expected`.
 
-**425 Rust tests:** 425 ported; none left.
+**426 Rust tests:** 426 ported; none left.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
@@ -19,13 +20,14 @@
 | `src/group.rs` | 16 | 16 | 0 | — |
 | `src/inequality.rs` | 18 | 18 | 0 | — |
 | `src/influence.rs` | 15 | 15 | 0 | — |
+| `src/lib.rs` | 1 | 1 | 0 | — |
 | `src/math.rs` | 7 | 7 | 0 | — |
 | `src/network.rs` | 62 | 62 | 0 | — |
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 39 | 0 | — |
 | `tests/integration.rs` | 14 | 14 | 0 | — |
-| **Total** | **425** | **425** | **0** | |
+| **Total** | **426** | **426** | **0** | |
 
 ## Where each is ported
 
@@ -290,6 +292,7 @@
 | `src/influence.rs` `test_social_proof_full_adoption` | `tests/influence.tcyr` `test_social_proof_full_adoption` |
 | `src/influence.rs` `test_social_proof_weight` | `tests/influence.tcyr` `test_social_proof_weight` |
 | `src/influence.rs` `test_social_proof_zero_pop` | `tests/influence.tcyr` `test_social_proof_zero_pop` |
+| `src/lib.rs` `doc test` | `tests/sangha.tcyr` `test_crate_doc_example` |
 | `src/math.rs` `clamp01_sanitizes` | `tests/math.tcyr` `test_clamp01_sanitizes` |
 | `src/math.rs` `lcg_is_deterministic_and_in_range` | `tests/math.tcyr` `test_lcg_is_deterministic_and_in_range` |
 | `src/math.rs` `lcg_uniform_spans_unit_interval` | `tests/math.tcyr` `test_lcg_uniform_spans_unit_interval` |

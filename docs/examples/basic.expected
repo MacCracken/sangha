@@ -1,0 +1,24 @@
+BA network (100 nodes): density=0.059, avg path=2.60
+WS network: clustering=0.355
+
+Prisoner's dilemma Nash equilibria: 1
+TFT vs Always-Defect (100 rounds): 99 vs 104
+
+Public goods: Nash contribution=0.0, optimal=10.0
+Commons: Nash extraction=90.5/player, optimal=49.8/player
+Folk theorem (delta=0.9): cooperation sustainable = true
+
+Shapley values (3-player majority): [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
+
+Borda count winner: Some(0), scores: [5.0, 3.0, 1.0]
+Jury theorem (p=0.6, n=101): P(correct)=0.9791
+
+Trust 0->3 via chain: 0.3674
+Trust after 30 time steps (decay=0.05): 0.2008
+Trust after betrayal (severity=0.7): 0.2700
+
+Hatfield step: [0.900, 0.100] -> [0.844, 0.156]
+
+R0=2.5, herd immunity threshold=60.0%
+
+Gini coefficient: 0.430

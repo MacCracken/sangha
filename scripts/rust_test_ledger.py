@@ -13,8 +13,10 @@ Rust tests it carries in its doc comment, one or more lines of
 A test is due when its module's milestone has come (PORTED); a test of rust-old/tests/ when every module it calls is
 PORTED (a `sangha::module::` or `module::` path in its body). The addition: WAITING names the tests of a PORTED module
 that land in a later part of its milestone, with that part, so they are counted as such rather than as due. A due
-test with no port is an error, as is a marker naming no Rust test, or a WAITING entry naming none. The doc test
-(src/lib.rs) and the example (examples/basic.rs), outside this ledger, port at M7.
+test with no port is an error, as is a marker naming no Rust test, or a WAITING entry naming none. A doc test (a Rust
+code fence in a `//!` or `///` comment, `text` and `ignore` fences aside) counts as its file's test `doc test`
+(`doc test 2`, … after the first): src/lib.rs's is due at M7. The example (examples/basic.rs) is outside this
+ledger: docs/examples/basic.cyr, its output gated against basic.expected.
 """
 import re
 import sys
@@ -26,13 +28,13 @@ out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network", "collective", "coordination", "coalition", "trust", "contagion"]
+          "network", "collective", "coordination", "coalition", "trust", "contagion", "lib"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",
     "opinion": "M2b", "inequality": "M2b", "game_theory": "M2b",
     "network": "M3", "collective": "M4a", "coordination": "M4b", "coalition": "M5a", "trust": "M5b",
-    "contagion": "M6",
+    "contagion": "M6", "lib": "M7",
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {}
@@ -50,6 +52,21 @@ def rust_tests(rel):
             depth += {"{": 1, "}": -1}.get(src[i], 0)
             i += 1
         out.append((m.group(1), src[m.end():i]))
+    docs, body, fence = [], None, re.compile(r"^\s*//[!/]\s?```(.*)$")
+    for line in src.split("\n"):
+        f = fence.match(line)
+        if f and body is None:
+            info = f.group(1).strip()
+            body = [] if info in ("", "rust") or info.startswith("rust,") and "ignore" not in info else False
+        elif f:
+            if body is not False:
+                docs.append("\n".join(body))
+            body = None
+        elif body:
+            body.append(line)
+        elif body == []:
+            body.append(line)
+    out += [("doc test" if k == 0 else f"doc test {k + 1}", b) for k, b in enumerate(docs)]
     return out
 
 
@@ -122,7 +139,8 @@ md = [
     "> of the frozen Rust spec (`rust-old/`, sangha 1.1.0) ports to a Cyrius test whose doc comment names it",
     "> (`# rust <file>: <test>`), at its module's milestone. Nothing is deferred: a test not ported yet is one whose",
     "> milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid",
-    "> besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.",
+    "> besides. The doc test (`src/lib.rs`) counts here; the example (`examples/basic.rs`) is",
+    "> `docs/examples/basic.cyr`, its output gated against `basic.expected`.",
     "",
     f"**{total} Rust tests:** {n_ported} ported; "
     + (", ".join(f"{k} at {ms}" for ms, k in sorted(later.items())) or "none left") + ".",

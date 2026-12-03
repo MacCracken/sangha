@@ -52,6 +52,9 @@ gen.py also writes **`src/constants.cyr`** (port plan §4 step 6): every constan
 f64s as positional decimals. And (M4's milestone-end review) **`src/collective_data.cyr`**: `jury_theorem`'s running
 log-factorials 0 … 1024, Σ ln i from +0 in 1.1.0's order with MPFR's correctly rounded ln, as hex words; validate.py
 recomputes every word through its own binding.
+And (M7) **`docs/examples/basic.expected`**: `examples/basic.rs`'s output, the same calls on gen.py's models, each
+value in Rust's format (`{:.p}` half to even on the exact value, `{:?}` with its ".0"), every modelled line of the
+example pinned to its text; the gates run `docs/examples/basic.cyr` and compare its output byte for byte.
 
 ## Format 1
 

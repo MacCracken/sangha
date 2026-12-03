@@ -72,7 +72,8 @@ all"); ADR-004 records them.
 | M6 part 2 — contagion: the epidemic threshold | ✅ `sng_contagion_threshold`: 1.1.0's power iteration transcribed (each row's Σ and Σw² from −0, the 10⁻¹⁰ change test, the shifted retry for a periodic matrix, its refusals' order and kinds), its two vectors one pool claim (ADR-005 amended), Σw² folded as each w_i is made (674 → 652 µs). Golden `contagion` +97 rows (B; both models), ok on four targets; measured against the Perron root from the characteristic polynomial: symmetric within 7·10⁶ ulp, directed within 3·10⁻⁷ relative (roadmap). contagion.rs's last 9 tests (`tests/contagion.tcyr`, 715 assertions): all 425 of 1.1.0's tests ported |
 | **M6 — Contagion** | ✅ **done 2026-12-03**: contagion.rs whole, its 46 tests and its integration test; 840 golden rows; four twins, 5.0–8.8× Rust. Every module, public function and Rust test is ported |
 | M6's milestone-end review | ✅ an independent read of contagion.cyr against 1.1.0 found no behaviour difference and one hazard: a step's buffer laid over the adjacency's table overwrote a list record and the next row read a wild pointer. The steps now refuse it (one range test; the lists' entries left untested, the walk costing +8–12 %: ADR-008 amended), with tests; three doc comments corrected. The four twins together at load 3.8, within 2 % of their parts' readings |
-| M7 | ⏳ next: M7, release 2.0.0 (port plan §6): the doc test and the example (`docs/examples/basic.cyr` with a gated `basic.expected`), the migration guide for bhava, README and getting-started, `VERSION` 2.0.0 and the CHANGELOG's 2.0.0 section |
+| M7 part 1 — the doc test and the example | ✅ `tests/sangha.tcyr`: `src/lib.rs`'s doc test, through `dist/sangha.cyr` (the ledger counts doc tests: 426 of 426). `docs/examples/basic.cyr`: `examples/basic.rs` in Cyrius through the bundle, Rust's `{:.p}` exact and `{:?}` with its ".0"; `docs/examples/basic.expected` written by gen.py from its models (each modelled line pinned to `basic.rs`), the gates comparing it byte for byte |
+| M7 parts 2–3 | ⏳ next: part 2, the migration guide for bhava, README and getting-started; part 3, `VERSION` 2.0.0, the CHANGELOG's 2.0.0 section and the release gates |
 
 ## Source
 
@@ -111,7 +112,8 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
   `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
   `tests/network.tcyr` (475), `tests/collective.tcyr` (269), `tests/coordination.tcyr` (695), `tests/coalition.tcyr`
-  (198), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (715), carrying all 425 Rust tests (`docs/development/rust-test-ledger.md`); the
+  (198), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (715), carrying all 425 Rust unit and integration tests, and `tests/sangha.tcyr` (2),
+  `src/lib.rs`'s doc test through `dist/sangha.cyr` (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a, collective's three from M4a, coordination's five from
   M4b, coalition's four from M5a, trust's three from M5b part 1, contagion's three from M6 part 1);
