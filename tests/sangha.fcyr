@@ -1,6 +1,7 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
 # reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
-# part 1), game_theory's three readers (M2b part 2) and `sng_network_from_json` (M3a), on documents mutated from
+# part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a) and collective's two (M4a part 1),
+# on documents mutated from
 # valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span doubled or cut;
 # the text truncated; two documents spliced; deep nesting).
 #
@@ -27,6 +28,7 @@ include "src/json.cyr"
 include "src/opinion.cyr"
 include "src/game_theory.cyr"
 include "src/network.cyr"
+include "src/collective.cyr"
 
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -307,6 +309,53 @@ fn fz_network(p, n) {
     return 0;
 }
 
+# collective's readers on one document: a refusal is serde_json's or out of memory; an accepted ballot or result
+# round-trips, the two texts the same bytes and the two values equal.
+fn fz_collective(p, n) {
+    var b: SngRankedBallot;
+    var r: SngVoteResult;
+    var c1 = sng_ranked_ballot_from_json(p, n, &b);
+    var c2 = sng_vote_result_from_json(p, n, &r);
+    fz_fold(c1 * 8 + c2);
+    if (c1 != SNG_ERR_NONE && c1 != SNG_ERR_DESERIALIZE && c1 != SNG_ERR_OUT_OF_MEMORY) { fz_bad("ballot code", p, n); }
+    if (c2 != SNG_ERR_NONE && c2 != SNG_ERR_DESERIALIZE && c2 != SNG_ERR_OUT_OF_MEMORY) { fz_bad("result code", p, n); }
+    if (c1 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var b2: SngRankedBallot;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w1 = sng_ranked_ballot_to_json(&b, fz_sb);
+        var r1 = sng_ranked_ballot_from_json(load64(fz_sb), load64(fz_sb + 8), &b2);
+        var v1 = sng_ranked_ballot_to_json(&b2, fz_sb2);
+        if (w1 != 0 || r1 != 0 || v1 != 0 || fz_same_text() != 1 || sng_ranked_ballot_eq(&b, &b2) != 1) {
+            fz_bad("ballot round trip", p, n);
+        }
+        fz_fold(b.len);
+        sng_ranked_ballot_drop(&b2);
+        sng_ranked_ballot_drop(&b);
+    } elif (b.len != 0) {
+        fz_bad("a refused ballot left filled", p, n);
+    }
+    if (c2 == SNG_ERR_NONE) {
+        fz_accepted = fz_accepted + 1;
+        var r2: SngVoteResult;
+        store64(fz_sb + 8, 0);
+        store64(fz_sb2 + 8, 0);
+        var w2 = sng_vote_result_to_json(&r, fz_sb);
+        var r3 = sng_vote_result_from_json(load64(fz_sb), load64(fz_sb + 8), &r2);
+        var v2 = sng_vote_result_to_json(&r2, fz_sb2);
+        if (w2 != 0 || r3 != 0 || v2 != 0 || fz_same_text() != 1 || sng_vote_result_eq(&r, &r2) != 1) {
+            fz_bad("result round trip", p, n);
+        }
+        fz_fold(r.count);
+        sng_vote_result_drop(&r2);
+        sng_vote_result_drop(&r);
+    } elif (r.count != 0) {
+        fz_bad("a refused result left filled", p, n);
+    }
+    return 0;
+}
+
 # The f64 and usize readers on one document.
 fn fz_numbers(p, n) {
     var doc[_SNG_JSON_DOC_SIZE];
@@ -364,6 +413,7 @@ fn fz_pass(seed, count) {
         fz_numbers(fz_doc, n);
         fz_game(fz_doc, n);
         fz_network(fz_doc, n);
+        fz_collective(fz_doc, n);
         if (_sng_scratch_claimed() != 0) { fz_bad("a pool slot left claimed", fz_doc, n); }
         fz_cases = fz_cases + 1;
         k = k + 1;
@@ -377,6 +427,7 @@ fn fuzz_main(data, len) {
     fz_numbers(data, len);
     fz_game(data, len);
     fz_network(data, len);
+    fz_collective(data, len);
     return 0;
 }
 
@@ -411,7 +462,8 @@ fn main() {
     fz_seeds[20] = " [2, [[[1, 2.5], [1, 1e-3]], [[0, 2.5], [0, 1e-3]]]] ";
     fz_seeds[21] = "{\"edges\":[[],[[1,1.0]]],\"x\":{\"y\":[1,\"]}\"]},\"node_count\":2}";
     fz_seeds[22] = "{\"node_count\":3,\"edges\":[[],[]]} x";
-    fz_nseeds = 23;
+    fz_seeds[23] = "{\"winner\":1,\"scores\":[3.0,5.0,2.0]} [[2,0,1]]";
+    fz_nseeds = 24;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

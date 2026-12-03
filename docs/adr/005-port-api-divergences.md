@@ -236,3 +236,23 @@ f64 in the value-form `Result`. It refuses as 1.1.0 does:
 1.1.0's `Vec<Vec<usize>>` of predecessors is one scratch block, each node's slice as long as its in-bound entries. A
 predecessor is a distinct node with an entry for it, so the slices are long enough. Where 1.1.0 aborts allocating
 them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
+
+**Amended 2026-12-03 (M4a part 1): the voting.**
+- **Row 4.** `RankedBallot` and `VoteResult` are records in the caller's storage whose vectors the counted allocator
+  owns:
+  - `SngRankedBallot { ranking; len }`;
+  - `SngVoteResult { winner; scores; count }`.
+
+  `_new` copies the caller's words in (a ballot is checked only when it is counted, as in 1.1.0), and `_drop`,
+  `_clone` and `_eq` are the derives. `plurality_vote` and `borda_count` fill a `SngVoteResult`, its scores allocated
+  as 1.1.0's `try_filled_vec` allocates them, so a size no machine can grant is 1.1.0's `cannot allocate {n}
+  elements`. A list of ballots, 1.1.0's `&[RankedBallot]`, is a pointer to records and a count (row 5's slice).
+- **Row 2.** A winner is a candidate's index, or `SNG_NO_WINNER` (−1) for 1.1.0's `None`: a tie, or no Condorcet
+  winner. `condorcet_winner` returns it in the value-form `Result`. −1 is also usize::MAX's bits, so
+  `VoteResult::new(Some(usize::MAX), …)` can't be written. No vote can produce it, since that many candidates' scores
+  can't be allocated, and the JSON reader refuses a usize of 2⁶³ or more anyway.
+- **`&[bool]`.** `majority_rule`'s votes are words, yes when not 0.
+- **Messages.** collective.rs's messages with usizes (`vote index {v} out of bounds for {n} candidates`, `ballot
+  length {len} != candidate_count {n}`, `candidate index {c} out of bounds for {n} candidates`, `duplicate candidate
+  index {c} in ballot`) are error form 11: a template whose `{}`s take the record's two usizes, printed unsigned. Later
+  modules' messages with usizes use the same form.

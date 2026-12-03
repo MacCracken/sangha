@@ -39,4 +39,5 @@ modules = [
     "src/inequality.cyr",
     "src/game_theory.cyr",
     "src/network.cyr",
+    "src/collective.cyr",
 ]

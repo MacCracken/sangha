@@ -62,6 +62,7 @@ include "src/opinion.cyr"
 include "src/inequality.cyr"
 include "src/game_theory.cyr"
 include "src/network.cyr"
+include "src/collective.cyr"
 include "tests/parity_core.cyr"
 
 # The Rust variant name of an error code (src/error.cyr), as the golden `E:` tokens name it.
@@ -1383,6 +1384,166 @@ fn _par_doc_big_usize(): i64 {
     return 0;
 }
 
+# ── collective rows (M4a part 1) ────────────────────────────────────────────────────
+# A ballot list is `v:n`, then each ballot as `v:len` and its indices; a result is its winner (`i:` or `n:` for none),
+# then `v:count` and the scores.
+
+var _par_ballots = 0;
+
+# Builds the ballot list at input k into _par_ballots (at most 64 ballots); the count, its next input index in *next,
+# or −1.
+fn _par_in_ballots(k, next): i64 {
+    if (_par_ballots == 0) { _par_ballots = alloc(64 * 16); }
+    var nb = _par_in(k);
+    if (nb > 64) { return 0 - 1; }
+    var at = k + 1;
+    var b = 0;
+    while (b < nb) {
+        var len = _par_in(at);
+        if (sng_ranked_ballot_new(_par_ballots + b * 16, _par_in_v + (at + 1) * 8, len) != SNG_ERR_NONE) {
+            return 0 - 1;
+        }
+        at = at + 1 + len;
+        b = b + 1;
+    }
+    store64(next, at);
+    return nb;
+}
+
+# Drops n ballots of _par_ballots.
+fn _par_drop_ballots(n) {
+    var b = 0;
+    while (b < n) {
+        sng_ranked_ballot_drop(_par_ballots + b * 16);
+        b = b + 1;
+    }
+    return 0;
+}
+
+# Appends a vote result's tokens.
+fn _par_got_vote(r: *SngVoteResult) {
+    if (r.winner == SNG_NO_WINNER) { _par_got_none(); } else { _par_got_i(r.winner); }
+    _par_got_seq(r.count);
+    var k = 0;
+    while (k < r.count) {
+        _par_got_f(load64(r.scores + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# One `collective` row.
+fn _par_collective(fp, fl): i64 {
+    var e: SngError;
+    var r: SngVoteResult;
+    var c = SNG_ERR_NONE;
+    if (_par_eq(fp, fl, "plurality_vote") == 1) {
+        var nv = _par_in(0);
+        c = sng_plurality_vote(_par_in_v + 8, nv, _par_in(1 + nv), &r, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_vote(&r);
+            sng_vote_result_drop(&r);
+        } else {
+            _par_got_failure(c, &e);
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "majority_rule") == 1) {
+        var tm, vm = sng_majority_rule(_par_in_v + 8, _par_in(0), &e);
+        if (is_err_result(tm) == 1) { _par_got_failure(vm, &e); } else { _par_got_i(vm); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "borda_count") == 1 || _par_eq(fp, fl, "condorcet_winner") == 1) {
+        var next = 0;
+        var nb = _par_in_ballots(0, &next);
+        if (nb < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "borda_count") == 1) {
+            c = sng_borda_count(_par_ballots, nb, _par_in(next), &r, &e);
+            if (c == SNG_ERR_NONE) {
+                _par_got_vote(&r);
+                sng_vote_result_drop(&r);
+            } else {
+                _par_got_failure(c, &e);
+            }
+        } else {
+            var tc, vc = sng_condorcet_winner(_par_ballots, nb, _par_in(next), &e);
+            if (is_err_result(tc) == 1) {
+                _par_got_failure(vc, &e);
+            } elif (vc == SNG_NO_WINNER) {
+                _par_got_none();
+            } else {
+                _par_got_i(vc);
+            }
+        }
+        _par_drop_ballots(nb);
+        if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+        return 1;
+    }
+    var b: SngRankedBallot;
+    if (_par_eq(fp, fl, "RankedBallot::new") == 1 || _par_eq(fp, fl, "RankedBallot::to_json") == 1) {
+        if (sng_ranked_ballot_new(&b, _par_in_v + 8, _par_in(0)) != SNG_ERR_NONE) { return 0 - 1; }
+        if (_par_eq(fp, fl, "RankedBallot::new") == 1) {
+            _par_got_seq(b.len);
+            var k = 0;
+            while (k < b.len) {
+                _par_got_i(load64(b.ranking + k * 8));
+                k = k + 1;
+            }
+        } else {
+            if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+            store64(_par_jsb + 8, 0);
+            if (sng_ranked_ballot_to_json(&b, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+            _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        }
+        sng_ranked_ballot_drop(&b);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "VoteResult::new") == 1 || _par_eq(fp, fl, "VoteResult::to_json") == 1) {
+        var winner = SNG_NO_WINNER;
+        if (load64(_par_in_k) != 110) { winner = _par_in(0); }
+        if (sng_vote_result_new(&r, winner, _par_in_v + 16, _par_in(1)) != SNG_ERR_NONE) { return 0 - 1; }
+        if (_par_eq(fp, fl, "VoteResult::new") == 1) {
+            _par_got_vote(&r);
+        } else {
+            if (_par_jsb == 0) { _par_jsb = str_builder_new(); }
+            store64(_par_jsb + 8, 0);
+            if (sng_vote_result_to_json(&r, _par_jsb) != SNG_ERR_NONE) { return 0 - 1; }
+            _par_got_text(load64(_par_jsb), load64(_par_jsb + 8));
+        }
+        sng_vote_result_drop(&r);
+        return 1;
+    }
+    var n = 0;
+    var p = _par_in_bytes(0, &n);
+    if (p == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "RankedBallot::from_json") == 1) {
+        c = sng_ranked_ballot_from_json(p, n, &b, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_seq(b.len);
+            var k2 = 0;
+            while (k2 < b.len) {
+                _par_got_i(load64(b.ranking + k2 * 8));
+                k2 = k2 + 1;
+            }
+            sng_ranked_ballot_drop(&b);
+        } else {
+            _par_got_err(c);
+        }
+    } elif (_par_eq(fp, fl, "VoteResult::from_json") == 1) {
+        c = sng_vote_result_from_json(p, n, &r, &e);
+        if (c == SNG_ERR_NONE) {
+            _par_got_vote(&r);
+            sng_vote_result_drop(&r);
+        } else {
+            _par_got_err(c);
+        }
+    } else {
+        return 0;
+    }
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return 1;
+}
+
 # ── the harness hooks (tests/parity_core.cyr) ───────────────────────────────────────
 
 # Fill the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -1401,6 +1562,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     }
     if (_par_eq(mp, ml, "game_theory") == 1) { return _par_game_theory(fp, fl); }
     if (_par_eq(mp, ml, "network") == 1) { return _par_network(fp, fl); }
+    if (_par_eq(mp, ml, "collective") == 1) { return _par_collective(fp, fl); }
     return 0;
 }
 
@@ -1421,9 +1583,10 @@ fn _par_accepted(fp, fl, ip, il): i64 {
     if (_par_eq(fp, fl, "json::read_usize") == 1 && load64(_par_want_k) == 105 && load64(_par_want_v) < 0) {
         return 5;
     }
-    # ADR-005 row 5 again: a SocialNetwork document holding a usize of 2^63 or more, a node count or a neighbour, which
-    # Rust 1.1.0 reads and then validates; sangha refuses it as serde_json's error.
-    if (_par_eq(fp, fl, "SocialNetwork::from_json") == 1 && load64(_par_got_k) == 69 &&
+    # ADR-005 row 5 again: a document of any type holding a usize of 2^63 or more (a node count, a neighbour, a ballot's
+    # index, a winner), which Rust 1.1.0 reads (and a SocialNetwork then validates); sangha refuses it as serde_json's
+    # error.
+    if (fl > 11 && _par_eq(fp + fl - 11, 11, "::from_json") == 1 && load64(_par_got_k) == 69 &&
       _par_eq(load64(_par_got_v), load64(_par_got_l), "Deserialize") == 1 && _par_doc_big_usize() == 1) {
         return 5;
     }

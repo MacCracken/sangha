@@ -26,7 +26,7 @@ out_path = root / "docs/development/rust-test-ledger.md"
 
 # The modules whose milestone has come.
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network"]
+          "network", "collective"]
 MILESTONE = {
     "error": "M1", "math": "M1",
     "population": "M2a", "influence": "M2a", "group": "M2a",
@@ -36,6 +36,30 @@ MILESTONE = {
 }
 # Tests of a PORTED module that land in a later part of its milestone.
 WAITING = {
+    # collective (M4a part 1 ported the voting): the wisdom of crowds', the jury's and AggregationMethod's tests in
+    # part 2.
+    ("src/collective.rs", "test_wisdom_mean"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_median_odd"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_median_even"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_trimmed_mean"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_empty_error"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_nan_error"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_high_accuracy"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_single_juror"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_three_jurors"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_p_too_low_error"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_p_one_error"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_zero_jurors_error"): "M4a part 2",
+    ("src/collective.rs", "test_aggregation_method_serde_roundtrip"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_even_jury"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_trimmed_mean_small_input"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_median_unsorted_even_and_odd"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_matches_sorted_reference"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_extreme_values_do_not_overflow"): "M4a part 2",
+    ("src/collective.rs", "test_jury_theorem_reference_values"): "M4a part 2",
+    ("src/collective.rs", "test_wisdom_single_estimate"): "M4a part 2",
+   
+    ("tests/integration.rs", "test_jury_theorem_increases_with_size"): "M4a part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(MILESTONE) + r")::")

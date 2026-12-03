@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**66 functions, 40,173 rows, 150,878 float outputs; 126,980 correctly rounded, 23,898 not.**
+**70 functions, 40,312 rows, 151,569 float outputs; 127,671 correctly rounded, 23,898 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -83,6 +83,10 @@ validate.py checks each of them against the Rust text.
 | `network` | `average_path_length(barabasi_albert_with_seed)` | B | Σ hops / pairs over the joined pairs i < j, exact | 2 | 2 | 2 | 0 | 0.177 | network.tsv:3885 |
 | `network` | `betweenness_centrality(watts_strogatz_with_seed)` | B | Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact | 3 | 9 | 3 | 0 | 4.462 | network.tsv:3894 [0] |
 | `network` | `betweenness_centrality(barabasi_albert_with_seed)` | B | Σ σ_st(v)/σ_st over ordered pairs, over (n−1)(n−2), exact | 3 | 12 | 7 | 0 | 2.200 | network.tsv:3895 [1] |
+| `collective` | `plurality_vote` | A | each candidate's vote count | 62 | 345 | 345 | 0 | 0.000 | collective.tsv:6 [0] |
+| `collective` | `borda_count` | A | Σ (n − 1 − rank) per candidate | 68 | 323 | 323 | 0 | 0.000 | collective.tsv:84 [0] |
+| `collective` | `VoteResult::new` | A | the scores given | 4 | 13 | 13 | 2 | 0.000 | collective.tsv:329 [0] |
+| `collective` | `VoteResult::from_json` | A | the decimals the document spells | 5 | 10 | 10 | 0 | 0.000 | collective.tsv:368 [1] |
 
 Specials: outputs whose exact answer is NaN, ±∞ or beyond the largest double; each agrees with its
 golden value unless it is listed below with distance ∞.

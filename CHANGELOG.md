@@ -272,6 +272,27 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
   - A soak runs every path query (clustering, the mean, a path, the mean path length, betweenness) 10² times on a
     120-node network with hubs past 64 neighbours, with the heap and the pool unmoved.
   - All eight network twins re-measured together at load 3.0–3.6, 2.5–4.3× Rust, each within 3 % of its M3c reading.
+- M4a part 1: `collective`'s voting.
+  - `src/collective.cyr` has `SngRankedBallot` and `SngVoteResult`, records whose vectors the counted allocator
+    owns (`_new`, `_drop`, `_clone`, `_eq` and serde JSON for each). It also has `sng_plurality_vote` and
+    `sng_borda_count` (into a `SngVoteResult`), `sng_condorcet_winner` (its pairwise matrix pool scratch) and
+    `sng_majority_rule`. A winner is an index or `SNG_NO_WINNER` (−1) for `None`
+    ([ADR-005](docs/adr/005-port-api-divergences.md) amended).
+  - Error form 11 renders a module's message template with its usizes, unsigned (`vote index 18446744073709551615
+    out of bounds for 3 candidates`).
+  - `_sng_copy_words` moves to `src/pool.cyr` with its third user (ledger L12's note with it).
+  - A golden `collective` module of 365 rows, agreed by both models, replays on four targets:
+    - plurality over 78 vote lists;
+    - Borda and Condorcet over 100 ballot profiles: 1.1.0's tests' and the benchmarks', cycles, pairwise ties, and
+      every kind of invalid ballot at every position;
+    - majority over 38;
+    - the two types' JSON.
+
+    2 rows are accepted by ADR-005 row 5, now for every reader: a usize of 2⁶³ or more in a document.
+  - 25 of collective.rs's tests and `test_borda_elects_broadly_preferred` are ported (222 of 425 in all), with the
+    port's own: messages and their order, owned copies, the JSON forms, refused allocations and a 10³-round soak.
+    The fuzz harness runs the two new readers.
+  - The Rust twins at load 4: `borda_count_50v_5c` 3.36 µs (Rust 818 ns) and `condorcet_50v_10c` 10.8 µs (2.17 µs).
 
 ### Changed
 
@@ -279,6 +300,9 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
 
 ### Performance
 
+- M4a part 1's review: a ballot's index test written out as the usize test it is once the length has matched
+  (`x < 0 || x >= n`), with a stepped pointer: Condorcet's benchmark 11.3 → 10.0 µs interleaved, Borda's 3.94 → 3.36
+  µs. Hoisting a ballot's fields into locals for the pair loop measured slower (12.2 µs), so the loop stays indexed.
 - M3c part 1's review, interleaved and pinned, three runs each, every golden row unchanged:
   - the small clustering path uses a stack buffer and tests each pair inline, with no pool claim (213 → 163 ns);
   - the large path searches inline and skips the entries no larger than the neighbour, which no later neighbour can

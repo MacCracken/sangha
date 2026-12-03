@@ -578,8 +578,10 @@ struct SngError {
 # bytes at `{name}` (a String payload, which may hold any byte, NUL included); 8 influence.rs's `adopters ({index})
 # cannot exceed population ({value})`; 9 `{name} must be non-negative, got {index}`, the port's refusal of a negative
 # count where 1.1.0 takes a usize (ADR-005 row 5), {index} signed; 10 network.rs's `edges length {index} != node_count
-# {value}`. Forms 4, 5 and 10 print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's
-# 18446744073709551615, as 1.1.0 prints it (ADR-005, M3a). 0: nothing recorded.
+# {value}`; 11 the template at `{name}`, its first `{}` filled with {index} and its second with {value} (a module's
+# `format!` text with one or two usizes: `vote index {v} out of bounds for {n} candidates`). Forms 4, 5, 10 and 11
+# print their integers unsigned: they are a usize's bits, so −1 is usize::MAX's 18446744073709551615, as 1.1.0 prints
+# it (ADR-005, M3a). 0: nothing recorded.
 const _SNG_FORM_NONE = 0;
 const _SNG_FORM_MUST_BE = 1;
 const _SNG_FORM_MUST_BE_AT = 2;
@@ -591,6 +593,7 @@ const _SNG_FORM_TEXT_N = 7;
 const _SNG_FORM_ADOPTERS = 8;
 const _SNG_FORM_COUNT = 9;
 const _SNG_FORM_SHAPE = 10;
+const _SNG_FORM_UFMT = 11;
 
 # +inf, for the range tests (Rust's `f64::INFINITY`).
 const _SNG_F64_INF = 1.0 / 0.0;
@@ -653,6 +656,11 @@ fn _sng_fail_plain(err: *SngError, kind): i64 {
 # A fixed message (form 6) under `kind`: for the texts the modules write without a value (`"rounds must be > 0"`).
 fn _sng_fail_text(err: *SngError, kind, text): i64 {
     return _sng_fail(err, kind, _SNG_FORM_TEXT, text, 0, "", 0);
+}
+
+# A template (form 11) under `kind`: the C string `template`, its `{}`s filled with the usizes a, then b.
+fn _sng_fail_ufmt(err: *SngError, kind, template, a, b): i64 {
+    return _sng_fail(err, kind, _SNG_FORM_UFMT, template, a, "", b);
 }
 
 # A counted text (form 7) under `kind`: the n bytes at p, which the caller keeps alive as long as the record.
@@ -857,6 +865,24 @@ fn _sng_err_detail(err: *SngError, buf, cap, at): i64 {
         at = _sng_err_udec(buf, cap, at, err.value);
         return _sng_err_cstr(buf, cap, at, " nodes");
     }
+    if (form == _SNG_FORM_UFMT) {
+        var t = err.name;
+        var used = 0;
+        var k = 0;
+        while (load8(t + k) != 0) {
+            if (load8(t + k) == 123 && load8(t + k + 1) == 125) {
+                var w = err.index;
+                if (used > 0) { w = err.value; }
+                at = _sng_err_udec(buf, cap, at, w);
+                used = used + 1;
+                k = k + 2;
+            } else {
+                at = _sng_err_put(buf, cap, at, t + k, 1);
+                k = k + 1;
+            }
+        }
+        return at;
+    }
     if (form == _SNG_FORM_SHAPE) {
         at = _sng_err_cstr(buf, cap, at, "edges length ");
         at = _sng_err_udec(buf, cap, at, err.index);
@@ -960,6 +986,20 @@ fn _sng_sz_mul(a, b): i64 {
     if (a == 0 || b == 0) { return 0; }
     if (a > 9223372036854775807 / b) { return 0 - 1; }
     return a * b;
+}
+
+# Copies n words from src to dst (inequality's sorted copies, collective's ballots and scores; M3's
+# third user moved it here from src/inequality.cyr).
+#
+# UPSTREAM(L12): cyrius: addendum to 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies (drafted). `memcpy`
+#   moves a byte per iteration, 7.9× slower than this loop on 1,000 doubles; convert once it moves words.
+fn _sng_copy_words(dst, src, n): i64 {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k * 8, load64(src + k * 8));
+        k = k + 1;
+    }
+    return 0;
 }
 
 # ── the counted allocator ───────────────────────────────────────────────────────────────
@@ -6361,19 +6401,6 @@ fn _sng_validate_incomes(incomes, n, err: *SngError = 0): i64 {
     return SNG_ERR_NONE;
 }
 
-# Copies n words from src to dst.
-#
-# UPSTREAM(L12): cyrius: addendum to 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies (drafted). `memcpy`
-#   moves a byte per iteration, 7.9× slower than this loop on 1,000 doubles; convert once it moves words.
-fn _sng_copy_words(dst, src, n): i64 {
-    var k = 0;
-    while (k < n) {
-        store64(dst + k * 8, load64(src + k * 8));
-        k = k + 1;
-    }
-    return 0;
-}
-
 # `gini_coefficient(incomes)`: G = 2·Σ i·yᵢ / (n·Σ yᵢ) − (n + 1)/n over the n incomes sorted ascending, each divided
 # by the largest (i from 1; the population Gini), floored at 0. 0 for one income or all zero; at most (n − 1)/n. Errs
 # for an empty slice or an income that is negative or non-finite, and SNG_ERR_OUT_OF_MEMORY when the sorted copy
@@ -8119,4 +8146,581 @@ fn sng_betweenness_centrality(net: *SngSocialNetwork, node, err: *SngError = 0):
     var bc: f64 = centrality / norm;
     if (bc - bc != 0.0) { return Err(_sng_finite_result(bc, "betweenness centrality", err)); }
     return Ok(load64(&bc));
+}
+
+# --- collective.cyr ---
+
+# collective.cyr — sangha 1.1.0's src/collective.rs: group decisions. M4a part 1 ports the voting: `RankedBallot` and
+# `VoteResult` with their serde JSON, `plurality_vote`, `borda_count`, `condorcet_winner` and `majority_rule`; part 2
+# the wisdom of crowds and the jury theorem.
+#
+# `RankedBallot { ranking: Vec<usize> }` and `VoteResult { winner: Option<usize>, scores: Vec<f64> }` own vectors, so
+# each is a record in the caller's storage whose vector the counted allocator owns (ADR-005 row 4): `_new` copies the
+# caller's words in, `_drop` frees them, `_clone` and `_eq` are the derives. A list of ballots, 1.1.0's
+# `&[RankedBallot]`, is a pointer to `n` records and n (a slice: ADR-005 row 5). A winner is a candidate's index, or
+# SNG_NO_WINNER (−1) for 1.1.0's `None`, a tie or no Condorcet winner (row 2). A count or an index is a usize's bits,
+# compared and printed unsigned (row 5, amended at M3a). A vote of `majority_rule` (1.1.0's `bool`) is a word, yes
+# when it is not 0.
+#
+# The scores are integers held in f64s, so every sum is exact: plurality counts votes, Borda adds n − 1 − rank. The
+# winner is the one candidate within f64::EPSILON of the highest score (1.1.0's test), else none.
+
+# `None` for a winner: a tie, or no Condorcet winner.
+const SNG_NO_WINNER = -1;
+
+# 1.1.0's `RankedBallot`: candidate indices from most to least preferred, `len` words at `ranking`.
+struct SngRankedBallot {
+    ranking;
+    len;
+}
+
+# 1.1.0's `VoteResult`: the winner (SNG_NO_WINNER for none) and `count` scores, one f64 per candidate, at `scores`.
+struct SngVoteResult {
+    winner;
+    scores;
+    count;
+}
+
+# The words a vector of n of them takes, refused as `cannot allocate {n} elements` (1.1.0's `try_filled_vec`) when
+# the block can't be had or n is 2⁶³ or more; 0 for n = 0.
+#must_use
+fn _sng_col_block(n, err: *SngError = 0): (i64, i64) {
+    if (n == 0) { return (SNG_ERR_NONE, 0); }
+    var p = 0;
+    if (n > 0) { p = _sng_alloc(_sng_sz_mul(n, 8)); }
+    if (p == 0) { return (_sng_allocation_failed(n, err), 0); }
+    return (SNG_ERR_NONE, p);
+}
+
+# ── RankedBallot ───────────────────────────────────────────────────────────────────────
+
+# `RankedBallot::new(ranking)`: fills out with a copy of the len words at ranking (any words: a ballot is checked
+# where it is counted). SNG_ERR_NONE, or (out empty) ComputationError for a negative len or a null ranking with
+# len > 0 (ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_ranked_ballot_new(out: *SngRankedBallot, ranking, len, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_new needs a ballot"); }
+    out.ranking = 0;
+    out.len = 0;
+    var c = _sng_validate_slice(ranking, len, "ranking.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (len == 0) { return SNG_ERR_NONE; }
+    var p = _sng_alloc(_sng_sz_mul(len, 8));
+    if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    _sng_copy_words(p, ranking, len);
+    out.ranking = p;
+    out.len = len;
+    return SNG_ERR_NONE;
+}
+
+# Frees the ballot's ranking; b is then empty. Safe twice, and on a null b.
+fn sng_ranked_ballot_drop(b: *SngRankedBallot): i64 {
+    if (b == 0) { return 0; }
+    _sng_free(b.ranking);
+    b.ranking = 0;
+    b.len = 0;
+    return 0;
+}
+
+# `PartialEq` (derived): 1 when the two rankings are the same words, else 0 (and 0 when either is null).
+#must_use
+fn sng_ranked_ballot_eq(a: *SngRankedBallot, b: *SngRankedBallot): i64 {
+    if (a == 0 || b == 0 || a.len != b.len) { return 0; }
+    var k = 0;
+    while (k < a.len) {
+        if (load64(a.ranking + k * 8) != load64(b.ranking + k * 8)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `Clone` (derived): fills out with a copy of b (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null ballot.
+#must_use
+fn sng_ranked_ballot_clone(out: *SngRankedBallot, b: *SngRankedBallot, err: *SngError = 0): i64 {
+    if (b == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_clone needs a ballot"); }
+    return sng_ranked_ballot_new(out, b.ranking, b.len, err);
+}
+
+# Appends `[w0,w1,…]`: n words at p as usizes.
+#must_use
+fn _sng_json_w_usizes(sb, p, n): i64 {
+    var e = _sng_json_w_lit(sb, "[");
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < n) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(p + k * 8)); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+    return e;
+}
+
+# Appends the ballot as serde writes it: `{"ranking":[2,0,1]}`. Room for the whole document is reserved first, so sb
+# gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null ballot or
+# builder.
+#must_use
+fn sng_ranked_ballot_to_json(b: *SngRankedBallot, sb, err: *SngError = 0): i64 {
+    if (b == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_to_json needs a ballot and a builder");
+    }
+    var need = _sng_sz_add(16, _sng_sz_mul(21, b.len));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "ranking", 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_usizes(sb, b.ranking, b.len); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# A `Vec<usize>` node v into a fresh block: (SNG_ERR_NONE, the block, its length), or (SNG_ERR_DESERIALIZE or
+# SNG_ERR_OUT_OF_MEMORY, 0, 0) with nothing held.
+#must_use
+fn _sng_json_usize_vec(v): (i64, i64, i64) {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR) { return (SNG_ERR_DESERIALIZE, 0, 0); }
+    var n = bayan_json_v_arr_len(v);
+    if (n == 0) { return (SNG_ERR_NONE, 0, 0); }
+    var p = _sng_alloc(_sng_sz_mul(n, 8));
+    if (p == 0) { return (SNG_ERR_OUT_OF_MEMORY, 0, 0); }
+    var k = 0;
+    while (k < n) {
+        var e = _sng_json_usize(bayan_json_v_arr_get(v, k), p + k * 8);
+        if (e != SNG_ERR_NONE) {
+            _sng_free(p);
+            return (e, 0, 0);
+        }
+        k = k + 1;
+    }
+    return (SNG_ERR_NONE, p, n);
+}
+
+# Reads a RankedBallot document, text[0, n), into out as serde's derive reads it: `{"ranking":[…]}` (unknown members
+# skipped) or `[[…]]`, each index a usize (any, as 1.1.0 reads any). SNG_ERR_NONE with out filled (drop it), or (out
+# empty) SNG_ERR_DESERIALIZE (an index of 2⁶³ or more among them: ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_ranked_ballot_from_json(text, n, out: *SngRankedBallot, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_from_json needs a ballot and a text");
+    }
+    out.ranking = 0;
+    out.len = 0;
+    var doc[_SNG_JSON_DOC_SIZE];
+    var names[8];
+    store64(&names, "ranking");
+    var slots[8];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    var p = 0;
+    var len = 0;
+    if (e == SNG_ERR_NONE) { e, p, len = _sng_json_usize_vec(load64(&slots)); }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    out.ranking = p;
+    out.len = len;
+    return SNG_ERR_NONE;
+}
+
+# ── VoteResult ─────────────────────────────────────────────────────────────────────────
+
+# `VoteResult::new(winner, scores)`: fills out with the winner (SNG_NO_WINNER for none) and a copy of the count f64s
+# at scores. SNG_ERR_NONE, or (out empty) ComputationError for a negative count or a null scores with count > 0
+# (ADR-005 row 5), SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_vote_result_new(out: *SngVoteResult, winner, scores, count, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_new needs a result"); }
+    out.winner = SNG_NO_WINNER;
+    out.scores = 0;
+    out.count = 0;
+    var c = _sng_validate_slice(scores, count, "scores.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (count > 0) {
+        var p = _sng_alloc(_sng_sz_mul(count, 8));
+        if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+        _sng_copy_words(p, scores, count);
+        out.scores = p;
+        out.count = count;
+    }
+    out.winner = winner;
+    return SNG_ERR_NONE;
+}
+
+# Frees the result's scores; r is then empty (no winner, no scores). Safe twice, and on a null r.
+fn sng_vote_result_drop(r: *SngVoteResult): i64 {
+    if (r == 0) { return 0; }
+    _sng_free(r.scores);
+    r.winner = SNG_NO_WINNER;
+    r.scores = 0;
+    r.count = 0;
+    return 0;
+}
+
+# `PartialEq` (derived): 1 when the winners are equal and the scores equal as f64s (0.0 equals −0.0, a NaN equals
+# nothing), else 0 (and 0 when either is null).
+#must_use
+fn sng_vote_result_eq(a: *SngVoteResult, b: *SngVoteResult): i64 {
+    if (a == 0 || b == 0 || a.winner != b.winner || a.count != b.count) { return 0; }
+    var k = 0;
+    while (k < a.count) {
+        var x: f64 = load64(a.scores + k * 8);
+        var y: f64 = load64(b.scores + k * 8);
+        if (x != y) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `Clone` (derived): fills out with a copy of r (out overwritten, not dropped). SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
+# SNG_ERR_COMPUTATION_ERROR for a null result.
+#must_use
+fn sng_vote_result_clone(out: *SngVoteResult, r: *SngVoteResult, err: *SngError = 0): i64 {
+    if (r == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_clone needs a result"); }
+    return sng_vote_result_new(out, r.winner, r.scores, r.count, err);
+}
+
+# Appends the result as serde writes it: `{"winner":1,"scores":[3.0,5.0,2.0]}`, `null` for no winner and for a score
+# that is not finite (serde_json's f64). Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE,
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null result or builder.
+#must_use
+fn sng_vote_result_to_json(r: *SngVoteResult, sb, err: *SngError = 0): i64 {
+    if (r == 0 || sb == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_to_json needs a result and a builder");
+    }
+    var need = _sng_sz_add(48, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, r.count));
+    if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "winner", 1); }
+    if (e == SNG_ERR_NONE) {
+        if (r.winner == SNG_NO_WINNER) { e = _sng_json_w_null(sb); } else { e = _sng_json_w_usize(sb, r.winner); }
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_key(sb, "scores", 0); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
+    var k = 0;
+    while (e == SNG_ERR_NONE && k < r.count) {
+        if (k > 0) { e = _sng_json_w_lit(sb, ","); }
+        var x: f64 = load64(r.scores + k * 8);
+        if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, x); }
+        k = k + 1;
+    }
+    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]}"); }
+    if (e != SNG_ERR_NONE) { return _sng_fail_plain(err, e); }
+    return SNG_ERR_NONE;
+}
+
+# Reads a VoteResult document, text[0, n), into out as serde's derive reads it: `{"winner":…,"scores":[…]}` or
+# `[winner, [scores]]`, the winner `null` or a usize, each score any JSON number in f64's range. SNG_ERR_NONE with out
+# filled (drop it), or (out empty) SNG_ERR_DESERIALIZE (a winner of 2⁶³ or more among them: ADR-005 row 5),
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
+#must_use
+fn sng_vote_result_from_json(text, n, out: *SngVoteResult, err: *SngError = 0): i64 {
+    if (out == 0 || n < 0 || (text == 0 && n > 0)) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_from_json needs a result and a text");
+    }
+    out.winner = SNG_NO_WINNER;
+    out.scores = 0;
+    out.count = 0;
+    var doc[_SNG_JSON_DOC_SIZE];
+    var names[16];
+    store64(&names, "winner");
+    store64(&names + 8, "scores");
+    var slots[16];
+    var e = _sng_json_open(&doc, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    var winner = SNG_NO_WINNER;
+    if (e == SNG_ERR_NONE) {
+        var wv = load64(&slots);
+        if (bayan_json_v_tag(wv) != JTAG_NULL) { e = _sng_json_usize(wv, &winner); }
+    }
+    var sv = load64(&slots + 8);
+    if (e == SNG_ERR_NONE && bayan_json_v_tag(sv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }
+    var count = 0;
+    var p = 0;
+    if (e == SNG_ERR_NONE) {
+        count = bayan_json_v_arr_len(sv);
+        if (count > 0) {
+            p = _sng_alloc(_sng_sz_mul(count, 8));
+            if (p == 0) { e = SNG_ERR_OUT_OF_MEMORY; }
+        }
+        var k = 0;
+        while (e == SNG_ERR_NONE && k < count) {
+            e = _sng_json_f64(bayan_json_v_arr_get(sv, k), p + k * 8);
+            k = k + 1;
+        }
+    }
+    _sng_json_close(&doc);
+    if (e != SNG_ERR_NONE) {
+        _sng_free(p);
+        return _sng_fail_plain(err, e);
+    }
+    out.winner = winner;
+    out.scores = p;
+    out.count = count;
+    return SNG_ERR_NONE;
+}
+
+# ── the votes ──────────────────────────────────────────────────────────────────────────
+
+# The winner of count scores at p: the one candidate within f64::EPSILON of the highest (1.1.0's fold from −∞ with
+# f64::max, then its test), or SNG_NO_WINNER when two or more are.
+#must_use
+fn _sng_col_winner(p, count): i64 {
+    var top: f64 = -1.0 / 0.0;
+    var k = 0;
+    while (k < count) {
+        var s: f64 = load64(p + k * 8);
+        top = _sng_max(top, s);
+        k = k + 1;
+    }
+    var eps: f64 = _SNG_F64_EPSILON;
+    var found = SNG_NO_WINNER;
+    var many = 0;
+    k = 0;
+    while (k < count) {
+        var s2: f64 = load64(p + k * 8);
+        var d: f64 = s2 - top;
+        var ad: f64 = f64_abs(d);
+        if (ad < eps) {
+            if (found == SNG_NO_WINNER) { found = k; } else { many = 1; }
+        }
+        k = k + 1;
+    }
+    if (many == 1) { return SNG_NO_WINNER; }
+    return found;
+}
+
+# `plurality_vote(votes, candidate_count)`: first past the post. Each of the n votes at `votes` is a candidate's
+# index, and the candidate with the most votes wins (none on a tie). SNG_ERR_NONE with out filled (drop it): the
+# winner and one score per candidate, its vote count. Else, with out empty and in 1.1.0's order: ComputationError for
+# no votes (`no votes cast`), a zero candidate_count (`candidate_count must be > 0`), the scores that can't be had
+# (`cannot allocate {n} elements`), then the first vote out of bounds (`vote index {v} out of bounds for {n}
+# candidates`); a malformed slice (ADR-005 row 5); SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_plurality_vote(votes, n, candidate_count, out: *SngVoteResult, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_plurality_vote needs a result"); }
+    out.winner = SNG_NO_WINNER;
+    out.scores = 0;
+    out.count = 0;
+    var c = _sng_validate_slice(votes, n, "votes.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (n == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "no votes cast"); }
+    if (candidate_count == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "candidate_count must be > 0");
+    }
+    var ec, scores = _sng_col_block(candidate_count, err);
+    if (ec != SNG_ERR_NONE) { return ec; }
+    var zero: f64 = 0.0;
+    var k = 0;
+    while (k < candidate_count) {
+        store64(scores + k * 8, load64(&zero));
+        k = k + 1;
+    }
+    k = 0;
+    while (k < n) {
+        var v = load64(votes + k * 8);
+        if (_sng_uge(v, candidate_count) == 1) {
+            _sng_free(scores);
+            return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "vote index {} out of bounds for {} candidates", v,
+              candidate_count);
+        }
+        var s: f64 = load64(scores + v * 8);
+        var s1: f64 = s + 1.0;
+        store64(scores + v * 8, load64(&s1));
+        k = k + 1;
+    }
+    out.winner = _sng_col_winner(scores, candidate_count);
+    out.scores = scores;
+    out.count = candidate_count;
+    return SNG_ERR_NONE;
+}
+
+# Ballot k of the list at p (16 bytes a ballot).
+#must_use
+fn _sng_col_ballot(p, k): *SngRankedBallot {
+    return p + k * 16;
+}
+
+# `validate_ballot(ballot, candidate_count)`: ComputationError for a ballot of the wrong length (`ballot length {len}
+# != candidate_count {n}`), then its first index out of bounds (`candidate index {c} out of bounds for {n}
+# candidates`) or repeated (`duplicate candidate index {c} in ballot`). seen holds candidate_count words of scratch.
+# A ballot record malformed by hand (a null ranking with entries) is refused first, as a slice.
+#must_use
+fn _sng_col_validate_ballot(b: *SngRankedBallot, candidate_count, seen, err: *SngError = 0): i64 {
+    var c = _sng_validate_slice(b.ranking, b.len, "ranking.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (b.len != candidate_count) {
+        return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "ballot length {} != candidate_count {}", b.len,
+          candidate_count);
+    }
+    var k = 0;
+    while (k < candidate_count) {
+        store64(seen + k * 8, 0);
+        k = k + 1;
+    }
+    # The length matched, so candidate_count is below 2⁶³ and the usize test is `x < 0 || x >= candidate_count`
+    # (M4a's review: written out, with a stepped pointer, Condorcet's benchmark 11.3 → 10.0 µs).
+    var q = b.ranking;
+    var end = q + b.len * 8;
+    while (q < end) {
+        var x = load64(q);
+        if (x < 0 || x >= candidate_count) {
+            return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "candidate index {} out of bounds for {} candidates",
+              x, candidate_count);
+        }
+        if (load64(seen + x * 8) != 0) {
+            return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "duplicate candidate index {} in ballot", x, 0);
+        }
+        store64(seen + x * 8, 1);
+        q = q + 8;
+    }
+    return SNG_ERR_NONE;
+}
+
+# The ballot checks 1.1.0's Borda and Condorcet start with: the slice, no ballots (`no ballots cast`), a zero
+# candidate_count (`candidate_count must be > 0`), then every ballot in order. The check's scratch (one word per
+# candidate; a valid ballot already holds that many) comes from the pool; SNG_ERR_OUT_OF_MEMORY when it can't be had.
+#must_use
+fn _sng_col_validate_ballots(ballots, n, candidate_count, err: *SngError = 0): i64 {
+    var c = _sng_validate_slice(ballots, n, "ballots.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (n == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "no ballots cast"); }
+    if (candidate_count == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "candidate_count must be > 0");
+    }
+    # The first ballot's length is checked before any scratch: a wrong one never sizes it.
+    var first: *SngRankedBallot = _sng_col_ballot(ballots, 0);
+    c = _sng_validate_slice(first.ranking, first.len, "ranking.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
+    if (first.len != candidate_count) {
+        return _sng_fail_ufmt(err, SNG_ERR_COMPUTATION_ERROR, "ballot length {} != candidate_count {}", first.len,
+          candidate_count);
+    }
+    var seen, slot = _sng_scratch_take(_sng_sz_mul(candidate_count, 8));
+    if (seen == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
+    var k = 0;
+    while (k < n && c == SNG_ERR_NONE) {
+        c = _sng_col_validate_ballot(_sng_col_ballot(ballots, k), candidate_count, seen, err);
+        k = k + 1;
+    }
+    _sng_scratch_give(seen, slot);
+    return c;
+}
+
+# `borda_count(ballots, candidate_count)`: the positional count. Each ballot gives n − 1 points to its first
+# candidate, n − 2 to its second, … 0 to its last (n = candidate_count, as f64s: (n − 1) − rank). SNG_ERR_NONE with out
+# filled (drop it): the winner (none on a tie) and each candidate's points. Else, out empty: ComputationError for no
+# ballots, a zero candidate_count, the first ballot that is no permutation of 0 … n − 1 (its length, an index out of
+# bounds, a repeat), then the scores that can't be had (`cannot allocate {n} elements`); a malformed slice; or
+# SNG_ERR_OUT_OF_MEMORY, SNG_ERR_COMPUTATION_ERROR for a null out.
+#must_use
+fn sng_borda_count(ballots, n, candidate_count, out: *SngVoteResult, err: *SngError = 0): i64 {
+    if (out == 0) { return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_borda_count needs a result"); }
+    out.winner = SNG_NO_WINNER;
+    out.scores = 0;
+    out.count = 0;
+    var c = _sng_col_validate_ballots(ballots, n, candidate_count, err);
+    if (c != SNG_ERR_NONE) { return c; }
+    var ec, scores = _sng_col_block(candidate_count, err);
+    if (ec != SNG_ERR_NONE) { return ec; }
+    var zero: f64 = 0.0;
+    var k = 0;
+    while (k < candidate_count) {
+        store64(scores + k * 8, load64(&zero));
+        k = k + 1;
+    }
+    var nf: f64 = _sng_usize_f64(candidate_count);
+    var top: f64 = nf - 1.0;
+    var b = 0;
+    while (b < n) {
+        var rec: *SngRankedBallot = _sng_col_ballot(ballots, b);
+        var r = 0;
+        while (r < rec.len) {
+            var cand = load64(rec.ranking + r * 8);
+            var rf: f64 = f64_from(r);
+            var pts: f64 = top - rf;
+            var s: f64 = load64(scores + cand * 8);
+            var sum: f64 = s + pts;
+            store64(scores + cand * 8, load64(&sum));
+            r = r + 1;
+        }
+        b = b + 1;
+    }
+    out.winner = _sng_col_winner(scores, candidate_count);
+    out.scores = scores;
+    out.count = candidate_count;
+    return SNG_ERR_NONE;
+}
+
+# `condorcet_winner(ballots, candidate_count)`: the candidate who beats every other head to head, by a strict
+# majority of the ballots. Ok(its index), or Ok(SNG_NO_WINNER) when none does (a cycle, a pairwise tie). Err, in 1.1.0's
+# order: ComputationError for no ballots, a zero candidate_count, the first ballot that is no permutation of
+# 0 … n − 1; for one candidate Ok(0); then `cannot allocate {n·n} elements` (usize::MAX when n·n overflows) for the
+# pairwise matrix, which comes from the pool; a malformed slice; SNG_ERR_OUT_OF_MEMORY.
+#must_use
+fn sng_condorcet_winner(ballots, n, candidate_count, err: *SngError = 0): Result {
+    var c = _sng_col_validate_ballots(ballots, n, candidate_count, err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    var m = candidate_count;
+    if (m == 1) { return Ok(0); }
+    if (mulh64(m, m) != 0) { return Err(_sng_allocation_failed(0 - 1, err)); }
+    var cells = m * m;
+    var p = 0;
+    var slot = 0 - 1;
+    var bytes = _sng_sz_mul(cells, 8);
+    if (bytes > 0) { p, slot = _sng_scratch_take(bytes); }
+    if (p == 0) { return Err(_sng_allocation_failed(cells, err)); }
+    var k = 0;
+    while (k < cells) {
+        store64(p + k * 8, 0);
+        k = k + 1;
+    }
+    var b = 0;
+    while (b < n) {
+        var rec: *SngRankedBallot = _sng_col_ballot(ballots, b);
+        var ia = 0;
+        while (ia < rec.len) {
+            var row = p + load64(rec.ranking + ia * 8) * m * 8;
+            var ib = ia + 1;
+            while (ib < rec.len) {
+                var at = row + load64(rec.ranking + ib * 8) * 8;
+                store64(at, load64(at) + 1);
+                ib = ib + 1;
+            }
+            ia = ia + 1;
+        }
+        b = b + 1;
+    }
+    # Complete rankings give pairwise[w][j] + pairwise[j][w] = voters, so a strict majority over every rival means
+    # winning every head-to-head.
+    var winner = SNG_NO_WINNER;
+    var w = 0;
+    while (w < m && winner == SNG_NO_WINNER) {
+        var all = 1;
+        var j = 0;
+        while (j < m && all == 1) {
+            if (j != w && load64(p + (w * m + j) * 8) * 2 <= n) { all = 0; }
+            j = j + 1;
+        }
+        if (all == 1) { winner = w; }
+        w = w + 1;
+    }
+    _sng_scratch_give(p, slot);
+    return Ok(winner);
+}
+
+# `majority_rule(votes)`: Ok(1) when more than half of the n votes at `votes` are yes (a word not 0), else Ok(0).
+# Err(ComputationError) for none (`no votes cast`) or a malformed slice.
+#must_use
+fn sng_majority_rule(votes, n, err: *SngError = 0): Result {
+    var c = _sng_validate_slice(votes, n, "votes.len()", err);
+    if (c != SNG_ERR_NONE) { return Err(c); }
+    if (n == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "no votes cast")); }
+    var yes = 0;
+    var k = 0;
+    while (k < n) {
+        if (load64(votes + k * 8) != 0) { yes = yes + 1; }
+        k = k + 1;
+    }
+    if (yes * 2 > n) { return Ok(1); }
+    return Ok(0);
 }

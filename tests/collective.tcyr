@@ -1,0 +1,727 @@
+# collective.tcyr — rust-old/src/collective.rs's unit tests for what M4a part 1 ports (the voting: `RankedBallot`,
+# `VoteResult`, plurality, Borda, Condorcet, majority rule, their JSON) and tests/integration.rs's
+# `test_borda_elects_broadly_preferred`, each naming the Rust test it carries; the wisdom of crowds' and the jury's
+# tests port in part 2. Then the port's own: the messages and their order, a usize's bits, the owned vectors, the JSON
+# forms, null pointers, refused allocations and a soak.
+
+include "src/constants.cyr"
+include "src/fmtf.cyr"
+include "src/error.cyr"
+include "src/pool.cyr"
+include "src/sort.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/math.cyr"
+include "src/json.cyr"
+include "src/collective.cyr"
+
+# |a − b| < tol.
+fn tc_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the record's message (with its Display prefix) is want.
+fn tc_msg(e: *SngError, want): i64 {
+    var msg[256];
+    var mt, mn = sng_error_message(e, &msg, 256);
+    if (is_ok(mt) == 1 && mn == strlen(want) && memeq(&msg, want, mn) == 1) { return 1; }
+    return 0;
+}
+
+# The builder's text compared with want.
+fn tc_text(sb, want): i64 {
+    if (load64(sb + 8) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1) { return 1; }
+    return 0;
+}
+
+# Score k of a result.
+fn tc_score(r: *SngVoteResult, k): f64 {
+    var x: f64 = load64(r.scores + k * 8);
+    return x;
+}
+
+# Fills the ballot array `bs` (16 bytes a ballot) from `flat`, `n` ballots of `len` candidates each, laid out one
+# after another. The caller drops them with tc_drop_all.
+fn tc_ballots(bs, flat, n, len): i64 {
+    var e = 0;
+    var k = 0;
+    while (k < n) {
+        e = e + sng_ranked_ballot_new(bs + k * 16, flat + k * len * 8, len);
+        k = k + 1;
+    }
+    return e;
+}
+
+# Drops n ballots at bs.
+fn tc_drop_all(bs, n): i64 {
+    var k = 0;
+    while (k < n) {
+        sng_ranked_ballot_drop(bs + k * 16);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The words a, b, c into p.
+fn tc_w3(p, a, b, c): i64 {
+    store64(p, a);
+    store64(p + 8, b);
+    store64(p + 16, c);
+    return p;
+}
+
+# rust src/collective.rs: test_plurality_clear_winner
+fn test_plurality_clear_winner() {
+    test_group("plurality_clear_winner");
+    var votes[40];
+    tc_w3(&votes, 0, 0, 1);
+    store64(&votes + 24, 0);
+    store64(&votes + 32, 2);
+    var r: SngVoteResult;
+    assert_eq(sng_plurality_vote(&votes, 5, 3, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, 0, "candidate 0");
+    assert(tc_near(tc_score(&r, 0), 3.0, 0.0000000001) == 1, "3 votes");
+    assert(tc_near(tc_score(&r, 1), 1.0, 0.0000000001) == 1, "1 vote");
+    assert(tc_near(tc_score(&r, 2), 1.0, 0.0000000001) == 1, "1 vote");
+    sng_vote_result_drop(&r);
+    return 0;
+}
+
+# rust src/collective.rs: test_plurality_tie
+fn test_plurality_tie() {
+    test_group("plurality_tie");
+    var votes[32];
+    tc_w3(&votes, 0, 1, 0);
+    store64(&votes + 24, 1);
+    var r: SngVoteResult;
+    assert_eq(sng_plurality_vote(&votes, 4, 2, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, SNG_NO_WINNER, "a tie: None");
+    sng_vote_result_drop(&r);
+    return 0;
+}
+
+# rust src/collective.rs: test_plurality_single_voter
+fn test_plurality_single_voter() {
+    test_group("plurality_single_voter");
+    var votes[8];
+    store64(&votes, 2);
+    var r: SngVoteResult;
+    assert_eq(sng_plurality_vote(&votes, 1, 3, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, 2, "candidate 2");
+    sng_vote_result_drop(&r);
+    return 0;
+}
+
+# rust src/collective.rs: test_plurality_empty_error
+fn test_plurality_empty_error() {
+    test_group("plurality_empty_error");
+    var r: SngVoteResult;
+    var votes[8];
+    assert(sng_plurality_vote(&votes, 0, 3, &r) != SNG_ERR_NONE, "no votes");
+    return 0;
+}
+
+# rust src/collective.rs: test_plurality_out_of_bounds_error
+fn test_plurality_out_of_bounds_error() {
+    test_group("plurality_out_of_bounds_error");
+    var votes[8];
+    store64(&votes, 5);
+    var r: SngVoteResult;
+    assert(sng_plurality_vote(&votes, 1, 3, &r) != SNG_ERR_NONE, "vote 5 of 3");
+    return 0;
+}
+
+# rust src/collective.rs: test_plurality_zero_candidates_error
+fn test_plurality_zero_candidates_error() {
+    test_group("plurality_zero_candidates_error");
+    var votes[8];
+    store64(&votes, 0);
+    var r: SngVoteResult;
+    assert(sng_plurality_vote(&votes, 1, 0, &r) != SNG_ERR_NONE, "no candidates");
+    return 0;
+}
+
+# rust src/collective.rs: test_borda_known_result
+fn test_borda_known_result() {
+    test_group("borda_known_result");
+    var flat[72];
+    tc_w3(&flat, 0, 1, 2);
+    tc_w3(&flat + 24, 1, 0, 2);
+    tc_w3(&flat + 48, 0, 2, 1);
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 3), 0, "three ballots");
+    var r: SngVoteResult;
+    assert_eq(sng_borda_count(&bs, 3, 3, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, 0, "A");
+    assert(tc_near(tc_score(&r, 0), 5.0, 0.0000000001) == 1, "A = 5");
+    assert(tc_near(tc_score(&r, 1), 3.0, 0.0000000001) == 1, "B = 3");
+    assert(tc_near(tc_score(&r, 2), 1.0, 0.0000000001) == 1, "C = 1");
+    sng_vote_result_drop(&r);
+    tc_drop_all(&bs, 3);
+    return 0;
+}
+
+# rust src/collective.rs: test_borda_empty_error
+fn test_borda_empty_error() {
+    test_group("borda_empty_error");
+    var bs[16];
+    var r: SngVoteResult;
+    assert(sng_borda_count(&bs, 0, 3, &r) != SNG_ERR_NONE, "no ballots");
+    return 0;
+}
+
+# rust src/collective.rs: test_borda_wrong_ballot_length_error
+fn test_borda_wrong_ballot_length_error() {
+    test_group("borda_wrong_ballot_length_error");
+    var flat[16];
+    store64(&flat, 0);
+    store64(&flat + 8, 1);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 2), 0, "a ballot of 2");
+    var r: SngVoteResult;
+    assert(sng_borda_count(&bs, 1, 3, &r) != SNG_ERR_NONE, "3 candidates");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_clear_winner
+fn test_condorcet_clear_winner() {
+    test_group("condorcet_clear_winner");
+    var flat[72];
+    tc_w3(&flat, 0, 1, 2);
+    tc_w3(&flat + 24, 0, 2, 1);
+    tc_w3(&flat + 48, 1, 0, 2);
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 3), 0, "three ballots");
+    var t, v = sng_condorcet_winner(&bs, 3, 3);
+    assert(is_ok(t) == 1 && v == 0, "A beats both");
+    tc_drop_all(&bs, 3);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_cycle_no_winner
+fn test_condorcet_cycle_no_winner() {
+    test_group("condorcet_cycle_no_winner");
+    var flat[72];
+    tc_w3(&flat, 0, 1, 2);
+    tc_w3(&flat + 24, 1, 2, 0);
+    tc_w3(&flat + 48, 2, 0, 1);
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 3), 0, "three ballots");
+    var t, v = sng_condorcet_winner(&bs, 3, 3);
+    assert(is_ok(t) == 1 && v == SNG_NO_WINNER, "a cycle: None");
+    tc_drop_all(&bs, 3);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_single_candidate
+fn test_condorcet_single_candidate() {
+    test_group("condorcet_single_candidate");
+    var flat[8];
+    store64(&flat, 0);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 1), 0, "one ballot");
+    var t, v = sng_condorcet_winner(&bs, 1, 1);
+    assert(is_ok(t) == 1 && v == 0, "the only candidate");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_majority_true
+fn test_majority_true() {
+    test_group("majority_true");
+    var votes[24];
+    tc_w3(&votes, 1, 1, 0);
+    var t, v = sng_majority_rule(&votes, 3);
+    assert(is_ok(t) == 1 && v == 1, "2 of 3");
+    return 0;
+}
+
+# rust src/collective.rs: test_majority_false
+fn test_majority_false() {
+    test_group("majority_false");
+    var votes[24];
+    tc_w3(&votes, 0, 0, 1);
+    var t, v = sng_majority_rule(&votes, 3);
+    assert(is_ok(t) == 1 && v == 0, "1 of 3");
+    return 0;
+}
+
+# rust src/collective.rs: test_majority_even_split_false
+fn test_majority_even_split_false() {
+    test_group("majority_even_split_false");
+    var votes[16];
+    store64(&votes, 1);
+    store64(&votes + 8, 0);
+    var t, v = sng_majority_rule(&votes, 2);
+    assert(is_ok(t) == 1 && v == 0, "1 of 2 is no majority");
+    return 0;
+}
+
+# rust src/collective.rs: test_majority_empty_error
+fn test_majority_empty_error() {
+    test_group("majority_empty_error");
+    var votes[8];
+    var t, v = sng_majority_rule(&votes, 0);
+    assert(is_err_result(t) == 1, "no votes");
+    return 0;
+}
+
+# rust src/collective.rs: test_ranked_ballot_serde_roundtrip
+fn test_ranked_ballot_serde_roundtrip() {
+    test_group("ranked_ballot_serde_roundtrip");
+    var flat[24];
+    tc_w3(&flat, 2, 0, 1);
+    var b: SngRankedBallot;
+    assert_eq(sng_ranked_ballot_new(&b, &flat, 3), SNG_ERR_NONE, "made");
+    var sb = str_builder_new();
+    assert_eq(sng_ranked_ballot_to_json(&b, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"ranking\":[2,0,1]}") == 1, "serde's text");
+    var back: SngRankedBallot;
+    assert_eq(sng_ranked_ballot_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_ranked_ballot_eq(&b, &back), 1, "equal");
+    sng_ranked_ballot_drop(&b);
+    sng_ranked_ballot_drop(&back);
+    return 0;
+}
+
+# rust src/collective.rs: test_vote_result_serde_roundtrip
+fn test_vote_result_serde_roundtrip() {
+    test_group("vote_result_serde_roundtrip");
+    var sc[24];
+    var x: f64 = 3.0;
+    store64(&sc, load64(&x));
+    x = 5.0;
+    store64(&sc + 8, load64(&x));
+    x = 2.0;
+    store64(&sc + 16, load64(&x));
+    var r: SngVoteResult;
+    assert_eq(sng_vote_result_new(&r, 1, &sc, 3), SNG_ERR_NONE, "Some(1)");
+    var sb = str_builder_new();
+    assert_eq(sng_vote_result_to_json(&r, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"winner\":1,\"scores\":[3.0,5.0,2.0]}") == 1, "serde's text");
+    var back: SngVoteResult;
+    assert_eq(sng_vote_result_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_vote_result_eq(&r, &back), 1, "equal");
+    sng_vote_result_drop(&r);
+    sng_vote_result_drop(&back);
+    x = 2.0;
+    store64(&sc, load64(&x));
+    store64(&sc + 8, load64(&x));
+    assert_eq(sng_vote_result_new(&r, SNG_NO_WINNER, &sc, 2), SNG_ERR_NONE, "None");
+    store64(sb + 8, 0);
+    assert_eq(sng_vote_result_to_json(&r, sb), SNG_ERR_NONE, "written");
+    assert(tc_text(sb, "{\"winner\":null,\"scores\":[2.0,2.0]}") == 1, "serde's text");
+    assert_eq(sng_vote_result_from_json(load64(sb), load64(sb + 8), &back), SNG_ERR_NONE, "read");
+    assert_eq(sng_vote_result_eq(&r, &back), 1, "equal");
+    sng_vote_result_drop(&r);
+    sng_vote_result_drop(&back);
+    return 0;
+}
+
+# rust src/collective.rs: test_borda_duplicate_candidate_error
+fn test_borda_duplicate_candidate_error() {
+    test_group("borda_duplicate_candidate_error");
+    var flat[24];
+    tc_w3(&flat, 0, 0, 1);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 3), 0, "a ballot naming 0 twice");
+    var r: SngVoteResult;
+    assert(sng_borda_count(&bs, 1, 3, &r) != SNG_ERR_NONE, "refused");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_duplicate_candidate_error
+fn test_condorcet_duplicate_candidate_error() {
+    test_group("condorcet_duplicate_candidate_error");
+    var flat[24];
+    tc_w3(&flat, 1, 1, 2);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 3), 0, "a ballot naming 1 twice");
+    var t, v = sng_condorcet_winner(&bs, 1, 3);
+    assert(is_err_result(t) == 1, "refused");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_borda_tie
+fn test_borda_tie() {
+    test_group("borda_tie");
+    var flat[32];
+    store64(&flat, 0);
+    store64(&flat + 8, 1);
+    store64(&flat + 16, 1);
+    store64(&flat + 24, 0);
+    var bs[32];
+    assert_eq(tc_ballots(&bs, &flat, 2, 2), 0, "opposite ballots");
+    var r: SngVoteResult;
+    assert_eq(sng_borda_count(&bs, 2, 2, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, SNG_NO_WINNER, "a tie");
+    sng_vote_result_drop(&r);
+    tc_drop_all(&bs, 2);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_zero_candidates_error
+fn test_condorcet_zero_candidates_error() {
+    test_group("condorcet_zero_candidates_error");
+    var flat[8];
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 0), 0, "an empty ballot");
+    var t, v = sng_condorcet_winner(&bs, 1, 0);
+    assert(is_err_result(t) == 1, "no candidates");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_huge_candidate_count_is_error_not_panic
+fn test_huge_candidate_count_is_error_not_panic() {
+    test_group("huge_candidate_count_is_error_not_panic");
+    var flat[8];
+    store64(&flat, 0);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 1), 0, "a ballot of 1");
+    var r: SngVoteResult;
+    assert(sng_plurality_vote(&flat, 1, 0 - 1, &r) != SNG_ERR_NONE, "plurality of usize::MAX candidates");
+    assert(sng_borda_count(&bs, 1, 0 - 1, &r) != SNG_ERR_NONE, "Borda");
+    var t, v = sng_condorcet_winner(&bs, 1, 0 - 1);
+    assert(is_err_result(t) == 1, "Condorcet");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_single_candidate_still_validates
+fn test_condorcet_single_candidate_still_validates() {
+    test_group("condorcet_single_candidate_still_validates");
+    var flat[8];
+    store64(&flat, 3);
+    var bs[16];
+    assert_eq(tc_ballots(&bs, &flat, 1, 1), 0, "a ballot naming 3");
+    var t, v = sng_condorcet_winner(&bs, 1, 1);
+    assert(is_err_result(t) == 1, "refused before the one-candidate answer");
+    tc_drop_all(&bs, 1);
+    return 0;
+}
+
+# rust src/collective.rs: test_condorcet_pairwise_tie_no_winner
+fn test_condorcet_pairwise_tie_no_winner() {
+    test_group("condorcet_pairwise_tie_no_winner");
+    var flat[32];
+    store64(&flat, 0);
+    store64(&flat + 8, 1);
+    store64(&flat + 16, 1);
+    store64(&flat + 24, 0);
+    var bs[32];
+    assert_eq(tc_ballots(&bs, &flat, 2, 2), 0, "opposite ballots");
+    var t, v = sng_condorcet_winner(&bs, 2, 2);
+    assert(is_ok(t) == 1 && v == SNG_NO_WINNER, "1-1: no strict majority");
+    tc_drop_all(&bs, 2);
+    return 0;
+}
+
+# rust tests/integration.rs: test_borda_elects_broadly_preferred
+fn test_borda_elects_broadly_preferred() {
+    test_group("borda_elects_broadly_preferred");
+    var flat[72];
+    tc_w3(&flat, 0, 1, 2);
+    tc_w3(&flat + 24, 2, 1, 0);
+    tc_w3(&flat + 48, 2, 1, 0);
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 3), 0, "three ballots");
+    var r: SngVoteResult;
+    assert_eq(sng_borda_count(&bs, 3, 3, &r), SNG_ERR_NONE, "counted");
+    assert_eq(r.winner, 2, "C: 4 points to B's 3 and A's 2");
+    sng_vote_result_drop(&r);
+    tc_drop_all(&bs, 3);
+    return 0;
+}
+
+# The port's own: 1.1.0's messages, their order, and a usize's bits (ADR-005 row 5).
+fn test_messages() {
+    test_group("messages");
+    var e: SngError;
+    var r: SngVoteResult;
+    var votes[24];
+    tc_w3(&votes, 0, 7, 0 - 1);
+    assert_eq(sng_plurality_vote(&votes, 3, 3, &r, &e), SNG_ERR_COMPUTATION_ERROR, "vote 7");
+    assert(tc_msg(&e, "computation error: vote index 7 out of bounds for 3 candidates") == 1,
+      "the first out of bounds");
+    store64(&votes + 8, 0 - 1);
+    assert_eq(sng_plurality_vote(&votes, 3, 3, &r, &e), SNG_ERR_COMPUTATION_ERROR, "vote usize::MAX");
+    assert(tc_msg(&e, "computation error: vote index 18446744073709551615 out of bounds for 3 candidates") == 1,
+      "as a usize");
+    assert_eq(sng_plurality_vote(&votes, 3, 0 - 1, &r, &e), SNG_ERR_COMPUTATION_ERROR, "usize::MAX candidates");
+    assert(tc_msg(&e, "computation error: cannot allocate 18446744073709551615 elements") == 1,
+      "the scores before the votes");
+    assert_eq(sng_plurality_vote(&votes, 0, 0, &r, &e), SNG_ERR_COMPUTATION_ERROR, "nothing at all");
+    assert(tc_msg(&e, "computation error: no votes cast") == 1, "no votes before no candidates");
+    assert_eq(sng_plurality_vote(&votes, 1, 0, &r, &e), SNG_ERR_COMPUTATION_ERROR, "no candidates");
+    assert(tc_msg(&e, "computation error: candidate_count must be > 0") == 1, "its message");
+    var flat[72];
+    tc_w3(&flat, 0, 1, 2);
+    tc_w3(&flat + 24, 2, 5, 0);
+    tc_w3(&flat + 48, 1, 1, 0);
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 3), 0, "three ballots");
+    assert_eq(sng_borda_count(&bs, 3, 3, &r, &e), SNG_ERR_COMPUTATION_ERROR, "ballot 1 names 5");
+    assert(tc_msg(&e, "computation error: candidate index 5 out of bounds for 3 candidates") == 1, "its message");
+    var t, v = sng_condorcet_winner(&bs + 32, 1, 3, &e);
+    assert(is_err_result(t) == 1 && tc_msg(&e, "computation error: duplicate candidate index 1 in ballot") == 1,
+      "a repeat");
+    assert_eq(sng_borda_count(&bs, 3, 0 - 1, &r, &e), SNG_ERR_COMPUTATION_ERROR, "usize::MAX candidates");
+    assert(tc_msg(&e, "computation error: ballot length 3 != candidate_count 18446744073709551615") == 1,
+      "the ballot's length first");
+    assert_eq(sng_borda_count(&bs, 0, 3, &r, &e), SNG_ERR_COMPUTATION_ERROR, "no ballots");
+    assert(tc_msg(&e, "computation error: no ballots cast") == 1, "its message");
+    var t2, v2 = sng_majority_rule(&votes, 0, &e);
+    assert(is_err_result(t2) == 1 && tc_msg(&e, "computation error: no votes cast") == 1, "majority");
+    assert_eq(r.count, 0, "out left empty on a refusal");
+    tc_drop_all(&bs, 3);
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: slices and null pointers (ADR-005 rows 5 and M2's review), a word as a vote, owned copies.
+fn test_slices_and_nulls() {
+    test_group("slices_and_nulls");
+    var e: SngError;
+    var r: SngVoteResult;
+    var b: SngRankedBallot;
+    assert_eq(sng_ranked_ballot_new(&b, 0, 2, &e), SNG_ERR_COMPUTATION_ERROR, "a null ranking with entries");
+    assert_eq(sng_ranked_ballot_new(&b, 0, 0 - 1, &e), SNG_ERR_COMPUTATION_ERROR, "a negative length");
+    assert(tc_msg(&e, "computation error: ranking.len() must be non-negative, got -1") == 1, "its message");
+    assert_eq(sng_ranked_ballot_new(0, 0, 0, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(sng_ranked_ballot_new(&b, 0, 0), SNG_ERR_NONE, "an empty ballot");
+    assert_eq(b.len, 0, "empty");
+    assert_eq(sng_plurality_vote(0, 3, 2, &r, &e), SNG_ERR_COMPUTATION_ERROR, "null votes");
+    assert_eq(sng_plurality_vote(0, 0, 2, 0, &e), SNG_ERR_COMPUTATION_ERROR, "a null out");
+    assert_eq(sng_borda_count(0, 2, 2, &r, &e), SNG_ERR_COMPUTATION_ERROR, "null ballots");
+    var t, v = sng_condorcet_winner(0, 0 - 3, 2, &e);
+    assert(is_err_result(t) == 1 && v == SNG_ERR_COMPUTATION_ERROR, "a negative count");
+    var words[24];
+    tc_w3(&words, 7, 0 - 1, 0);
+    var t2, v2 = sng_majority_rule(&words, 3);
+    assert(is_ok(t2) == 1 && v2 == 1, "any word not 0 is yes: 2 of 3");
+    var flat[24];
+    tc_w3(&flat, 2, 0, 1);
+    assert_eq(sng_ranked_ballot_new(&b, &flat, 3), SNG_ERR_NONE, "made");
+    store64(&flat, 9);
+    assert_eq(load64(b.ranking), 2, "a copy, not a view");
+    var c: SngRankedBallot;
+    assert_eq(sng_ranked_ballot_clone(&c, &b), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_ranked_ballot_eq(&c, &b), 1, "equal");
+    store64(c.ranking + 8, 1);
+    assert_eq(sng_ranked_ballot_eq(&c, &b), 0, "differ");
+    assert_eq(sng_ranked_ballot_eq(0, &b), 0, "null equals nothing");
+    sng_ranked_ballot_drop(&c);
+    sng_ranked_ballot_drop(&b);
+    sng_ranked_ballot_drop(&b);
+    sng_ranked_ballot_drop(0);
+    var sc[16];
+    var z: f64 = 0.0;
+    store64(&sc, load64(&z));
+    store64(&sc + 8, 0x7FF8000000000000);
+    assert_eq(sng_vote_result_new(&r, 0, &sc, 2), SNG_ERR_NONE, "made");
+    var q: SngVoteResult;
+    assert_eq(sng_vote_result_clone(&q, &r), SNG_ERR_NONE, "cloned");
+    assert_eq(sng_vote_result_eq(&q, &r), 0, "a NaN score equals nothing");
+    store64(q.scores + 8, 0);
+    store64(r.scores + 8, 0x8000000000000000);
+    assert_eq(sng_vote_result_eq(&q, &r), 1, "+0 equals -0");
+    q.winner = 1;
+    assert_eq(sng_vote_result_eq(&q, &r), 0, "the winners differ");
+    sng_vote_result_drop(&q);
+    sng_vote_result_drop(&r);
+    sng_vote_result_drop(0);
+    return 0;
+}
+
+# The port's own: the JSON forms serde reads, and what it refuses.
+fn test_json_forms() {
+    test_group("json_forms");
+    var b: SngRankedBallot;
+    var r: SngVoteResult;
+    var e: SngError;
+    var seq = " [[3,1,2]] ";
+    assert_eq(sng_ranked_ballot_from_json(seq, strlen(seq), &b), SNG_ERR_NONE, "the sequence form");
+    assert(b.len == 3 && load64(b.ranking) == 3, "read");
+    sng_ranked_ballot_drop(&b);
+    var empty = "{\"ranking\":[],\"x\":[1]}";
+    assert_eq(sng_ranked_ballot_from_json(empty, strlen(empty), &b), SNG_ERR_NONE, "empty, an unknown member");
+    assert_eq(b.len, 0, "no candidates");
+    var bad = "{\"ranking\":[1,-1]}";
+    assert_eq(sng_ranked_ballot_from_json(bad, strlen(bad), &b, &e), SNG_ERR_DESERIALIZE, "a negative index");
+    var big = "{\"ranking\":[9223372036854775808]}";
+    assert_eq(sng_ranked_ballot_from_json(big, strlen(big), &b, &e), SNG_ERR_DESERIALIZE, "2^63 (row 5)");
+    var flt = "{\"ranking\":[1.0]}";
+    assert_eq(sng_ranked_ballot_from_json(flt, strlen(flt), &b, &e), SNG_ERR_DESERIALIZE, "a float");
+    var vseq = "[null,[1,-0.5e1]]";
+    assert_eq(sng_vote_result_from_json(vseq, strlen(vseq), &r), SNG_ERR_NONE, "the sequence form");
+    var m5: f64 = tc_score(&r, 1);
+    var want: f64 = -5.0;
+    assert(r.winner == SNG_NO_WINNER && r.count == 2 && m5 == want, "read");
+    sng_vote_result_drop(&r);
+    var nul = "{\"winner\":0,\"scores\":[null]}";
+    assert_eq(sng_vote_result_from_json(nul, strlen(nul), &r, &e), SNG_ERR_DESERIALIZE, "a null score");
+    var miss = "{\"scores\":[]}";
+    assert_eq(sng_vote_result_from_json(miss, strlen(miss), &r, &e), SNG_ERR_DESERIALIZE, "no winner field");
+    var wf = "{\"winner\":1.5,\"scores\":[]}";
+    assert_eq(sng_vote_result_from_json(wf, strlen(wf), &r, &e), SNG_ERR_DESERIALIZE, "a float winner");
+    var trail = "{\"winner\":null,\"scores\":[]} x";
+    assert_eq(sng_vote_result_from_json(trail, strlen(trail), &r, &e), SNG_ERR_DESERIALIZE, "trailing text");
+    assert(r.count == 0 && b.len == 0, "outs left empty");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The port's own: every allocation of a count refused in turn, refused cleanly, then granted.
+fn test_refused_allocations() {
+    test_group("refused_allocations");
+    var flat[120];
+    var k = 0;
+    while (k < 15) {
+        store64(&flat + k * 8, (k + k / 5) % 5);
+        k = k + 1;
+    }
+    var bs[48];
+    assert_eq(tc_ballots(&bs, &flat, 3, 5), 0, "three ballots of 5");
+    var e: SngError;
+    var r: SngVoteResult;
+    var clean = 1;
+    var which = 0;
+    while (which < 3) {
+        var live = _sng_alloc_live_blocks();
+        var done = 0;
+        var j = 0;
+        while (done == 0 && j < 10) {
+            _sng_alloc_fail_after(j);
+            var c = SNG_ERR_NONE;
+            if (which == 0) {
+                c = sng_plurality_vote(&flat, 15, 5, &r, &e);
+            } elif (which == 1) {
+                c = sng_borda_count(&bs, 3, 5, &r, &e);
+            } else {
+                var t, v = sng_condorcet_winner(&bs, 3, 5, &e);
+                if (is_err_result(t) == 1) { c = v; }
+            }
+            _sng_alloc_fail_after(0 - 1);
+            if (c == SNG_ERR_NONE) {
+                done = 1;
+                if (which < 2) { sng_vote_result_drop(&r); }
+            } elif ((c != SNG_ERR_OUT_OF_MEMORY && c != SNG_ERR_COMPUTATION_ERROR) || r.count != 0) {
+                clean = 0;
+            }
+            if (_sng_scratch_claimed() != 0) { clean = 0; }
+            j = j + 1;
+        }
+        if (done == 0 || _sng_alloc_live_blocks() != live) { clean = 0; }
+        which = which + 1;
+    }
+    assert(clean == 1, "each refused cleanly, then granted");
+    tc_drop_all(&bs, 3);
+    return 0;
+}
+
+# The port's own (ADR-008): after a warm-up, 10^3 rounds of every count and the JSON move neither the heap nor the pool.
+fn test_soak() {
+    test_group("soak");
+    var flat[400];
+    var k = 0;
+    while (k < 50) {
+        store64(&flat + k * 8, (k * 3) % 10);
+        k = k + 1;
+    }
+    var bs[160];
+    var e = 0;
+    k = 0;
+    while (k < 10) {
+        var row[40];
+        var j = 0;
+        while (j < 5) {
+            store64(&row + j * 8, (k + j) % 5);
+            j = j + 1;
+        }
+        e = e + sng_ranked_ballot_new(&bs + k * 16, &row, 5);
+        k = k + 1;
+    }
+    assert_eq(e, 0, "ten ballots");
+    var sb = str_builder_new();
+    var r: SngVoteResult;
+    var back: SngVoteResult;
+    var round = 0 - 1;
+    var bump = 0;
+    var arena = 0;
+    var live = 0;
+    var held = 0;
+    var same = 1;
+    while (round < 1000) {
+        if (round == 0) {
+            bump = alloc_used();
+            arena = _fl_arena;
+            live = _sng_alloc_live_blocks();
+            held = _sng_scratch_bytes();
+        }
+        var c = sng_plurality_vote(&flat, 50, 10, &r);
+        sng_vote_result_drop(&r);
+        c = c + sng_borda_count(&bs, 10, 5, &r);
+        store64(sb + 8, 0);
+        c = c + sng_vote_result_to_json(&r, sb);
+        c = c + sng_vote_result_from_json(load64(sb), load64(sb + 8), &back);
+        if (sng_vote_result_eq(&r, &back) != 1) { same = 0; }
+        sng_vote_result_drop(&r);
+        sng_vote_result_drop(&back);
+        var t, v = sng_condorcet_winner(&bs, 10, 5);
+        if (c != 0 || is_ok(t) != 1) { same = 0; }
+        round = round + 1;
+    }
+    assert(same == 1, "the same answers each round");
+    assert(alloc_used() == bump && _fl_arena == arena, "the bump heap and the arena unmoved");
+    assert(_sng_alloc_live_blocks() == live && _sng_scratch_bytes() == held, "the live blocks and the pool unmoved");
+    tc_drop_all(&bs, 10);
+    return 0;
+}
+
+# Every test; the exit code is the failure count, clamped to 1.
+fn main() {
+    alloc_init();
+    test_plurality_clear_winner();
+    test_plurality_tie();
+    test_plurality_single_voter();
+    test_plurality_empty_error();
+    test_plurality_out_of_bounds_error();
+    test_plurality_zero_candidates_error();
+    test_borda_known_result();
+    test_borda_empty_error();
+    test_borda_wrong_ballot_length_error();
+    test_condorcet_clear_winner();
+    test_condorcet_cycle_no_winner();
+    test_condorcet_single_candidate();
+    test_majority_true();
+    test_majority_false();
+    test_majority_even_split_false();
+    test_majority_empty_error();
+    test_ranked_ballot_serde_roundtrip();
+    test_vote_result_serde_roundtrip();
+    test_borda_duplicate_candidate_error();
+    test_condorcet_duplicate_candidate_error();
+    test_borda_tie();
+    test_condorcet_zero_candidates_error();
+    test_huge_candidate_count_is_error_not_panic();
+    test_condorcet_single_candidate_still_validates();
+    test_condorcet_pairwise_tie_no_winner();
+    test_borda_elects_broadly_preferred();
+    test_messages();
+    test_slices_and_nulls();
+    test_json_forms();
+    test_refused_allocations();
+    test_soak();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

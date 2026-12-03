@@ -1847,6 +1847,152 @@ def network_model(fn, ins):
         return f.toks
 
 
+# ── collective (M4a part 1), modelled separately from gen.py ──
+
+def vc_text(literal):
+    """A message literal of collective.rs (a template quoted as 1.1.0 writes it), which must be in the source, once or
+    more (`no votes cast` is in two functions)."""
+    if literal not in lib_text("collective"):
+        raise ValueError(f"validate: collective.rs has no {literal!r}")
+    return literal
+
+
+def vc_fail(text):
+    raise VFail(["E:ComputationError", s_tok(text)])
+
+
+def vc_permutation(ranking, cc):
+    """validate_ballot: the length, then each index in order, in range and not seen before."""
+    if len(ranking) != cc:
+        vc_text('"ballot length {} != candidate_count {candidate_count}"')
+        vc_fail(f"ballot length {len(ranking)} != candidate_count {cc}")
+    seen = []
+    for c in ranking:
+        if not c < cc:
+            vc_text('"candidate index {c} out of bounds for {candidate_count} candidates"')
+            vc_fail(f"candidate index {c} out of bounds for {cc} candidates")
+        if c in seen:
+            vc_text('"duplicate candidate index {c} in ballot"')
+            vc_fail(f"duplicate candidate index {c} in ballot")
+        seen.append(c)
+
+
+def vc_lone_top(scores):
+    """The candidate alone at the top: every score within 2^-52 of the largest counts as a top one."""
+    best = -math.inf
+    for s in scores:
+        best = r_max(best, s)
+    tops = [k for k in range(len(scores)) if abs(scores[k] - best) < 2.0 ** -52]
+    return tops[0] if len(tops) == 1 else None
+
+
+def vc_result(winner, scores):
+    return ["n:" if winner is None else f"i:{winner}", f"v:{len(scores)}"] + [f_tok(x) for x in scores]
+
+
+def vc_vec(nc, elem):
+    if nc * elem >= 2 ** 63:
+        vc_fail(fill(ERR_FORMS["alloc"], len=str(nc)))
+
+
+def vc_ballot_list(ins):
+    count = int(ins[0][2:])
+    at, out = 1, []
+    for _ in range(count):
+        size = int(ins[at][2:])
+        out.append([tok_i(x) % TWO64 for x in ins[at + 1:at + 1 + size]])
+        at += 1 + size
+    return out, tok_i(ins[at]) % TWO64
+
+
+def collective_model(fn, ins):
+    try:
+        if fn == "plurality_vote":
+            count = int(ins[0][2:])
+            votes = [tok_i(x) % TWO64 for x in ins[1:1 + count]]
+            nc = tok_i(ins[1 + count]) % TWO64
+            if not votes:
+                vc_fail(vc_text("no votes cast"))
+            if nc == 0:
+                vc_fail(vc_text("candidate_count must be > 0"))
+            vc_vec(nc, 8)
+            tally = {}
+            for v in votes:
+                if not v < nc:
+                    vc_text('"vote index {v} out of bounds for {candidate_count} candidates"')
+                    vc_fail(f"vote index {v} out of bounds for {nc} candidates")
+                tally[v] = tally.get(v, 0) + 1
+            scores = [float(tally.get(c, 0)) for c in range(nc)]
+            return vc_result(vc_lone_top(scores), scores)
+        if fn in ("borda_count", "condorcet_winner"):
+            ballots, nc = vc_ballot_list(ins)
+            if not ballots:
+                vc_fail(vc_text("no ballots cast"))
+            if nc == 0:
+                vc_fail(vc_text("candidate_count must be > 0"))
+            for b in ballots:
+                vc_permutation(b, nc)
+            if fn == "borda_count":
+                vc_vec(nc, 8)
+                points = [0.0] * nc
+                for b in ballots:
+                    for rank in range(len(b)):
+                        points[b[rank]] = points[b[rank]] + (float(nc) - 1.0 - float(rank))
+                return vc_result(vc_lone_top(points), points)
+            if nc == 1:
+                return ["i:0"]
+            for w in range(nc):
+                beats = 0
+                for j in range(nc):
+                    if j != w:
+                        ahead = sum(1 for b in ballots if b.index(w) < b.index(j))
+                        beats += 2 * ahead > len(ballots)
+                if beats == nc - 1:
+                    return [f"i:{w}"]
+            return ["n:"]
+        if fn == "majority_rule":
+            votes = [tok_i(x) for x in ins[1:1 + int(ins[0][2:])]]
+            if not votes:
+                vc_fail(vc_text("no votes cast"))
+            return [f"i:{int(2 * sum(1 for v in votes if v) > len(votes))}"]
+        if fn == "RankedBallot::new":
+            return list(ins)
+        if fn == "RankedBallot::to_json":
+            return [s_tok(json.dumps({"ranking": [tok_i(x) for x in ins[1:]]}, separators=(",", ":")))]
+        if fn == "VoteResult::new":
+            return list(ins)
+        if fn == "VoteResult::to_json":
+            winner = None if ins[0] == "n:" else tok_i(ins[0])
+            scores = [vg_num(tok_f(x)) for x in ins[2:]]
+            return [s_tok('{"winner":' + ("null" if winner is None else str(winner)) + ',"scores":[' +
+                          ",".join(scores) + "]}")]
+        if fn in ("RankedBallot::from_json", "VoteResult::from_json"):
+            try:
+                node = VDoc(tok_raw(ins[0])).document()
+
+                def usize(n):
+                    if n[0] != "num" or v_num(n[1])[0] != "u64":
+                        raise VRefuse()
+                    return v_num(n[1])[1]
+                if fn == "RankedBallot::from_json":
+                    got = v_struct(node, ("ranking",))
+                    if got["ranking"][0] != "arr":
+                        raise VRefuse()
+                    idx = [usize(x) for x in got["ranking"][1]]
+                    return [f"v:{len(idx)}"] + [f"i:{as_i64(x)}" for x in idx]
+                got = v_struct(node, ("winner", "scores"))
+                winner = None if got["winner"][0] == "null" else usize(got["winner"])
+                if got["scores"][0] != "arr":
+                    raise VRefuse()
+                return vc_result(None if winner is None else as_i64(winner),
+                                 [v_f64_field(x) for x in got["scores"][1]])
+            except VRefuse:
+                return ["E:Deserialize"]
+        return None
+    except VFail as f:
+        return f.toks
+
+
 def json_model(fn, ins):
     if fn in ("json::read_f64", "json::read_usize", "SanghaError::from_json"):
         return json_read_model(fn, tok_raw(ins[0]))
@@ -1916,6 +2062,9 @@ def model(fn, ins, consts):
     net_rows = network_model(fn, ins)
     if net_rows is not None:
         return net_rows
+    col_rows = collective_model(fn, ins)
+    if col_rows is not None:
+        return col_rows
     if fn == "Lcg::next_u64":
         seed, n = tok_i(ins[0]), tok_i(ins[1])
         return [f"v:{n}"] + [f"i:{as_i64(w)}" for w in lcg_words(seed, n)]

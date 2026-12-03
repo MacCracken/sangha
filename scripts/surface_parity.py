@@ -28,9 +28,9 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
-          "network"]
+          "network", "collective"]
 SCHEDULED = {
-    "collective": "M4a", "coordination": "M4b", "coalition": "M5a",
+    "coordination": "M4b", "coalition": "M5a",
     "trust": "M5b", "contagion": "M6",
 }
 WIRING = {"lib": "module declarations and the features: the [lib] module list (ADR-004)"}
@@ -43,6 +43,9 @@ TYPES = {
     "Strategy": ("SngStrategy", "strategy"),
     "NashEquilibrium": ("SngNashEquilibrium", "nash_equilibrium"),
     "SocialNetwork": ("SngSocialNetwork", "network"),           # P6's own example: `sng_network_add_edge`
+    "RankedBallot": ("SngRankedBallot", "ranked_ballot"),
+    "VoteResult": ("SngVoteResult", "vote_result"),
+    "AggregationMethod": ("SngAggregationMethod", "aggregation_method"),
 }
 MAPPED = {
     "error::SanghaError: Display": ["fn sng_error_message", "fn sng_error_name", "struct SngError"],
@@ -56,6 +59,11 @@ MAPPED = {
 }
 STDLIB = {"error::type Result": "lib/result.cyr's value-form Result, with SNG_ERR_* codes (ADR-005 row 1)"}
 WAITING = {
+    # collective (M4a part 1 ported the voting): the wisdom of crowds and the jury theorem in part 2.
+    "collective::enum AggregationMethod": "M4a part 2", "collective::AggregationMethod: Serialize": "M4a part 2",
+    "collective::AggregationMethod: Deserialize": "M4a part 2", "collective::wisdom_of_crowds": "M4a part 2",
+    "collective::jury_theorem": "M4a part 2", "collective::AggregationMethod::Mean": "M4a part 2",
+    "collective::AggregationMethod::Median": "M4a part 2", "collective::AggregationMethod::TrimmedMean": "M4a part 2",
 }
 
 

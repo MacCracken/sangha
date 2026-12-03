@@ -58,6 +58,10 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
       single-threaded, each lattice list reserved once, the pushes and the `Lcg`'s step written out (ADR-008
       amended). What remains is mostly one allocation and one free per list (about 70 µs of it, and a third of
       `barabasi_albert_100_3`): a first-block slab is the candidate for M3's review.
+  - ¶ The voting twins (M4a part 1, 2026-12-03): the lowest of three pinned runs at load 4. Borda drops each
+    `VoteResult` inside the loop, as criterion drops 1.1.0's. Each check of a ballot writes its index test out as the
+    usize test it is once the length has matched: Condorcet 11.3 → 10.0 µs interleaved. Hoisting a ballot's fields
+    for the pair loop measured slower (12.2 µs) and was not kept.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius / Rust |
@@ -80,9 +84,9 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
 | `influence/conformity_threshold` | 9.98 ns | A | 65 ns | 6.5× |
 | `influence/bass_diffusion` | 4.95 ns | B | 27 ns | 5.5× |
 | `group/social_loafing` | 8.06 ns | B | 73 ns | 9.1× |
-| `collective/borda_count_50v_5c` | 818 ns | B | — | — |
+| `collective/borda_count_50v_5c` | 818 ns | B | 3.36 µs ¶ | 4.1× |
 | `collective/jury_theorem_101` | 889 ns | B | — | — |
-| `collective/condorcet_50v_10c` | 2.17 µs | B | — | — |
+| `collective/condorcet_50v_10c` | 2.17 µs | B | 10.8 µs ¶ | 5.0× |
 | `collective/wisdom_median_1001` | 2.47 µs | B | — | — |
 | `collective/wisdom_trimmed_mean_1001` | 4.51 µs | B | — | — |
 | `coalition/shapley_value_10p` | 15.8 µs | B | — | — |

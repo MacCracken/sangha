@@ -33,6 +33,7 @@ include "src/opinion.cyr"
 include "src/inequality.cyr"
 include "src/game_theory.cyr"
 include "src/network.cyr"
+include "src/collective.cyr"
 
 # Every result is folded into this word, so no loop is dead code.
 var _bn_sink = 0;
@@ -775,6 +776,64 @@ fn bench_network_betweenness(): i64 {
     return 0;
 }
 
+# 1.1.0's ballots for its voting benchmarks into bs (16 bytes a ballot): 50 ballots of `c` candidates, ballot i the
+# rotation (i, i + 1, …) mod c.
+fn bench_ballots(bs, c): i64 {
+    var e = 0;
+    var row[80];
+    var i = 0;
+    while (i < 50) {
+        var k = 0;
+        while (k < c) {
+            store64(&row + k * 8, (i + k) % c);
+            k = k + 1;
+        }
+        e = e + sng_ranked_ballot_new(bs + i * 16, &row, c);
+        i = i + 1;
+    }
+    return e;
+}
+
+# collective/borda_count_50v_5c: borda_count of 50 ballots of 5, 10^5 times, each result dropped (as criterion drops
+# 1.1.0's); collective/condorcet_50v_10c: condorcet_winner of 50 ballots of 10, 10^5 times.
+fn bench_collective(): i64 {
+    var bs[800];
+    _bn_sink = _bn_sink + bench_ballots(&bs, 5);
+    var r: SngVoteResult;
+    var b = bench_new("collective/borda_count_50v_5c");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < 100000) {
+        _bn_sink = _bn_sink + sng_borda_count(&bs, 50, 5, &r);
+        sng_vote_result_drop(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, 100000);
+    bench_report(b);
+    i = 0;
+    while (i < 50) {
+        sng_ranked_ballot_drop(&bs + i * 16);
+        i = i + 1;
+    }
+    _bn_sink = _bn_sink + bench_ballots(&bs, 10);
+    var c = bench_new("collective/condorcet_50v_10c");
+    bench_batch_start(c);
+    i = 0;
+    while (i < 100000) {
+        var t, v = sng_condorcet_winner(&bs, 50, 10);
+        _bn_sink = _bn_sink + t + v;
+        i = i + 1;
+    }
+    bench_batch_stop(c, 100000);
+    bench_report(c);
+    i = 0;
+    while (i < 50) {
+        sng_ranked_ballot_drop(&bs + i * 16);
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Cyrius-only (1.1.0 has no benchmark of these): building the 1,000-node, k = 10 lattice through add_edge (5,000
 # edges, every list grown from empty) and dropping it; the 100-node lattice written as JSON and read back (validated);
 # its degree distribution.
@@ -862,6 +921,7 @@ fn main(): i64 {
     bench_network_paths();
     bench_network_betweenness();
     bench_network_cyrius();
+    bench_collective();
     if (_bn_sink == 1) { print("", 0); }
     return 0;
 }

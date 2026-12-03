@@ -6,12 +6,12 @@
 > milestone (or part) hasn't come. The golden corpus (`tests/golden/`) checks every ported function on its grid
 > besides. The doc test (`src/lib.rs`) and the example (`examples/basic.rs`) port at M7.
 
-**425 Rust tests:** 196 ported; 47 at M4a, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
+**425 Rust tests:** 222 ported; 21 at M4a part 2, 62 at M4b, 33 at M5a, 40 at M5b, 47 at M6.
 
 | Rust file | Tests | Ported | Due, unported | Later (milestone) |
 |---|---:|---:|---:|---|
 | `src/coalition.rs` | 32 | 0 | 0 | 32 (M5a) |
-| `src/collective.rs` | 45 | 0 | 0 | 45 (M4a) |
+| `src/collective.rs` | 45 | 25 | 0 | 20 (M4a part 2) |
 | `src/contagion.rs` | 46 | 0 | 0 | 46 (M6) |
 | `src/coordination.rs` | 60 | 0 | 0 | 60 (M4b) |
 | `src/error.rs` | 11 | 11 | 0 | — |
@@ -24,13 +24,38 @@
 | `src/opinion.rs` | 23 | 23 | 0 | — |
 | `src/population.rs` | 21 | 21 | 0 | — |
 | `src/trust.rs` | 39 | 0 | 0 | 39 (M5b) |
-| `tests/integration.rs` | 14 | 7 | 0 | 2 (M4a), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
-| **Total** | **425** | **196** | **0** | |
+| `tests/integration.rs` | 14 | 8 | 0 | 1 (M4a part 2), 2 (M4b), 1 (M5a), 1 (M5b), 1 (M6) |
+| **Total** | **425** | **222** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
+| `src/collective.rs` `test_borda_duplicate_candidate_error` | `tests/collective.tcyr` `test_borda_duplicate_candidate_error` |
+| `src/collective.rs` `test_borda_empty_error` | `tests/collective.tcyr` `test_borda_empty_error` |
+| `src/collective.rs` `test_borda_known_result` | `tests/collective.tcyr` `test_borda_known_result` |
+| `src/collective.rs` `test_borda_tie` | `tests/collective.tcyr` `test_borda_tie` |
+| `src/collective.rs` `test_borda_wrong_ballot_length_error` | `tests/collective.tcyr` `test_borda_wrong_ballot_length_error` |
+| `src/collective.rs` `test_condorcet_clear_winner` | `tests/collective.tcyr` `test_condorcet_clear_winner` |
+| `src/collective.rs` `test_condorcet_cycle_no_winner` | `tests/collective.tcyr` `test_condorcet_cycle_no_winner` |
+| `src/collective.rs` `test_condorcet_duplicate_candidate_error` | `tests/collective.tcyr` `test_condorcet_duplicate_candidate_error` |
+| `src/collective.rs` `test_condorcet_pairwise_tie_no_winner` | `tests/collective.tcyr` `test_condorcet_pairwise_tie_no_winner` |
+| `src/collective.rs` `test_condorcet_single_candidate` | `tests/collective.tcyr` `test_condorcet_single_candidate` |
+| `src/collective.rs` `test_condorcet_single_candidate_still_validates` | `tests/collective.tcyr` `test_condorcet_single_candidate_still_validates` |
+| `src/collective.rs` `test_condorcet_zero_candidates_error` | `tests/collective.tcyr` `test_condorcet_zero_candidates_error` |
+| `src/collective.rs` `test_huge_candidate_count_is_error_not_panic` | `tests/collective.tcyr` `test_huge_candidate_count_is_error_not_panic` |
+| `src/collective.rs` `test_majority_empty_error` | `tests/collective.tcyr` `test_majority_empty_error` |
+| `src/collective.rs` `test_majority_even_split_false` | `tests/collective.tcyr` `test_majority_even_split_false` |
+| `src/collective.rs` `test_majority_false` | `tests/collective.tcyr` `test_majority_false` |
+| `src/collective.rs` `test_majority_true` | `tests/collective.tcyr` `test_majority_true` |
+| `src/collective.rs` `test_plurality_clear_winner` | `tests/collective.tcyr` `test_plurality_clear_winner` |
+| `src/collective.rs` `test_plurality_empty_error` | `tests/collective.tcyr` `test_plurality_empty_error` |
+| `src/collective.rs` `test_plurality_out_of_bounds_error` | `tests/collective.tcyr` `test_plurality_out_of_bounds_error` |
+| `src/collective.rs` `test_plurality_single_voter` | `tests/collective.tcyr` `test_plurality_single_voter` |
+| `src/collective.rs` `test_plurality_tie` | `tests/collective.tcyr` `test_plurality_tie` |
+| `src/collective.rs` `test_plurality_zero_candidates_error` | `tests/collective.tcyr` `test_plurality_zero_candidates_error` |
+| `src/collective.rs` `test_ranked_ballot_serde_roundtrip` | `tests/collective.tcyr` `test_ranked_ballot_serde_roundtrip` |
+| `src/collective.rs` `test_vote_result_serde_roundtrip` | `tests/collective.tcyr` `test_vote_result_serde_roundtrip` |
 | `src/error.rs` `test_error_display` | `tests/error.tcyr` `test_error_display` |
 | `src/error.rs` `test_error_serde_roundtrip` | `tests/json.tcyr` `test_error_serde_roundtrip` |
 | `src/error.rs` `test_finite_result` | `tests/error.tcyr` `test_finite_result` |
@@ -221,6 +246,7 @@
 | `src/population.rs` `test_sir_trajectory_length` | `tests/population.tcyr` `test_sir_trajectory_length` |
 | `src/population.rs` `test_sir_trajectory_validates_initial_state` | `tests/population.tcyr` `test_sir_trajectory_validates_initial_state` |
 | `tests/integration.rs` `test_barabasi_albert_small_world_property` | `tests/network.tcyr` `test_barabasi_albert_small_world_property` |
+| `tests/integration.rs` `test_borda_elects_broadly_preferred` | `tests/collective.tcyr` `test_borda_elects_broadly_preferred` |
 | `tests/integration.rs` `test_gini_equal` | `tests/inequality.tcyr` `test_gini_equal` |
 | `tests/integration.rs` `test_herd_immunity_r0_3` | `tests/population.tcyr` `test_herd_immunity_r0_3` |
 | `tests/integration.rs` `test_logistic_growth_max_at_half_k` | `tests/population.tcyr` `test_integration_logistic_max_at_half_k` |

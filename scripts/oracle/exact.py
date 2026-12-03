@@ -516,6 +516,34 @@ def d_ba_weights(toks):
     return [Fraction(1)] * (2 * (m * (m - 1) // 2 + (n - m) * m))
 
 
+# ── collective (M4a part 1): the counts' definitions, exactly. A refused call has no float output ──
+
+def e_plurality(votes, cc):
+    """Each candidate's number of votes; nothing when 1.1.0 refuses (no votes, no candidates, a vote out of range, a
+    candidate count whose scores can't exist)."""
+    votes = [v % 2 ** 64 for v in votes]
+    cc %= 2 ** 64
+    if not votes or cc == 0 or cc * 8 >= 2 ** 63 or any(v >= cc for v in votes):
+        return []
+    return [Fraction(votes.count(c)) for c in range(cc)]
+
+
+def e_borda(ballots, cc):
+    """Each candidate's Borda points, Σ over the ballots of n − 1 − its rank; nothing when a ballot is no permutation
+    of the candidates."""
+    cc %= 2 ** 64
+    ok = ballots and cc > 0 and all(sorted(b) == list(range(cc)) for b in ballots)
+    if not ok:
+        return []
+    return [Fraction(sum(cc - 1 - b.index(c) for b in ballots)) for c in range(cc)]
+
+
+def e_vote_doc(text):
+    v = d_json_tree(text)
+    scores = v["scores"] if isinstance(v, dict) else v[1]
+    return [Fraction(x) for x in scores]
+
+
 def d_network_from_json(toks):
     v = d_json_tree(unquote(toks[0][2:]))
     edges = v["edges"] if isinstance(v, dict) else v[1]
@@ -811,6 +839,10 @@ def models(root):
         "slice::select_nth_unstable_by(f64::total_cmp)": ("the k-th in total order",
                                                           lambda a: [ext(total_order(a[0])[a[1]])]),
     }
+    table["plurality_vote"] = ("each candidate's vote count", lambda a: e_plurality(a[0], a[1]))
+    table["borda_count"] = ("Σ (n − 1 − rank) per candidate", lambda a: e_borda(a[0], a[1]))
+    table["VoteResult::new"] = ("the scores given", lambda a: [ext(x) for x in a[1]])
+    table["VoteResult::from_json"] = ("the decimals the document spells", lambda a: e_vote_doc(a[0]))
     # network's clustering and paths (M3c part 1), on a written network or on a generated one.
     paths = {"clustering_coefficient": "the linked fraction of the k(k−1)/2 neighbour pairs, exact",
              "average_clustering_coefficient": "the mean of every node's coefficient, exact",

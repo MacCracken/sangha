@@ -49,6 +49,20 @@ fn _sng_sz_mul(a, b): i64 {
     return a * b;
 }
 
+# Copies n words from src to dst (inequality's sorted copies, collective's ballots and scores; M3's
+# third user moved it here from src/inequality.cyr).
+#
+# UPSTREAM(L12): cyrius: addendum to 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies (drafted). `memcpy`
+#   moves a byte per iteration, 7.9× slower than this loop on 1,000 doubles; convert once it moves words.
+fn _sng_copy_words(dst, src, n): i64 {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k * 8, load64(src + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
 # ── the counted allocator ───────────────────────────────────────────────────────────────
 
 var _sng_alloc_live = 0;

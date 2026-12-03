@@ -66,7 +66,10 @@ Modules (in tests/golden/modules.txt order):
   nodes. 1.1.0's three recorded Barabási-Albert fingerprints, read from its test text, must come out of the model.
   And (M3c part 1) clustering, transcribed with its two paths, `shortest_path` and `average_path_length` (B; the
   paths A): 103 networks, each four ways, and `kind(generator)` rows on generated networks to 10^4 nodes; and (M3c
-  part 2) `betweenness_centrality` (B), Brandes transcribed, on the same networks and six generated ones.
+  part 2) `betweenness_centrality` (B), Brandes transcribed, on the same networks and six generated ones;
+- collective: src/collective.rs (M4a part 1), class A: `plurality_vote`, `borda_count`, `condorcet_winner` and
+  `majority_rule` over 1.1.0's tests' inputs, the benchmarks', ties, cycles and every kind of invalid ballot, and
+  `RankedBallot` and `VoteResult` with their JSON. A winner is `i:` or `n:` (None).
 """
 import decimal
 import math
@@ -2996,10 +2999,283 @@ def gen_network():
     return m
 
 
+# ── collective (rust-old/src/collective.rs, M4a part 1): the voting ──
+
+COL_SNIPPETS = (
+    "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] #[non_exhaustive] pub struct RankedBallot { "
+    "pub ranking: Vec<usize>, }",
+    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] #[non_exhaustive] pub struct VoteResult { "
+    "pub winner: Option<usize>, pub scores: Vec<f64>, }",
+    'if ballot.ranking.len() != candidate_count { return Err(SanghaError::ComputationError(format!( '
+    '"ballot length {} != candidate_count {candidate_count}", ballot.ranking.len() ))); }',
+    'if c >= candidate_count { return Err(SanghaError::ComputationError(format!( '
+    '"candidate index {c} out of bounds for {candidate_count} candidates" ))); } if seen[c] { '
+    'return Err(SanghaError::ComputationError(format!( "duplicate candidate index {c} in ballot" ))); }',
+    'if votes.is_empty() { return Err(SanghaError::ComputationError("no votes cast".into())); } '
+    'if candidate_count == 0 { return Err(SanghaError::ComputationError( "candidate_count must be > 0".into(), )); } '
+    "let mut scores = try_filled_vec(0.0, candidate_count)?; for &v in votes { if v >= candidate_count { "
+    'return Err(SanghaError::ComputationError(format!( "vote index {v} out of bounds for {candidate_count} candidates" '
+    "))); } scores[v] += 1.0; } let max_score = scores.iter().cloned().fold(f64::NEG_INFINITY, f64::max); "
+    "let winners: Vec<usize> = scores .iter() .enumerate() .filter(|&(_, &s)| (s - max_score).abs() < f64::EPSILON) "
+    ".map(|(i, _)| i) .collect();",
+    'pub fn borda_count(ballots: &[RankedBallot], candidate_count: usize) -> Result<VoteResult> { '
+    'if ballots.is_empty() { return Err(SanghaError::ComputationError("no ballots cast".into())); } '
+    'if candidate_count == 0 { return Err(SanghaError::ComputationError( "candidate_count must be > 0".into(), )); }',
+    'pub fn condorcet_winner(ballots: &[RankedBallot], candidate_count: usize) -> Result<Option<usize>> { '
+    'if ballots.is_empty() { return Err(SanghaError::ComputationError("no ballots cast".into())); } '
+    'if candidate_count == 0 { return Err(SanghaError::ComputationError( "candidate_count must be > 0".into(), )); }',
+    "for ballot in ballots { validate_ballot(ballot, candidate_count)?; } let mut scores = try_filled_vec(0.0, "
+    "candidate_count)?; let n = candidate_count as f64; for ballot in ballots { for (rank, &candidate) in "
+    "ballot.ranking.iter().enumerate() { scores[candidate] += n - 1.0 - rank as f64; } } "
+    "let max_score = scores.iter().cloned().fold(f64::NEG_INFINITY, f64::max); let winners: Vec<usize> = scores "
+    ".iter() .enumerate() .filter(|&(_, &s)| (s - max_score).abs() < f64::EPSILON) .map(|(i, _)| i) .collect();",
+    "for ballot in ballots { validate_ballot(ballot, n)?; } if n == 1 { return Ok(Some(0)); }",
+    "let cells = n .checked_mul(n) .ok_or_else(|| allocation_failed(usize::MAX))?; "
+    "let mut pairwise = try_filled_vec(0usize, cells)?;",
+    ".all(|(j, &wins)| j == w || wins * 2 > total_voters)",
+    "let yes_count = votes.iter().filter(|&&v| v).count(); Ok(yes_count * 2 > votes.len())",
+)
+
+
+def col_try_filled(t, n, elem):
+    """`try_filled_vec(x, n)` of `elem`-byte values: refused (ComputationError) when n · elem passes isize::MAX, a
+    capacity overflow; the rows hold no size between that and what any machine grants."""
+    if n * elem > ISIZE_MAX:
+        fail(error_message(t, "allocation", index=n))
+
+
+def col_validate_ballot(ranking, cc):
+    if len(ranking) != cc:
+        fail(f"ballot length {len(ranking)} != candidate_count {cc}")
+    seen = set()
+    for c in ranking:
+        if c >= cc:
+            fail(f"candidate index {c} out of bounds for {cc} candidates")
+        if c in seen:
+            fail(f"duplicate candidate index {c} in ballot")
+        seen.add(c)
+
+
+def col_winner(scores):
+    top = -INF
+    for s in scores:
+        top = rmax(top, s)
+    winners = [i for i, s in enumerate(scores) if abs(s - top) < 2.0 ** -52]
+    return winners[0] if len(winners) == 1 else None
+
+
+def col_plurality(t, votes, cc):
+    if not votes:
+        fail("no votes cast")
+    if cc == 0:
+        fail("candidate_count must be > 0")
+    col_try_filled(t, cc, 8)
+    scores = [0.0] * cc
+    for v in votes:
+        if v >= cc:
+            fail(f"vote index {v} out of bounds for {cc} candidates")
+        scores[v] += 1.0
+    return col_winner(scores), scores
+
+
+def col_borda(t, ballots, cc):
+    if not ballots:
+        fail("no ballots cast")
+    if cc == 0:
+        fail("candidate_count must be > 0")
+    for b in ballots:
+        col_validate_ballot(b, cc)
+    col_try_filled(t, cc, 8)
+    scores = [0.0] * cc
+    n = float(cc)
+    for b in ballots:
+        for rank, c in enumerate(b):
+            scores[c] += n - 1.0 - float(rank)
+    return col_winner(scores), scores
+
+
+def col_condorcet(t, ballots, cc):
+    if not ballots:
+        fail("no ballots cast")
+    if cc == 0:
+        fail("candidate_count must be > 0")
+    for b in ballots:
+        col_validate_ballot(b, cc)
+    if cc == 1:
+        return 0
+    if cc * cc > M64:
+        fail(error_message(t, "allocation", index=M64))
+    col_try_filled(t, cc * cc, 8)
+    pair = [[0] * cc for _ in range(cc)]
+    for b in ballots:
+        for pa, a in enumerate(b):
+            for x in b[pa + 1:]:
+                pair[a][x] += 1
+    for w in range(cc):
+        if all(j == w or pair[w][j] * 2 > len(ballots) for j in range(cc)):
+            return w
+    return None
+
+
+def col_majority(votes):
+    if not votes:
+        fail("no votes cast")
+    return sum(1 for v in votes if v) * 2 > len(votes)
+
+
+def col_result_toks(winner, scores):
+    return [g.NONE if winner is None else g.i(i64(winner)), g.v(len(scores))] + [g.f(x) for x in scores]
+
+
+def ballots_toks(ballots):
+    out = [g.v(len(ballots))]
+    for b in ballots:
+        out += [g.v(len(b))] + [g.i(i64(x)) for x in b]
+    return out
+
+
+def ballot_doc(b):
+    return '{"ranking":[' + ",".join(str(x) for x in b) + "]}"
+
+
+def vote_doc(winner, scores):
+    return ('{"winner":' + ("null" if winner is None else str(winner)) + ',"scores":[' +
+            ",".join(json_f64(x) for x in scores) + "]}")
+
+
+def read_ballot(raw):
+    got = read_struct(serde_parse(raw), ["ranking"])
+    if not is_seq(got["ranking"]):
+        raise Refuse()
+    return [read_usize_node(x) for x in got["ranking"]]
+
+
+def read_vote_result(raw):
+    got = read_struct(serde_parse(raw), ["winner", "scores"])
+    w = got["winner"]
+    winner = None if w is None else read_usize_node(w)
+    if not is_seq(got["scores"]):
+        raise Refuse()
+    return winner, [read_f64_node(x) for x in got["scores"]]
+
+
+def gen_collective():
+    m = g.Module("collective")
+    t = dict(error_templates())
+    for snippet in COL_SNIPPETS:
+        rustsrc.require("collective", snippet)
+    rng = Rng(0x766F7465)                     # "vote"
+
+    def row(fn, cls, ins, compute, text):
+        try:
+            outs = compute()
+        except Fail as f:
+            outs = f.toks
+        m.row(fn, cls, ins, outs, text=f"{text} -> {g.human_list(outs[:14])}")
+
+    def perm(n):
+        p = list(range(n))
+        for k in range(n - 1, 0, -1):
+            j = rng.int(0, k)
+            p[k], p[j] = p[j], p[k]
+        return p
+    # plurality_vote: 1.1.0's tests' calls, ties of every width, a vote out of bounds at each position and as
+    # usize::MAX, no votes, no candidates, candidate counts no machine can allocate, then seeded ballots.
+    plur = [([0, 0, 1, 0, 2], 3), ([0, 1, 0, 1], 2), ([2], 3), ([], 3), ([5], 3), ([0], 0), ([0], M64),
+            ([0, 1, 2], 3), ([0, 0, 1, 1, 2, 2], 3), ([3, 3, 3], 4), ([], 0), ([0, 7, M64], 3), ([0, M64], 3),
+            ([0], 1 << 63), ([1], (1 << 60) + 1), ([0] * 50, 1), ([1, 0], 2), ([9], 10)]
+    for k in range(60):
+        cc = rng.int(1, 12)
+        n = rng.int(1, 40)
+        votes = [rng.int(0, cc - 1) for _ in range(n)]
+        if rng.int(0, 7) == 0:
+            votes[rng.int(0, n - 1)] = rng.choice([cc, cc + 3, M64])
+        plur.append((votes, cc))
+    for votes, cc in plur:
+        row("plurality_vote", "A", [g.v(len(votes))] + [g.i(i64(v)) for v in votes] + [g.i(i64(cc))],
+            lambda votes=votes, cc=cc: col_result_toks(*col_plurality(t, votes, cc)),
+            f"plurality_vote({len(votes)} votes, {cc})")
+    # Ballots for Borda and Condorcet: 1.1.0's tests', the benchmarks' inputs, cycles, pairwise ties, invalid ballots
+    # of each kind at each position, then seeded profiles.
+    sets = [([[0, 1, 2], [1, 0, 2], [0, 2, 1]], 3), ([[0, 1], [1, 0]], 2), ([[0, 1, 2], [1, 2, 0], [2, 0, 1]], 3),
+            ([[0]], 1), ([[3]], 1), ([[0, 0, 1]], 3), ([[1, 1, 2]], 3), ([[0, 1]], 3), ([], 3), ([[]], 0),
+            ([[0]], M64), ([[0, 1, 2], [2, 1, 0], [2, 1, 0]], 3), ([[0, 1, 2], [0, 2, 1], [1, 0, 2]], 3),
+            ([[i % 5, (i + 1) % 5, (i + 2) % 5, (i + 3) % 5, (i + 4) % 5] for i in range(50)], 5),
+            ([[(i + k) % 10 for k in range(10)] for i in range(50)], 10),
+            ([[0, 1, 2], [2, 5, 0], [1, 1, 0]], 3), ([[0, 1, 2], [0, 1, M64]], 3), ([[0, 1, 2], [0, 1]], 3),
+            ([[0, 1], [0, 1], [1, 0]], 2), ([[1, 0], [1, 0], [0, 1], [0, 1]], 2)]
+    for k in range(80):
+        cc = rng.int(1, 8)
+        nb = rng.int(1, 15)
+        ballots = [perm(cc) for _ in range(nb)]
+        flaw = rng.int(0, 9)
+        if flaw == 0:
+            ballots[rng.int(0, nb - 1)] = perm(cc)[:-1] if cc > 1 else []
+        elif flaw == 1:
+            b = ballots[rng.int(0, nb - 1)]
+            b[rng.int(0, cc - 1)] = rng.choice([cc, cc + 7, M64])
+        elif flaw == 2 and cc > 1:
+            b = ballots[rng.int(0, nb - 1)]
+            b[0] = b[1]
+        sets.append((ballots, cc))
+    for ballots, cc in sets:
+        ins = ballots_toks(ballots) + [g.i(i64(cc))]
+        label = f"{len(ballots)} ballots, {cc}"
+        row("borda_count", "A", ins, lambda b=ballots, cc=cc: col_result_toks(*col_borda(t, b, cc)),
+            f"borda_count({label})")
+
+        def condorcet(b=ballots, cc=cc):
+            w = col_condorcet(t, b, cc)
+            return [g.NONE if w is None else g.i(w)]
+        row("condorcet_winner", "A", ins, condorcet, f"condorcet_winner({label})")
+    # majority_rule: 1.1.0's tests' calls, then seeded.
+    maj = [[1, 1, 0], [0, 0, 1], [1, 0], [], [1], [0], [1, 1], [1, 0, 1, 0, 1]]
+    for k in range(30):
+        maj.append([rng.int(0, 1) for _ in range(rng.int(1, 20))])
+    for votes in maj:
+        row("majority_rule", "A", [g.v(len(votes))] + [g.i(v) for v in votes],
+            lambda v=votes: [g.b(col_majority(v))], f"majority_rule({votes})")
+    # The types: new copies its vector; the JSON written and read back, and documents in every form.
+    for b in ([2, 0, 1], [], [0], [M64, 1 << 63, 5]):
+        m.row("RankedBallot::new", "A", [g.v(len(b))] + [g.i(i64(x)) for x in b], [g.v(len(b))] +
+              [g.i(i64(x)) for x in b], text=f"RankedBallot::new({b})")
+        if all(x < 1 << 63 for x in b):
+            m.row("RankedBallot::to_json", "A", [g.v(len(b))] + [g.i(x) for x in b], [g.s(ballot_doc(b))])
+    for w, sc in ((1, [3.0, 5.0, 2.0]), (None, [2.0, 2.0]), (0, []), (None, []), (4, [-0.0, SUB, MAX, NAN, INF]),
+                  (2, [0.1, 1e300, -1.5])):
+        toks = col_result_toks(w, sc)
+        m.row("VoteResult::new", "A", toks, toks, text=f"VoteResult::new({w}, {len(sc)} scores)")
+        m.row("VoteResult::to_json", "A", toks, [g.s(vote_doc(w, sc))])
+    docs = ['{"ranking":[2,0,1]}', ' [[3,1,2]] ', '{"ranking":[]}', '{"ranking":[1,-1]}', '{"ranking":[1.0]}',
+            '{"ranking":[9223372036854775808]}', '{"ranking":[9223372036854775807]}', '{}', '[]', '{"ranking":null}',
+            '{"ranking":[0],"ranking":[1]}', '{"x":1,"ranking":[0]}', '{"ranking":[0]} x', '[[0],1]', '"x"']
+    for d in docs:
+        raw = d.encode()
+        try:
+            b = read_ballot(raw)
+            outs = [g.v(len(b))] + [g.i(i64(x)) for x in b]
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("RankedBallot::from_json", "A", [g.sb(raw)], outs)
+    vdocs = ['{"winner":1,"scores":[3.0,5.0,2.0]}', '{"winner":null,"scores":[2.0,2.0]}', '[null,[1,-0.5e1]]',
+             '{"scores":[],"winner":0}', '{"winner":0,"scores":[null]}', '{"scores":[]}', '{"winner":1.5,"scores":[]}',
+             '{"winner":-1,"scores":[]}', '{"winner":9223372036854775808,"scores":[]}', '{"winner":0,"scores":{}}',
+             '{"winner":null,"scores":[]} x', '{"winner":0,"scores":[1e400]}', '{"winner":0,"scores":[-0,1e-400]}',
+             '{"winner":0,"scores":[1],"x":[{}]}', '[1,[2],3]']
+    for d in vdocs:
+        raw = d.encode()
+        try:
+            outs = col_result_toks(*read_vote_result(raw))
+        except Refuse:
+            outs = [g.err("Deserialize")]
+        m.row("VoteResult::from_json", "A", [g.sb(raw)], outs)
+    return m
+
+
 GENERATORS = {"constants": gen_constants, "error": gen_error, "lcg": gen_lcg, "math": gen_math, "json": gen_json,
               "sort": gen_sort, "population": gen_population, "influence": gen_influence, "group": gen_group,
               "opinion": gen_opinion, "inequality": gen_inequality,
-              "game_theory": gen_game_theory, "network": gen_network}
+              "game_theory": gen_game_theory, "network": gen_network, "collective": gen_collective}
 
 
 def render_all():

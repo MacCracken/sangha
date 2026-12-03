@@ -1591,3 +1591,78 @@ same sizes each round, so more rounds would show nothing new. `tests/network.tcy
 - coverage is 74 of 74 public functions;
 - surface parity, the ledgers (196 of 425 Rust tests; 12 upstream rows), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 24. M4a part 1: collective's voting (2026-12-03)
+
+M4a is split in two by subject. This part ports the voting: the two types and plurality, Borda, Condorcet and
+majority rule. Part 2 ports the wisdom of crowds, whose medians and trimmed means select, and the jury theorem, class
+C.
+
+**The types.** `RankedBallot` and `VoteResult` own vectors, so each is a record whose vector the counted allocator
+owns:
+- `SngRankedBallot { ranking; len }`;
+- `SngVoteResult { winner; scores; count }`.
+
+`_new` copies the caller's words in, and `_drop`, `_clone` and `_eq` are the derives (a NaN score equals nothing, +0
+equals −0). A list of ballots is a pointer to records and a count. `plurality_vote` and `borda_count` fill a result,
+allocating its scores as 1.1.0's `try_filled_vec` does, so a candidate count past what any machine can allocate is
+1.1.0's own `cannot allocate {n} elements`. That check comes before the votes', in 1.1.0's order. A winner is an index
+or `SNG_NO_WINNER` (−1) for `None` (ADR-005 amended). `majority_rule`'s `&[bool]` is words, yes when not 0.
+
+**The checks' order.** Borda and Condorcet check every ballot before counting, as 1.1.0 does:
+- the slice;
+- no ballots;
+- no candidates;
+- then each ballot in turn: its length, then each index in range and unseen.
+
+The first ballot's length is checked before the check's scratch is claimed, so a candidate count of usize::MAX
+refuses with `ballot length 1 != candidate_count 18446744073709551615` and never sizes anything. Condorcet's
+one-candidate shortcut comes after the checks (1.1.0's regression test), then the pairwise matrix: n·n words of pool
+scratch, overflow checked through `mulh64`.
+
+**The messages.** Four of collective.rs's messages carry usizes, and later modules have more. Error form 11 is a
+template whose `{}`s take the record's two usizes, printed unsigned, so they need no form each.
+
+**Golden `collective`: 365 rows** (class A), both models in agreement:
+- `plurality_vote`: 78 vote lists;
+- `borda_count` and `condorcet_winner`: 100 ballot profiles each, among them the benchmarks' 50 rotating ballots of 5
+  and of 10;
+- `majority_rule`: 38;
+- `RankedBallot` and `VoteResult`: `new` (10 rows), their JSON written (9) and read (30).
+
+The two models differ:
+- gen.py transcribes the loops;
+- validate.py counts each head-to-head from the two candidates' positions in each ballot, with no matrix, and tallies
+  plurality with a dictionary.
+
+validate.py also caught a token bug in gen.py: a winner past 2⁶³ was written as its unsigned decimal, not the i64 bit
+pattern the format requires. 365 rows replay on four targets, 2 of them accepted by ADR-005 row 5. Its acceptance
+now covers every reader: a document holding a usize of 2⁶³ or more, which 1.1.0 reads and the port refuses. Every
+score, a count, is exact against its definition.
+
+**Tests:** 25 of collective.rs's tests and `test_borda_elects_broadly_preferred` (`tests/collective.tcyr`, 130
+assertions). The port's own tests cover:
+- each message, in order, with usizes;
+- owned copies and null pointers;
+- the JSON forms;
+- every allocation of the three counts refused in turn;
+- a 10³-round soak with the heap and the pool unmoved.
+
+The fuzz harness runs the two new readers.
+
+**The review.** Interleaved A/Bs pinned to one core, three runs each:
+- the ballot check's index test as the usize test it is once the length has matched (`x < 0 || x >= n`), with a
+  stepped pointer: Condorcet 11.3 → 10.0 µs;
+- hoisting a ballot's fields into locals for Condorcet's pair loop: 12.2 µs, slower, so not kept.
+
+**The twins** at load 4, the lowest of three pinned runs: `borda_count_50v_5c` 3.36 µs (Rust 818 ns, 4.1×) and
+`condorcet_50v_10c` 10.8 µs (2.17 µs, 5.0×). Borda drops its result each call, as criterion drops 1.1.0's.
+
+**Surface.** 12 of collective.rs's 20 public items are mapped; the wisdom of crowds, the jury and `AggregationMethod`
+wait for part 2.
+
+**Gates:** all steps exit 0 in 314 s, at load 4–5, on the first run:
+- the sixteen test files pass on four targets, with one parity summary line on all four (54,549 ok, 14 accepted);
+- coverage is 90 of 90 public functions;
+- surface parity, the ledgers (222 of 425 Rust tests; 12 upstream rows, 13 notes), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.
