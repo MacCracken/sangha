@@ -87,11 +87,20 @@ fn sng_social_loafing(group_size, individual_effort: f64, loss_factor: f64, err:
         var z: f64 = 0.0;
         return Ok(load64(&z));
     }
-    var n: f64 = f64_from(group_size);
-    var l: f64 = _sng_ln(n);
+    # ln n from src/group_data.cyr for a group it holds (2.0.1: the same correctly rounded bits, 76 → 16 ns), else
+    # computed.
+    var l: f64 = 0.0;
+    if (group_size < _SNG_LN_N_LEN) {
+        l = load64(&_SNG_LN_N + group_size * 8);
+    } else {
+        var n: f64 = f64_from(group_size);
+        l = _sng_ln(n);
+    }
     var ll: f64 = loss_factor * l;
     var reduction: f64 = 1.0 - ll;
-    var floor: f64 = _sng_max(reduction, 0.1);
+    # `reduction.max(0.1)`, written out (2.0.1): reduction is finite or −∞ (loss_factor finite, ln n ≥ 0), never NaN.
+    var floor: f64 = 0.1;
+    if (reduction > 0.1) { floor = reduction; }
     var v: f64 = individual_effort * floor;
     return Ok(load64(&v));
 }

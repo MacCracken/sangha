@@ -42,7 +42,10 @@ fn sng_gini_coefficient(incomes, n, err: *SngError = 0): Result {
     if (bytes > 0) { p, slot = _sng_scratch_take(bytes); }
     if (p == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
     _sng_copy_words(p, incomes, n);
-    _sng_sort_f64(p, n);
+    # Validated incomes are +x or −0. As signed words their bits order as total_cmp orders them (−0's, the most negative
+    # word, below every +x, as its key −1 is), so every comparison and the sort's result are `_sng_sort_f64`'s, without
+    # its two key passes (2.0.1).
+    _sng_sort_i64(p, n);
     var max: f64 = load64(p + (n - 1) * 8);
     var g: f64 = 0.0;
     if (n > 1 && max != 0.0) {
@@ -89,7 +92,7 @@ fn sng_lorenz_curve(incomes, n, out, cap, err: *SngError = 0): Result {
     # read, and 2k + 3 < n + 2 + (k + 1) for every k < n, so no income is overwritten before it is read.
     var vals = out + (n + 2) * 8;
     _sng_move_words(vals, incomes, n);
-    _sng_sort_f64(vals, n);
+    _sng_sort_i64(vals, n);                 # `_sng_sort_f64`'s result, as in Gini (2.0.1)
     var nf: f64 = f64_from(n);
     var max: f64 = load64(vals + (n - 1) * 8);
     var scale: f64 = 1.0;

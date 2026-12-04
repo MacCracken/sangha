@@ -838,14 +838,21 @@ fn sng_repeated_game_discount(payoff: f64, rounds, discount_factor: f64, err: *S
     if (delta == 1.0) {
         v = payoff * rf;
     } else {
-        # `i32::try_from(rounds).map(|r| powi(δ, r))`, kept when it is at most 0.5.
+        # `i32::try_from(rounds).map(|r| powi(δ, r))`, kept when it is at most 0.5. When n(1 − δ) ≤ 0.25 it can't be:
+        # δⁿ ≥ 1 − n(1 − δ) ≥ 0.75 (Bernoulli), so its correct rounding is above 0.5, and 2.0.1 skips it. The test is
+        # safe as rounded: 1 − δ is exact for δ ≥ ½ (Sterbenz) and rf is exact below 2³¹, so a product rounded to at
+        # most 0.25 is at most 0.25 + 2⁻⁵⁵; for δ < ½ the product passes ½ and the powi runs.
         var gap: f64 = 0.0;
         var cheap = 0;
         if (rounds > 0 && rounds <= 2147483647) {
-            var pw: f64 = _sng_powi(delta, rounds);
-            if (pw <= 0.5) {
-                gap = 1.0 - pw;
-                cheap = 1;
+            var span: f64 = 1.0 - delta;
+            var reach: f64 = rf * span;
+            if (reach > 0.25) {
+                var pw: f64 = _sng_powi(delta, rounds);
+                if (pw <= 0.5) {
+                    gap = 1.0 - pw;
+                    cheap = 1;
+                }
             }
         }
         if (cheap == 0) {

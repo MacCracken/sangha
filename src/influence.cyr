@@ -28,10 +28,17 @@ fn sng_conformity_threshold(individual_conviction: f64, group_pressure: f64, gro
         if (c == SNG_ERR_NONE) { c = _sng_validate_finite(group_pressure, "group_pressure", err); }
         if (c != SNG_ERR_NONE) { return Err(c); }
     }
-    var n: f64 = f64_from(group_size);
-    var x: f64 = -0.5;
-    var xn: f64 = x * n;
-    var ex: f64 = _sng_exp(xn);
+    # e^(−0.5·n) from src/influence_data.cyr for a group it holds (2.0.1: the same correctly rounded bits, 68 →
+    # 13 ns), else computed (−0.5 · n is exact).
+    var ex: f64 = 0.0;
+    if (group_size < _SNG_EXP_HALF_N_LEN) {
+        ex = load64(&_SNG_EXP_HALF_N + group_size * 8);
+    } else {
+        var n: f64 = f64_from(group_size);
+        var x: f64 = -0.5;
+        var xn: f64 = x * n;
+        ex = _sng_exp(xn);
+    }
     var size_effect: f64 = 1.0 - ex;
     var total: f64 = group_pressure * size_effect;
     if (total > individual_conviction) { return Ok(1); }

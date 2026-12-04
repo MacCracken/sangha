@@ -6,7 +6,7 @@
 ## Version
 
 **2.0.0** in `VERSION` (M7, 2026-12-03): the Cyrius port, tagged by the maintainer. **2.0.1**, the P(-1) pass, is in
-progress: part 1, the repairs, is done. The Rust crate stays at **1.1.0**, frozen in `rust-old/` as the functional
+progress: part 1, the repairs, and part 2, the performance candidates, are done. The Rust crate stays at **1.1.0**, frozen in `rust-old/` as the functional
 spec (tag `1.1.0`, `24976de`, published to crates.io), its last release.
 
 ## Toolchain
@@ -79,12 +79,13 @@ all"); ADR-004 records them.
 | **M7 — Release 2.0.0** | ✅ **done 2026-12-03**: the doc test and the gated example, the migration guide and the API map, README and getting-started, `VERSION` 2.0.0. **The port is complete**: 14 modules, 197 public items, 426 of 426 Rust tests, 39 of 39 twins, 61,371 golden rows bit for bit on x86_64 ELF, aarch64 and PE |
 | After the port | the maintainer tagged 2.0.0 (2026-12-03) and, when satisfied, deletes `rust-old/` (CLAUDE.md); the post-port releases (2.1.x: the accuracy findings) are in the [roadmap](roadmap.md) |
 | 2.0.1 part 1 — the P(-1) repairs | ✅ the sweep (gates green on 2.0.0 in 451 s) and baselines (67 benchmarks, three runs); five independent reviews (security; the paths the corpus can't reach, in two halves; performance; external research), every finding checked here. Repaired, each with a test that fails on 2.0.0's `src/` (five by crashing): the JSON pre-pass bounds nesting itself (bayan's writable `_JP_MAX_DEPTH` let a deep document overflow the stack), the arena's last claim is its limit, the bump allocator compares before it rounds; `degree_distribution` and `shortest_path` refuse an out over the network's table; `lorenz_curve` and `tragedy_of_commons_round` give the same result for any overlap; six records edited into a malformed (pointer, count) are refused, not read through null; `VoteResult::from_json` reads a missing `winner` as None, as serde does (both models had refused it: 1 golden row changed, 6 added); the outcome's drop clears its total. ADR-005, ADR-007 and ADR-008 amended; SECURITY.md says what untrusted JSON and networks cost. Part 2 is the performance candidates, part 3 the roadmap and the release |
+| 2.0.1 part 2 — the performance candidates | ✅ the review's eleven, each measured pinned and interleaved against the code before it, every result the same bits (the corpus on three targets; the changed paths compared directly: 2,000,322 f64 writes against fmtf's printer, 40,000 random core checks against the old loop, a million discounts around the skipped `powi`). Kept: ln n and e^(−0.5·n) tables for groups up to 1,024 (`src/group_data.cyr`, `src/influence_data.cyr`, generated and checked like the jury's; ADR-006 amended: loafing 76.6 → 15.7 ns, conformity 68.2 → 13.5), the JSON writers' integral f64s and direct adjacency writes (`to_json_100` 215 → 18.7 µs), the discount's skipped `powi` (265 → 127 ns), `average_path_length`'s up-front bounds check and row sums (60.8 → 41.9 µs), the incomes sorted as integers (Gini 1,818 → 1,309 ns), the partition's inline swap (the sorts −5–12 %, Lorenz 50.4 → 41.6 µs with the previous), the core check four masks at a time (6.75 → 5.54 µs), `sir_step` and `sis_step`'s written-out floors (−17 %), the pre-pass's narrowed calls (`from_json_100` −6 %). Declined: `#inline` on the shims (no change), the trimmed mean's key map and betweenness's bounds check (about −4 and −5 %, each a second copy of a loop) |
 
 ## Source
 
 `src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
 parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` (M0 part 2b) and `src/collective_data.cyr` (M4's review) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
+and the total-order sort; `src/constants.cyr` (M0 part 2b), `src/collective_data.cyr` (M4's review), `src/influence_data.cyr` and `src/group_data.cyr` (2.0.1) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
 `src/coordination.cyr` ports coordination.rs whole: the public goods game and auctions (M4b part 1), the commons,
 the discount and the folk theorem (part 2). `src/coalition.cyr` ports coalition.rs whole: its game, Shapley value and
 core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports trust.rs whole: its types and scalar models
@@ -114,8 +115,8 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
 - Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (99), `tests/pool.tcyr` (62),
-  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
-  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (46), `tests/game_theory.tcyr` (70) and
+  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (26),
+  `tests/group.tcyr` (38), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (46), `tests/game_theory.tcyr` (70) and
   `tests/network.tcyr` (488), `tests/collective.tcyr` (289), `tests/coordination.tcyr` (707), `tests/coalition.tcyr`
   (227), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (717), carrying all 425 Rust unit and integration tests, and `tests/sangha.tcyr` (2),
   `src/lib.rs`'s doc test through `dist/sangha.cyr` (`docs/development/rust-test-ledger.md`); the

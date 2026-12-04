@@ -3211,6 +3211,26 @@ def check_collective_data():
     return errs
 
 
+def check_table_file(path, name, f):
+    """A generated table, recomputed: `var name: i64[len]` in src/<path> must hold f(n)'s bits for n = 0 … len − 1,
+    with `const name_LEN = len`."""
+    text = (ROOT / "src" / path).read_text()
+    m = re.search(r"var " + name + r": i64\[(\d+)\] = \{([^}]*)\};", text)
+    n = re.search(r"const " + name + r"_LEN = (\d+);", text)
+    if m is None or n is None:
+        return [f"src/{path}: no {name} table or length"]
+    words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]{16})", m.group(2))]
+    size = int(m.group(1))
+    errs = []
+    if len(words) != size or int(n.group(1)) != size or size < 2:
+        errs.append(f"src/{path}: {len(words)} words for a table of {size}, length {n.group(1)}")
+    for k, w in enumerate(words):
+        want = to_bits(f(k)) % TWO64
+        if w != want:
+            errs.append(f"src/{path}: word {k} is {w:016X}, MPFR gives {want:016X}")
+    return errs
+
+
 def main():
     corrections = sorted(p.name for p in GOLDEN.glob("*.cr.tsv"))
     if corrections:
@@ -3237,6 +3257,15 @@ def main():
         print("validate: " + e)
     print(f"validate: src/collective_data.cyr: {'every word agrees' if not data_errs else 'FAILED'}")
     total_bad += len(data_errs)
+    # 2.0.1: the small-n tables, each word the correctly rounded value of its exact argument (`float(n) * -0.5` is
+    # exact); MP.log(0.0) is −inf.
+    for path, name, f in (("influence_data.cyr", "_SNG_EXP_HALF_N", lambda k: MP.exp(float(k) * -0.5)),
+                          ("group_data.cyr", "_SNG_LN_N", lambda k: MP.log(float(k)))):
+        errs = check_table_file(path, name, f)
+        for e in errs:
+            print("validate: " + e)
+        print(f"validate: src/{path}: {'every word agrees' if not errs else 'FAILED'}")
+        total_bad += len(errs)
     print(f"validate: {len(names)} modules, {total_rows} rows, {'all agree' if not total_bad else 'FAILED'}"
           f" (MPFR {MP.version})")
     return 1 if total_bad else 0

@@ -11,8 +11,8 @@ The 2.0.1 P(-1) pass (CLAUDE.md). Four independent reviews read `src/` against 1
 security review, two reviews of the paths the golden corpus can't reach, and a performance review, with external
 research for the roadmap. Each finding was checked against the code here. No public signature changes. Every golden
 row gives the result it gave in 2.0.0 but one: a VoteResult document without its `winner` field, which 1.1.0 reads
-and 2.0.0 refused. 85 new checks (7,601 → 7,686). Each new test group was run against 2.0.0's `src/` and fails
-there, five of them by crashing, except `tests/pool.tcyr`'s check of the two new helpers, which can't compile there.
+and 2.0.0 refused. 94 new checks (7,601 → 7,695). Each new test group of a repair was run against 2.0.0's `src/`
+and fails there, five of them by crashing; the checks of new code (two pool helpers, two tables) can't compile there.
 
 ### Security
 
@@ -58,6 +58,48 @@ there, five of them by crashing, except `tests/pool.tcyr`'s check of the two new
   their start overwrote extractions before reading them. It now writes the payoffs last first there; each payoff is
   the same one product.
 - **`sng_public_goods_outcome_drop`** leaves the total contribution 0.0, as its doc's "then empty" says. 2.0.0 kept it.
+
+### Performance
+
+Eleven candidates from the performance review, each measured pinned and interleaved against the code before it
+(`taskset -c 2`, alternating binaries, the lowest of five to seven rounds at load 3.7–5.1). Nine are kept, two
+declined; every result is the same bits as before (the golden corpus on three targets, and the changed paths
+compared directly: below).
+- **Tables of correctly rounded values** (ADR-006 amended): `social_loafing` reads ln n and `conformity_threshold`
+  reads e^(−0.5·n) from generated tables for groups up to 1,024 (`src/group_data.cyr`, `src/influence_data.cyr`,
+  written by gen.py from MPFR and recomputed word for word by validate.py). A correctly rounded value is unique, so
+  each word is the shim's bits; the tests compare all 2,049. `social_loafing` 76.6 → 15.7 ns, `conformity_threshold`
+  68.2 → 13.5 ns.
+- **The JSON writers write into the reserved room.** An integral f64 below 2⁵³ is written as its digits and `.0`
+  (its shortest round-trip digits are the integer's, and serde_json writes it positionally), skipping fmtf's exact
+  printer; the adjacency's writer stores its bytes straight into the builder it has reserved. Compared with fmtf's
+  printer on 2,000,322 values (733,923 on the fast path): no difference. `network/to_json_100` 215 → 18.7 µs; a
+  non-integral f64 is unchanged (3.07 → 3.09 µs).
+- **`repeated_game_discount` skips a `powi` it would discard** when n·(1 − δ) ≤ 0.25 (Bernoulli: δⁿ ≥ 0.75 there).
+  `repeated_discount_near_one` 265 → 127 ns.
+- **`average_path_length`** checks every neighbour once up front, then searches without the per-entry test (any bad
+  entry is still refused, by the checked search, with the same message), and sums each source's distances in an i64
+  before its one u128 addition: 60.8 → 41.9 µs.
+- **Gini and Lorenz sort the incomes' bits as integers.** Validated incomes are +x or −0, whose bits order as
+  total_cmp orders them, so the two key passes go: Gini 1,818 → 1,309 ns.
+- **The sort's partition swaps inline:** `sort/f64_1e6` 127 → 116 ms, the median 12.3 → 10.8 µs, the trimmed mean
+  36.1 → 32.6 µs, Lorenz (with the previous item) 50.4 → 41.6 µs.
+- **`is_core_stable` takes its masks four at a time.** Only the sums of masks that are multiples of 4 are ever read
+  again, so masks 4k + 1, + 2 and + 3 come from locals and a quarter-size block holds the rest. Against the old loop
+  on 40,000 random games built to fail at every depth: the same status every time. 6.75 → 5.54 µs.
+- **`sir_step` and `sis_step`** write `max(x, 0.0)` out for their finite x: 52.4 → 43.6 ns and 46.5 → 38.5 ns.
+- **The JSON pre-pass** compares an integer with 2⁶³ − 1 only when it has 19 digits, and rewrites an exponent only
+  when the token has one: `json/read_f64` 1,021 → 944 ns, `network/from_json_100` 391 → 369 µs.
+
+Declined, measured or estimated:
+- `#inline` on the correctly rounded shims: no change (exp 45.4 → 45.2 ns), so the shims stay plain functions.
+- The trimmed mean mapping its keys back inside its sum loop: about −4 % estimated, for a second copy of `_sng_mean`'s
+  overflow fallback.
+- Betweenness skipping its per-entry test: the excluded node's own list is read only if another search reaches it,
+  so a bad entry there need not be an error, and the test could go only when no entry at all is bad: about −5 %
+  estimated, for a second copy of the Brandes loop.
+- From the security review, a check of a document's first byte before parsing: the same memory cost comes in through
+  an unknown member.
 
 ### Changed
 

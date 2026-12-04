@@ -100,18 +100,61 @@ fn _sng_json_w_null(sb): i64 {
     return _sng_json_w_lit(sb, "null");
 }
 
-# Appends x as serde_json writes an f64: its shortest round-trip digits, or `null` for NaN and ±∞.
+# serde_json's text for the f64 with these bits when it is ±0 or an integer of magnitude below 2⁵³, written at out
+# (at most 20 bytes): the integer's digits and `.0`, `-` first for a negative one or −0. Returns the bytes written, or
+# 0 for any other f64, which fmtf's printer writes. Below 2⁵³ an ulp is at most 1, so the rounding interval holds no
+# shorter digit string than the integer's own, and its decimal exponent is at most 15, which serde_json writes
+# positionally: the same bytes as the printer's, without its exact arithmetic (2.0.1).
+#must_use
+fn _sng_json_f64_int(bits, out): i64 {
+    var mag = bits & 0x7FFFFFFFFFFFFFFF;
+    var o = 0;
+    if (mag == 0) {
+        if (bits < 0) {
+            store8(out, 45);
+            o = 1;
+        }
+        store8(out + o, 48);
+        store8(out + o + 1, 46);
+        store8(out + o + 2, 48);
+        return o + 3;
+    }
+    var e = (mag >> 52) - 1023;
+    if (e < 0 || e > 52) { return 0; }
+    var sh = 52 - e;
+    var frac = mag & 0xFFFFFFFFFFFFF;
+    if (sh > 0 && (frac & ((1 << sh) - 1)) != 0) { return 0; }
+    var v = (frac | 0x10000000000000) >> sh;
+    if (bits < 0) {
+        store8(out, 45);
+        o = 1;
+    }
+    o = o + _sng_json_put_usize(out + o, v);
+    store8(out + o, 46);
+    store8(out + o + 1, 48);
+    return o + 2;
+}
+
+# Appends x as serde_json writes an f64: its shortest round-trip digits, or `null` for NaN and ±∞. An integral x
+# below 2⁵³ is written directly (`_sng_json_f64_int`), any other by fmtf's printer.
 #must_use
 fn _sng_json_w_f64(sb, x: f64): i64 {
     var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM);
     if (e != SNG_ERR_NONE) { return e; }
+    var len = load64(sb + 8);
+    var w = _sng_json_f64_int(load64(&x), load64(sb) + len);
+    if (w > 0) {
+        store64(sb + 8, len + w);
+        return SNG_ERR_NONE;
+    }
     _sng_fmt_f64_json(sb, x);
     return SNG_ERR_NONE;
 }
 
-# Appends a usize in decimal: the word's bits, unsigned (−1 is usize::MAX, 18446744073709551615).
+# Writes a usize in decimal at out (at most 20 bytes): the word's bits, unsigned (−1 is usize::MAX,
+# 18446744073709551615). Returns the bytes written.
 #must_use
-fn _sng_json_w_usize(sb, n): i64 {
+fn _sng_json_put_usize(out, n): i64 {
     var tmp[24];
     var k = 24;
     var r = n;
@@ -126,7 +169,22 @@ fn _sng_json_w_usize(sb, n): i64 {
         store8(&tmp + k, 48 + r % 10);
         r = r / 10;
     }
-    return _sng_json_w_bytes(sb, &tmp + k, 24 - k);
+    var i = k;
+    while (i < 24) {
+        store8(out + i - k, load8(&tmp + i));
+        i = i + 1;
+    }
+    return 24 - k;
+}
+
+# Appends a usize in decimal (`_sng_json_put_usize`).
+#must_use
+fn _sng_json_w_usize(sb, n): i64 {
+    var e = _sng_json_w_reserve(sb, 24);
+    if (e != SNG_ERR_NONE) { return e; }
+    var len = load64(sb + 8);
+    store64(sb + 8, len + _sng_json_put_usize(load64(sb) + len, n));
+    return SNG_ERR_NONE;
 }
 
 # The length of the n bytes at p as serde_json writes them as a string, quotes included.
@@ -281,10 +339,12 @@ fn _sng_json_lift(src, n, dst, cap): i64 {
             }
             var de = i;
             var other = 0;
+            var sawexp = 0;
             while (i < n) {
                 var x = load8(src + i);
                 if ((x < 48 || x > 57) && x != 46 && x != 101 && x != 69 && x != 43 && x != 45) { break; }
                 other = 1;
+                if (x == 101 || x == 69) { sawexp = 1; }
                 i = i + 1;
             }
             var len = i - st;
@@ -295,14 +355,16 @@ fn _sng_json_lift(src, n, dst, cap): i64 {
             memcpy(dst + o, src + st, len);
             var lift = 0;
             if (plain == 1 && neg == 1 && nd == 1 && load8(src + ds) == 48) { lift = 1; }
-            if (plain == 1 && _sng_json_digits_le(src + ds, nd, "9223372036854775807") == 0) { lift = 1; }
+            # Only 19 digits or more can pass 2⁶³ − 1, and only a token with an exponent can need `_sng_json_big_exp`
+            # (it returns −1 for any other): 2.0.1 calls each only then.
+            if (plain == 1 && nd >= 19 && _sng_json_digits_le(src + ds, nd, "9223372036854775807") == 0) { lift = 1; }
             if (lift == 1) {
                 store8(dst + o + len, 46);
                 store8(dst + o + len + 1, 48);
                 o = o + len + 2;
             } else {
                 var w = 0 - 1;
-                if (plain == 0) { w = _sng_json_big_exp(src + st, len, dst + o); }
+                if (sawexp == 1) { w = _sng_json_big_exp(src + st, len, dst + o); }
                 if (w >= 0) { o = o + w; } else { o = o + len; }
             }
         } else {

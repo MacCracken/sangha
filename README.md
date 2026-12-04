@@ -94,8 +94,8 @@ and use each kind of function. For Rust 1.1.0, use `sangha = "1"` in `Cargo.toml
   output against its function's exact answer, rationals or MPFR at 256 bits. The places where 1.1.0's own arithmetic
   loses accuracy are on the [roadmap](docs/development/roadmap.md).
 - **Speed** against Rust 1.1.0, for all 39 of its benchmarks, is in
-  [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md): 1.3–15× Rust's time. The widest gaps are
-  the correctly rounded `pow` in the repeated-game discount (15× and 9.7×).
+  [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md): 1.3–16× Rust's time. The widest gap is the
+  correctly rounded `pow` in the repeated-game discount (about 15×).
 
 ## Development
 

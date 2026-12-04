@@ -952,6 +952,58 @@ fn _sng_net_bfs(net: *SngSocialNetwork, source, dist, queue, err: *SngError = 0)
     return SNG_ERR_NONE;
 }
 
+# `_sng_net_bfs` for a network whose every neighbour is in bounds (`_sng_net_in_bounds`), without the test (2.0.1).
+fn _sng_net_bfs_sound(net: *SngSocialNetwork, source, dist, queue): i64 {
+    var n = net.node_count;
+    var table = net.edges.table;
+    var i = 0;
+    while (i < n) {
+        store64(dist + i * 8, _SNG_UNREACHED);
+        i = i + 1;
+    }
+    store64(dist + source * 8, 0);
+    store64(queue, source);
+    var head = 0;
+    var tail = 1;
+    while (head < tail) {
+        var current = load64(queue + head * 8);
+        head = head + 1;
+        var next = load64(dist + current * 8) + 1;
+        var q = load64(table + current * 24);
+        var end = q + load64(table + current * 24 + 8) * 16;
+        while (q < end) {
+            var nb = load64(q);
+            if (load64(dist + nb * 8) == _SNG_UNREACHED) {
+                store64(dist + nb * 8, next);
+                store64(queue + tail * 8, nb);
+                tail = tail + 1;
+            }
+            q = q + 16;
+        }
+    }
+    return 0;
+}
+
+# 1 when every entry of every list names a node in [0, node_count): one pass over the entries. The caller has checked
+# the shape.
+#must_use
+fn _sng_net_in_bounds(net: *SngSocialNetwork): i64 {
+    var n = net.node_count;
+    var rec = net.edges.table;
+    var stop = rec + n * 24;
+    while (rec < stop) {
+        var q = load64(rec);
+        var end = q + load64(rec + 8) * 16;
+        while (q < end) {
+            var nb = load64(q);
+            if (nb < 0 || nb >= n) { return 0; }
+            q = q + 16;
+        }
+        rec = rec + 24;
+    }
+    return 1;
+}
+
 # `average_path_length(network)`: the mean hop distance over the pairs (i, j), i < j, joined by a path, from a
 # breadth-first search out of every node; 0.0 for fewer than 2 nodes or no such pair. The distances and the pair count
 # are summed in u128, as 1.1.0 sums them, each converted to f64, then divided. Ok(the mean), or Err(InvalidNetwork) for
@@ -976,23 +1028,53 @@ fn sng_average_path_length(net: *SngSocialNetwork, err: *SngError = 0): Result {
     var tlo = 0;
     var phi = 0;
     var plo = 0;
+    # 2.0.1: every search starts by reading its own source's list, so a neighbour out of bounds anywhere is refused by
+    # some search, and one pass over the entries decides whether any is. When none is, the searches skip the test.
+    # And below 2³¹ nodes a source's distances (at most n − 1 of at most n − 1 each) sum exactly in an i64, which goes
+    # into the u128 once: integer sums, so the same words.
+    var sound = _sng_net_in_bounds(net);
+    var rows = 0;
+    if (sound == 1 && n <= 2147483648) { rows = 1; }
     var source = 0;
     while (source < n) {
-        c = _sng_net_bfs(net, source, dist, queue, err);
-        if (c != SNG_ERR_NONE) {
-            _sng_scratch_give(p, slot);
-            return Err(c);
+        if (sound == 1) {
+            _sng_net_bfs_sound(net, source, dist, queue);
+        } else {
+            c = _sng_net_bfs(net, source, dist, queue, err);
+            if (c != SNG_ERR_NONE) {
+                _sng_scratch_give(p, slot);
+                return Err(c);
+            }
         }
         var t = source + 1;
-        while (t < n) {
-            var d = load64(dist + t * 8);
-            if (d != _SNG_UNREACHED) {
-                tlo = tlo + d;
-                if (_sng_uge(tlo, d) == 0) { thi = thi + 1; }
-                plo = plo + 1;
-                if (plo == 0) { phi = phi + 1; }
+        if (rows == 1) {
+            var rsum = 0;
+            var rcount = 0;
+            var dp = dist + t * 8;
+            var dend = dist + n * 8;
+            while (dp < dend) {
+                var dr = load64(dp);
+                if (dr != _SNG_UNREACHED) {
+                    rsum = rsum + dr;
+                    rcount = rcount + 1;
+                }
+                dp = dp + 8;
             }
-            t = t + 1;
+            tlo = tlo + rsum;
+            if (_sng_uge(tlo, rsum) == 0) { thi = thi + 1; }
+            plo = plo + rcount;
+            if (_sng_uge(plo, rcount) == 0) { phi = phi + 1; }
+        } else {
+            while (t < n) {
+                var d = load64(dist + t * 8);
+                if (d != _SNG_UNREACHED) {
+                    tlo = tlo + d;
+                    if (_sng_uge(tlo, d) == 0) { thi = thi + 1; }
+                    plo = plo + 1;
+                    if (plo == 0) { phi = phi + 1; }
+                }
+                t = t + 1;
+            }
         }
         source = source + 1;
     }

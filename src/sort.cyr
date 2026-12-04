@@ -126,7 +126,9 @@ fn _sng_partition(p, lo, hi): i64 {
         j = j - 1;
         while (load64(p + j * 8) > pivot) { j = j - 1; }
         if (i >= j) { return j; }
-        _sng_swap(p, i, j);
+        var t = load64(p + i * 8);              # `_sng_swap`, written out: the partition's hot step (2.0.1)
+        store64(p + i * 8, load64(p + j * 8));
+        store64(p + j * 8, t);
     }
     return j;
 }

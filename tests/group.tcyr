@@ -9,6 +9,7 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
+include "src/group_data.cyr"
 include "src/group.cyr"
 
 # |a − b| < tol.
@@ -209,6 +210,36 @@ fn test_stage_json_and_counts() {
     return 0;
 }
 
+# 2.0.1: src/group_data.cyr's word n is `_sng_ln(n)`'s bits for every n it holds, and social loafing gives the same
+# value read from it (n = 1,024) as computed past it (n = 1,025) does from the expression.
+fn test_ln_table() {
+    test_group("ln_table");
+    var bad = 0;
+    var n = 1;
+    while (n < _SNG_LN_N_LEN) {
+        var x: f64 = f64_from(n);
+        var l: f64 = _sng_ln(x);
+        if (load64(&l) != load64(&_SNG_LN_N + n * 8)) { bad = bad + 1; }
+        n = n + 1;
+    }
+    assert_eq(bad, 0, "ln n for n = 1 … 1024");
+    assert_eq(_SNG_LN_N_LEN, 1025, "1,025 words");
+    n = 1023;
+    while (n <= 1026) {
+        var t, v = sng_social_loafing(n, 2.5, 0.1);
+        var got: f64 = v;
+        var xn: f64 = f64_from(n);
+        var ln: f64 = _sng_ln(xn);
+        var ll: f64 = 0.1 * ln;
+        var red: f64 = 1.0 - ll;
+        var fl: f64 = _sng_max(red, 0.1);
+        var want: f64 = 2.5 * fl;
+        assert(is_ok(t) == 1 && load64(&got) == load64(&want), "social loafing either side of the table's end");
+        n = n + 1;
+    }
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -229,6 +260,7 @@ fn main() {
     test_social_loafing_negative_loss_factor_error();
     test_tuckman_serde_roundtrip_all_variants();
     test_stage_json_and_counts();
+    test_ln_table();
     return assert_summary();
 }
 

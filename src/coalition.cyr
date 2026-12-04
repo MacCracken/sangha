@@ -533,8 +533,8 @@ fn sng_coalition_value(game: *SngCoalitionGame, members, n, err: *SngError = 0):
 # Σ aᵢ within the tolerance of v(N), and every coalition's Σ_{i∈S} aᵢ at least v(S) − tolerance, the tolerance
 # 10⁻⁹ · max(1, |v(N)|, Σ |aᵢ|); else Ok(SNG_STABILITY_STATUS_UNSTABLE). Err(ComputationError): a null game, a
 # malformed slice, then in 1.1.0's order the game's shape check, `allocation length {} != player_count {}`, the first
-# allocation that is not finite, `allocation magnitudes overflow when summed`; SNG_ERR_OUT_OF_MEMORY when the 2ⁿ
-# coalition sums (pool scratch) can't be had.
+# allocation that is not finite, `allocation magnitudes overflow when summed`; SNG_ERR_OUT_OF_MEMORY when the 2ⁿ⁻²
+# sums it keeps (pool scratch; 2ⁿ before 2.0.1) can't be had.
 #must_use
 fn sng_is_core_stable(game: *SngCoalitionGame, allocation, n, err: *SngError = 0): Result {
     if (game == 0) {
@@ -580,52 +580,69 @@ fn sng_is_core_stable(game: *SngCoalitionGame, allocation, n, err: *SngError = 0
     var gap: f64 = alloc_sum - grand;
     var agap: f64 = f64_abs(gap);
     if (agap > tolerance) { return Ok(SNG_STABILITY_STATUS_UNSTABLE); }
+    if (pc == 1) {
+        # One coalition, {0}: +0 + a₀ against v({0}), as 1.1.0's loop sums it.
+        var a: f64 = load64(allocation);
+        var one: f64 = 0.0 + a;
+        var v1: f64 = load64(game.values + 8);
+        var f1: f64 = v1 - tolerance;
+        if (one < f1) { return Ok(SNG_STABILITY_STATUS_UNSTABLE); }
+        return Ok(SNG_STABILITY_STATUS_STABLE);
+    }
+    if (pc == 0) { return Ok(SNG_STABILITY_STATUS_STABLE); }
+    # 1.1.0 sums each mask as its base `mask & (mask − 1)` plus its lowest member's allocation. A base clears the
+    # lowest set bit, so the base of an even mask is a multiple of 4, and only those sums are ever read again (2.0.1's
+    # performance review): masks 4k + 1, 4k + 2 and 4k + 3 are s(4k) + a₀, s(4k) + a₁ and s(4k + 2) + a₀, all in hand,
+    # and only 4k + 4 is found by a scan from bit 2 and kept, at word k + 1 of a quarter-size block. The same
+    # additions as 1.1.0's, tested in its order: the first failure ends the loop with the same status.
     var sums = 0;
     var slot = 0 - 1;
-    sums, slot = _sng_scratch_take(_sng_sz_mul(grand_mask + 1, 8));
+    sums, slot = _sng_scratch_take(_sng_sz_mul((grand_mask + 1) >> 2, 8));
     if (sums == 0) { return Err(_sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY)); }
     store64(sums, 0);
     var status = SNG_STABILITY_STATUS_STABLE;
-    if (grand_mask > 0) {
-        # The masks in pairs. An odd mask's lowest member is player 0 and its base the even mask before it, whose sum
-        # is still in hand (+0 for mask 1, as sums[0]); an even mask's lowest member is found by a scan from bit 1.
-        # The same additions as 1.1.0's, in its order.
-        var a0: f64 = load64(allocation);
-        var prev: f64 = 0.0;
-        var mask = 1;
-        var vp = game.values + 8;
-        var sp = sums + 8;
-        while (mask <= grand_mask) {
-            var sum: f64 = prev + a0;
-            store64(sp, load64(&sum));
-            var vm: f64 = load64(vp);
-            var floor: f64 = vm - tolerance;
-            if (sum < floor) {
-                status = SNG_STABILITY_STATUS_UNSTABLE;
-                mask = grand_mask;
-            } elif (mask < grand_mask) {
-                var em = mask + 1;
-                var lowest = 1;
-                var mm = em >> 1;
-                while ((mm & 1) == 0) {
-                    mm = mm >> 1;
-                    lowest = lowest + 1;
-                }
-                var base: f64 = load64(sums + (em & (em - 1)) * 8);
-                var al: f64 = load64(allocation + lowest * 8);
-                var s2: f64 = base + al;
-                store64(sp + 8, load64(&s2));
-                var vm2: f64 = load64(vp + 8);
-                var floor2: f64 = vm2 - tolerance;
-                if (s2 < floor2) {
-                    status = SNG_STABILITY_STATUS_UNSTABLE;
-                    mask = grand_mask;
-                }
-                prev = s2;
+    var a0: f64 = load64(allocation);
+    var a1: f64 = load64(allocation + 8);
+    var s4: f64 = 0.0;
+    var m = 0;
+    var vp = game.values;
+    while (m < grand_mask) {
+        var v1: f64 = load64(vp + 8);
+        var f1: f64 = v1 - tolerance;
+        var s1: f64 = s4 + a0;
+        var v2: f64 = load64(vp + 16);
+        var f2: f64 = v2 - tolerance;
+        var s2: f64 = s4 + a1;
+        var v3: f64 = load64(vp + 24);
+        var f3: f64 = v3 - tolerance;
+        var s3: f64 = s2 + a0;
+        if (s1 < f1 || s2 < f2 || s3 < f3) {
+            status = SNG_STABILITY_STATUS_UNSTABLE;
+            m = grand_mask;
+        } elif (m + 4 <= grand_mask) {
+            var em = m + 4;
+            var lowest = 2;
+            var mm = em >> 2;
+            while ((mm & 1) == 0) {
+                mm = mm >> 1;
+                lowest = lowest + 1;
             }
-            mask = mask + 2;
-            vp = vp + 16;
-            sp = sp + 16;
+            var base: f64 = load64(sums + ((em & (em - 1)) >> 2) * 8);
+            var al: f64 = load64(allocation + lowest * 8);
+            var s5: f64 = base + al;
+            store64(sums + (em >> 2) * 8, load64(&s5));
+            var v4: f64 = load64(vp + 32);
+            var f4: f64 = v4 - tolerance;
+            if (s5 < f4) {
+                status = SNG_STABILITY_STATUS_UNSTABLE;
+                m = grand_mask;
+            } else {
+                s4 = s5;
+                m = em;
+                vp = vp + 32;
+            }
+        } else {
+            m = grand_mask;
         }
     }
     _sng_scratch_give(sums, slot);

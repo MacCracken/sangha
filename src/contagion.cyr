@@ -421,8 +421,11 @@ fn sng_sis_step(s: f64, i: f64, beta: f64, gamma: f64, dt: f64, out: *SngSisStat
     var didt: f64 = di * dt;
     var i1: f64 = i + didt;
     if (!(i1 - i1 == 0.0)) { return _sng_finite_result(i1, "i", err); }
-    var ns: f64 = _sng_max(s1, 0.0);
-    var ni: f64 = _sng_max(i1, 0.0);
+    # `x.max(0.0)` on a finite x: x when x > 0, else +0 (−0 too), written out (2.0.1).
+    var ns: f64 = 0.0;
+    if (s1 > 0.0) { ns = s1; }
+    var ni: f64 = 0.0;
+    if (i1 > 0.0) { ni = i1; }
     var total: f64 = ns + ni;
     if (total > 0.0) {
         var rs: f64 = ns / total;

@@ -76,6 +76,22 @@ unchanged at 0 ulp. `jury_theorem_101` went from 8.66 to 2.97 µs interleaved: o
 table costs 8 KB. The candidate was recorded at M4a part 2, and the slab at M3's review shows the other outcome, so
 a precomputed form is adopted only when it measures a clear win.
 
+**Amended 2026-12-03 (2.0.1's P(-1) review): two more tables, and a `powi` skipped.**
+- **The tables.** `social_loafing` and `conformity_threshold` each make one correctly rounded call: ln n and
+  e^(−0.5·n) of a group's size. `src/group_data.cyr` and `src/influence_data.cyr` hold them for n = 0 … 1024. gen.py
+  writes them from MPFR, and validate.py recomputes every word through its own binding. A correctly rounded value is
+  unique, so each word is the bits the shim gives; `tests/group.tcyr` and `tests/influence.tcyr` compare all 2,049 with
+  the shims, and a larger group still calls them. Interleaved, `social_loafing` went from 76.6 to 15.7 ns and
+  `conformity_threshold` from 68.2 to 13.5 ns. The tables cost 8 KB each. This is the M4 rule again: a precomputed
+  form is adopted when it measures a clear win.
+- **The discarded `powi`.** `repeated_game_discount` keeps `powi(δ, n)` only when it is at most 0.5. By Bernoulli's
+  inequality δⁿ ≥ 1 − n(1 − δ), so when the rounded n·(1 − δ) is at most 0.25 the power is at least 0.75 − 2⁻⁵⁵, its
+  correct rounding is above 0.5, and 2.0.1 skips the call. Only control flow changes: the value was never used. A
+  million cases packed around the cut found none that the old code kept (the least power was 0.750087).
+  `repeated_discount_near_one` went from 265 to 127 ns.
+- **The shims stay functions.** `#inline` on `_sng_exp`, `_sng_ln` and the others measured no change (exp 45.4 →
+  45.2 ns), so the forwarding call costs nothing worth removing.
+
 ## Consequences
 
 **Positive**:

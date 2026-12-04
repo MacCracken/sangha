@@ -8,6 +8,7 @@ include "src/pool.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
+include "src/influence_data.cyr"
 include "src/influence.cyr"
 
 # |a − b| < tol.
@@ -205,6 +206,30 @@ fn test_counts_and_messages() {
     return 0;
 }
 
+# 2.0.1: src/influence_data.cyr's word n is `_sng_exp(−0.5 · n)`'s bits for every n it holds, and the conformity
+# test decides the same either side of the table's end.
+fn test_exp_table() {
+    test_group("exp_table");
+    var bad = 0;
+    var n = 0;
+    while (n < _SNG_EXP_HALF_N_LEN) {
+        var xn: f64 = f64_from(n);
+        var h: f64 = -0.5;
+        var a: f64 = h * xn;
+        var e: f64 = _sng_exp(a);
+        if (load64(&e) != load64(&_SNG_EXP_HALF_N + n * 8)) { bad = bad + 1; }
+        n = n + 1;
+    }
+    assert_eq(bad, 0, "e^(−0.5·n) for n = 0 … 1024");
+    assert_eq(_SNG_EXP_HALF_N_LEN, 1025, "1,025 words");
+    # Pressure 1 against a conviction just below 1: 1 − e^(−0.5·n) passes it at both ends, and at n = 0 it doesn't.
+    var t0, v0 = sng_conformity_threshold(0.5, 1.0, 0);
+    var t1, v1 = sng_conformity_threshold(0.5, 1.0, 1024);
+    var t2, v2 = sng_conformity_threshold(0.5, 1.0, 1025);
+    assert(is_ok(t0) == 1 && v0 == 0 && v1 == 1 && v2 == 1, "the decision at 0, 1,024 and 1,025");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -224,6 +249,7 @@ fn main() {
     test_bass_negative_coefficients_error();
     test_bass_diffusion_peak_reference();
     test_counts_and_messages();
+    test_exp_table();
     return assert_summary();
 }
 

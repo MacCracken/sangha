@@ -98,9 +98,13 @@ fn sng_sir_step(s: f64, i: f64, r: f64, beta: f64, gamma: f64, dt: f64, out: *Sn
     var drdt: f64 = dr * dt;
     var r1: f64 = r + drdt;
     if (r1 - r1 != 0.0) { return _sng_finite_result(r1, "r", err); }
-    var cs: f64 = _sng_max(s1, 0.0);
-    var ci: f64 = _sng_max(i1, 0.0);
-    var cr: f64 = _sng_max(r1, 0.0);
+    # `x.max(0.0)` on a finite x: x when x > 0, else +0 (−0 too), written out (2.0.1: three calls a step).
+    var cs: f64 = 0.0;
+    if (s1 > 0.0) { cs = s1; }
+    var ci: f64 = 0.0;
+    if (i1 > 0.0) { ci = i1; }
+    var cr: f64 = 0.0;
+    if (r1 > 0.0) { cr = r1; }
     out.s = cs;
     out.i = ci;
     out.r = cr;

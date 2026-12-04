@@ -281,34 +281,66 @@ fn _sng_adj_clone(out: *SngAdjacency, a: *SngAdjacency, err: *SngError = 0): i64
 const _SNG_ADJ_JSON_ARENA = 48;
 
 # Appends the lists as serde writes them, `[[[1,0.5]],[],[[0,-1.5]]]`: each list an array of `[neighbour, weight]`
-# tuples, the neighbours as usizes (unsigned), a weight that is not finite as `null`. The caller reserves the room
-# (3 bytes a list, `_SNG_JSON_F64_ROOM` + 24 an entry, and its own text). SNG_ERR_NONE or SNG_ERR_OUT_OF_MEMORY.
+# tuples, the neighbours as usizes (unsigned), a weight that is not finite as `null`. It reserves its worst case first
+# (2 bytes, 3 a list, `_SNG_JSON_F64_ROOM` + 24 an entry; the callers have already reserved the whole document, so
+# that costs a test), then writes the bytes straight into the builder's buffer (2.0.1: five appends an entry, each a
+# strlen, a grow test and a copy, were most of a network's write). A weight that is not an integral f64 below 2⁵³ goes
+# through fmtf's printer, whose bytes the room holds. SNG_ERR_NONE or SNG_ERR_OUT_OF_MEMORY.
 #must_use
 fn _sng_adj_w_json(sb, a: *SngAdjacency): i64 {
+    var need = _sng_sz_add(_sng_sz_add(2, _sng_sz_mul(3, a.n)),
+      _sng_sz_mul(_SNG_JSON_F64_ROOM + 24, _sng_adj_entries(a)));
+    if (need < 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    var e = _sng_json_w_reserve(sb, need);
+    if (e != SNG_ERR_NONE) { return e; }
     var table = a.table;
-    var e = _sng_json_w_lit(sb, "[");
+    var buf = load64(sb);
+    var at = load64(sb + 8);
+    store8(buf + at, 91);
+    at = at + 1;
     var i = 0;
-    while (e == SNG_ERR_NONE && i < a.n) {
-        if (i > 0) { e = _sng_json_w_lit(sb, ","); }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-        var data = load64(table + i * 24);
-        var len = load64(table + i * 24 + 8);
-        var k = 0;
-        while (e == SNG_ERR_NONE && k < len) {
-            if (k > 0) { e = _sng_json_w_lit(sb, ","); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "["); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_usize(sb, load64(data + k * 16)); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, ","); }
-            var w: f64 = load64(data + k * 16 + 8);
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_f64(sb, w); }
-            if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-            k = k + 1;
+    while (i < a.n) {
+        if (i > 0) {
+            store8(buf + at, 44);
+            at = at + 1;
         }
-        if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
+        store8(buf + at, 91);
+        at = at + 1;
+        var q = load64(table + i * 24);
+        var end = q + load64(table + i * 24 + 8) * 16;
+        var first = 1;
+        while (q < end) {
+            if (first == 0) {
+                store8(buf + at, 44);
+                at = at + 1;
+            }
+            first = 0;
+            store8(buf + at, 91);
+            at = at + 1 + _sng_json_put_usize(buf + at + 1, load64(q));
+            store8(buf + at, 44);
+            at = at + 1;
+            var wb = load64(q + 8);
+            var w = _sng_json_f64_int(wb, buf + at);
+            if (w > 0) {
+                at = at + w;
+            } else {
+                store64(sb + 8, at);
+                var x: f64 = wb;
+                _sng_fmt_f64_json(sb, x);
+                buf = load64(sb);
+                at = load64(sb + 8);
+            }
+            store8(buf + at, 93);
+            at = at + 1;
+            q = q + 16;
+        }
+        store8(buf + at, 93);
+        at = at + 1;
         i = i + 1;
     }
-    if (e == SNG_ERR_NONE) { e = _sng_json_w_lit(sb, "]"); }
-    return e;
+    store8(buf + at, 93);
+    store64(sb + 8, at + 1);
+    return SNG_ERR_NONE;
 }
 
 # serde's derive of a `Vec<Vec<(usize, f64)>>` from the node v into a fresh adjacency at out: an array of arrays,
