@@ -1283,6 +1283,71 @@ fn test_soak() {
     return 0;
 }
 
+# 2.0.1 (correctness review C's class, found in coordination): a commons round's out may overlap its extractions
+# anywhere and the payoffs are the same. 2.0.0 wrote first to last, so an out inside the extractions past their start
+# overwrote extractions before reading them. Every word offset of out in a 4n-word block is tried.
+fn test_commons_round_overlap() {
+    test_group("commons_round_overlap");
+    var g: SngTragedyOfCommons;
+    assert_eq(sng_tragedy_of_commons_new(&g, 6, 100.0, 10.0), SNG_ERR_NONE, "the game");
+    var src[48];
+    var k = 0;
+    while (k < 6) {
+        var x: f64 = f64_from(k + 1);
+        store64(&src + k * 8, load64(&x));
+        k = k + 1;
+    }
+    var ref[48];
+    var tr, vr = sng_tragedy_of_commons_round(&g, &src, 6, &ref, 6);
+    var p5: f64 = load64(&ref + 40);
+    var want: f64 = 414.0;
+    assert(is_ok(tr) == 1 && vr == 6 && p5 == want, "the reference, apart: 6 · 69");
+    var blk[192];
+    var bad = 0;
+    var w = 0;
+    while (w <= 18) {
+        memset(&blk, 0, 192);
+        _sng_copy_words(&blk + 9 * 8, &src, 6);
+        var t, v = sng_tragedy_of_commons_round(&g, &blk + 9 * 8, 6, &blk + w * 8, 6);
+        if (is_ok(t) == 0 || v != 6 || memeq(&blk + w * 8, &ref, 48) == 0) { bad = bad + 1; }
+        w = w + 1;
+    }
+    assert_eq(bad, 0, "the same payoffs at every offset");
+    return 0;
+}
+
+# 2.0.1 (correctness review C): a record edited by hand into a malformed (pointer, count) compares equal to nothing and
+# is refused by its writer and its clone. 2.0.0 read a null block with entries (SIGSEGV) and reported a negative count
+# as out of memory. And the drop leaves the record empty, its total too, as its doc says.
+fn test_edited_outcome() {
+    test_group("edited_outcome");
+    var o: SngPublicGoodsOutcome;
+    o.payoffs = 0;
+    o.count = 2;
+    var z: f64 = 0.0;
+    o.total_contribution = z;
+    assert_eq(sng_public_goods_outcome_eq(&o, &o), 0, "a null block with entries equals nothing");
+    var sb = str_builder_new();
+    var e: SngError;
+    assert_eq(sng_public_goods_outcome_to_json(&o, sb, &e), SNG_ERR_COMPUTATION_ERROR, "its writer refuses it");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var copy: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_outcome_clone(&copy, &o), SNG_ERR_COMPUTATION_ERROR, "its clone refuses it");
+    o.count = 0 - 3;
+    assert_eq(sng_public_goods_outcome_to_json(&o, sb, &e), SNG_ERR_COMPUTATION_ERROR, "a negative count, as a slice");
+    var msg[SNG_ERROR_MESSAGE_MAX];
+    var tm, nm = sng_error_message(&e, &msg, SNG_ERROR_MESSAGE_MAX);
+    var want = "computation error: payoffs.len() must be non-negative, got -3";
+    assert(nm == strlen(want) && memeq(&msg, want, nm) == 1, "its message");
+    var pay[16];
+    var good: SngPublicGoodsOutcome;
+    assert_eq(sng_public_goods_outcome_new(&good, &pay, 2, 20.0), SNG_ERR_NONE, "an honest outcome");
+    sng_public_goods_outcome_drop(&good);
+    var tot: f64 = good.total_contribution;
+    assert(good.payoffs == 0 && good.count == 0 && tot == z, "dropped: empty, total 0.0");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1354,6 +1419,8 @@ fn main() {
     test_json_forms();
     test_refused_allocations();
     test_soak();
+    test_commons_round_overlap();
+    test_edited_outcome();
     return assert_summary();
 }
 

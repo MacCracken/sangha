@@ -17,10 +17,15 @@
 #
 # **Reading** (M1 part 3b). A type's decoder reads a document the way 1.1.0's serde derive did:
 # 1. **The pre-pass** (`_sng_json_lift`) rewrites the text so that bayan's tree reads every number as serde_json does,
-#    and refuses a raw control byte in a string, as serde_json does and bayan doesn't (ledger L7, L11).
+#    and refuses a raw control byte in a string, as serde_json does and bayan doesn't (ledger L7, L11). It also
+#    refuses the 129th nested container (2.0.1): bayan's own rule, kept here because bayan's `_JP_MAX_DEPTH` is a
+#    writable global, and code that raised it would let a deep document overflow the stack in bayan's descent.
 # 2. **The tree.** bayan parses the rewritten text into an arena: a bump allocator over a pool claim (src/pool.cyr).
 #    The claim starts at 24 times the text and doubles while bayan runs out, up to 128 times (a tree is at most 88
-#    times its text: pramana's measurement). Nothing of a document outlives `_sng_json_close`.
+#    times its text: pramana's measurement). Nothing of a document outlives `_sng_json_close`. The whole tree is
+#    built before a reader looks at it, so a document costs up to about 65 bytes of arena per byte of text (an array
+#    of empty arrays) even when its reader refuses it; serde_json, which reads as it parses, can refuse such a
+#    document at its first value. A caller reading untrusted text bounds its length (SECURITY.md).
 # 3. **The readers** take values from the tree with serde's rules for each Rust type:
 #    - an f64: any JSON number, refusing one past f64's range (serde_json's "number out of range"), correctly rounded
 #      (where serde_json, without `float_roundtrip`, can be an ulp off, the accurate value is the reference: ADR-004);
@@ -199,6 +204,11 @@ const _SNG_JSON_ARENA_FACTOR = 24;
 const _SNG_JSON_ARENA_PAD = 4096;
 const _SNG_JSON_ARENA_LIMIT = 128;
 
+# The deepest nesting a document may have, in containers counting the root: bayan's default `_JP_MAX_DEPTH`, which
+# refuses the 129th (serde_json refuses the 128th it reads, and skips an unknown member's value at any depth: ADR-005
+# row 14). The pre-pass enforces it itself (2.0.1).
+const _SNG_JSON_MAX_DEPTH = 128;
+
 # 1 when the n digits at p (no leading zero) are at most the decimal `bound`'s.
 #must_use
 fn _sng_json_digits_le(p, n, bound: cstring): i64 {
@@ -223,7 +233,9 @@ fn _sng_json_digits_le(p, n, bound: cstring): i64 {
 # - a number whose exponent has 7 or more significant digits becomes the same value with a small exponent
 #   (`_sng_json_big_exp`);
 # - a raw byte below 0x20 in a string refuses the document. UTF-8 is not checked here: serde_json checks a string it
-#   reads, and the String reader checks.
+#   reads, and the String reader checks;
+# - an `[` or `{` outside a string that opens the 129th unclosed container refuses the document (2.0.1): bayan's
+#   rule at its default `_JP_MAX_DEPTH`, counted here so that no setting of that global lets bayan's descent past it.
 # Anything else is copied as it is, for bayan to judge. Returns the new length, −1 for a refusal, or −2 when cap is
 # below 2n + 32: a number grows by at most 2 bytes and is followed by a byte that is no number's, so the text grows to
 # at most 2n + 1.
@@ -232,6 +244,7 @@ fn _sng_json_lift(src, n, dst, cap): i64 {
     if (n < 0 || cap < 2 * n + 32) { return 0 - 2; }
     var i = 0;
     var o = 0;
+    var depth = 0;
     while (i < n) {
         var c = load8(src + i);
         if (c == 34) {
@@ -293,6 +306,12 @@ fn _sng_json_lift(src, n, dst, cap): i64 {
                 if (w >= 0) { o = o + w; } else { o = o + len; }
             }
         } else {
+            if (c == 91 || c == 123) {
+                depth = depth + 1;
+                if (depth > _SNG_JSON_MAX_DEPTH) { return 0 - 1; }
+            } elif (c == 93 || c == 125) {
+                depth = depth - 1;
+            }
             store8(dst + o, c);
             o = o + 1;
             i = i + 1;
@@ -472,6 +491,7 @@ fn _sng_json_open_sized(doc, text, n, factor): i64 {
             return SNG_ERR_OUT_OF_MEMORY;
         }
         cap = _sng_sz_mul(2, cap);
+        if (cap > limit || cap < 0) { cap = limit; }     # 2.0.1: the last claim is the limit, not twice the last
     }
     return SNG_ERR_OUT_OF_MEMORY;
 }
@@ -607,14 +627,22 @@ fn _sng_json_name_index(key, names, n): i64 {
 }
 
 # A struct, by serde derive's rules: slots[0, nf) get the nodes of the fields named names[0, nf) (C strings, in
-# declaration order).
-# - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
-#   member is skipped, unread; a field named twice refuses, and so does one never named. Every key must be UTF-8:
-#   serde_json parses a struct's keys as strings, the unknown ones too.
-# - **The sequence form,** a JSON array of exactly nf values, in field order.
-# Anything else refuses (SNG_ERR_DESERIALIZE). The fields' values are the caller's to read.
+# declaration order). `_sng_json_struct_opt` with no optional field.
 #must_use
 fn _sng_json_struct(v, names, nf, slots): i64 {
+    return _sng_json_struct_opt(v, names, nf, slots, 0);
+}
+
+# A struct whose fields with bit j of `optional` set are `Option`s:
+# - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
+#   member is skipped, unread; a field named twice refuses, and so does one never named, unless it is optional. serde's
+#   derive reads a missing `Option` field as None (`missing_field`, which calls `visit_none`), and its slot stays 0
+#   for the caller to read as None (2.0.1; 2.0.0 refused it, as both models did). Every key must be UTF-8: serde_json
+#   parses a struct's keys as strings, the unknown ones too.
+# - **The sequence form,** a JSON array of exactly nf values, in field order, the optional ones too.
+# Anything else refuses (SNG_ERR_DESERIALIZE). The fields' values are the caller's to read.
+#must_use
+fn _sng_json_struct_opt(v, names, nf, slots, optional): i64 {
     var i = 0;
     while (i < nf) {
         store64(slots + i * 8, 0);
@@ -646,7 +674,9 @@ fn _sng_json_struct(v, names, nf, slots): i64 {
     }
     i = 0;
     while (i < nf) {
-        if (load64(slots + i * 8) == 0) { return SNG_ERR_DESERIALIZE; }       # serde's "missing field"
+        if (load64(slots + i * 8) == 0 && ((optional >> i) & 1) == 0) {
+            return SNG_ERR_DESERIALIZE;                                       # serde's "missing field"
+        }
         i = i + 1;
     }
     return SNG_ERR_NONE;

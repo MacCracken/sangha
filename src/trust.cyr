@@ -486,6 +486,10 @@ fn sng_reputation_aggregate(net: *SngTrustNetwork, target, out: *SngReputationSc
 # finite or not in (0, 1], then a relation's target out of range that the search reaches
 # (`agent index {} out of bounds for {} agents`); Err(SNG_ERR_OUT_OF_MEMORY) when the scratch can't be had (1.1.0
 # panics: ADR-005 row 6); Err(ComputationError) for a null net. max_hops is a usize. O(max_hops · (n + E)).
+# The search stops at the first layer that changes nothing, which is soon on most networks. On some it never comes:
+# a distrust edge into a cycle whose levels are near 1 makes a negative value that the cycle shrinks towards 0 for
+# about 10¹⁵ layers (2.0.1's security review: 38 ns a layer on 3 agents), as in 1.1.0. A caller searching a network it
+# did not build bounds max_hops (SECURITY.md).
 #must_use
 fn sng_trust_propagation(net: *SngTrustNetwork, source, target, max_hops, decay: f64, err: *SngError = 0): Result {
     if (net == 0) {

@@ -211,7 +211,8 @@ fn sng_density(net: *SngSocialNetwork): f64 {
 # `degree_distribution(network)`: dist[d], the number of lists of length d, for d from 0 to the longest list's length
 # (every list counts, whatever the shape; none for no lists), into the caller's words out[0, cap). Ok(the length), or
 # Err(SNG_ERR_BUFFER_TOO_SMALL) for a shorter cap, with nothing written. A null out asks for the length alone: Ok(it),
-# nothing written (ADR-005 row 3, amended at M3a). Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+# nothing written (ADR-005 row 3, amended at M3a). Err(SNG_ERR_COMPUTATION_ERROR) for a null net, or for an out whose
+# words overlap the network's table of lists (2.0.1: writing them would leave the network a wild pointer to free).
 #must_use
 fn sng_degree_distribution(net: *SngSocialNetwork, out, cap, err: *SngError = 0): Result {
     if (net == 0) {
@@ -228,6 +229,10 @@ fn sng_degree_distribution(net: *SngSocialNetwork, out, cap, err: *SngError = 0)
     }
     if (out == 0) { return Ok(count); }
     if (cap < count) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    if (_sng_overlap(out, count * 8, table, lists * 24) == 1) {
+        return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+            "sng_degree_distribution's out overlaps its network"));
+    }
     var d = 0;
     while (d < count) {
         store64(out + d * 8, 0);
@@ -822,7 +827,8 @@ fn sng_average_clustering_coefficient(net: *SngSocialNetwork, err: *SngError = 0
 # Err(SNG_ERR_BUFFER_TOO_SMALL) for a shorter cap (nothing written); a null out asks for the length alone (ADR-005
 # rows 2 and 3, amended at M3c). Err(InvalidNetwork) for source or target out of bounds (the larger named, as
 # usizes), then a shape mismatch, then a neighbour out of bounds the search reaches; Err(SNG_ERR_OUT_OF_MEMORY);
-# Err(SNG_ERR_COMPUTATION_ERROR) for a null net.
+# Err(SNG_ERR_COMPUTATION_ERROR) for a null net, or for an out whose path words would overlap the network's table of
+# lists (2.0.1), tested once the path's length is known and before anything is written.
 #must_use
 fn sng_shortest_path(net: *SngSocialNetwork, source, target, out, cap, err: *SngError = 0): Result {
     if (net == 0) { return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_shortest_path needs a network")); }
@@ -837,6 +843,10 @@ fn sng_shortest_path(net: *SngSocialNetwork, source, target, out, cap, err: *Sng
     if (source == target) {
         if (out != 0) {
             if (cap < 1) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+            if (_sng_overlap(out, 8, net.edges.table, n * 24) == 1) {
+                return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+                    "sng_shortest_path's out overlaps its network"));
+            }
             store64(out, source);
         }
         return Ok(1);
@@ -879,6 +889,11 @@ fn sng_shortest_path(net: *SngSocialNetwork, source, target, out, cap, err: *Sng
                         if (cap < len) {
                             _sng_scratch_give(p, slot);
                             return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL));
+                        }
+                        if (_sng_overlap(out, len * 8, table, n * 24) == 1) {
+                            _sng_scratch_give(p, slot);
+                            return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
+                                "sng_shortest_path's out overlaps its network"));
                         }
                         var at = len - 1;
                         v = target;

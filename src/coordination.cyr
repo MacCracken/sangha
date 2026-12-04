@@ -185,20 +185,24 @@ fn sng_public_goods_outcome_new(out: *SngPublicGoodsOutcome, payoffs, count, tot
     return SNG_ERR_NONE;
 }
 
-# Frees the outcome's payoffs; o is then empty. Safe twice, and on a null o.
+# Frees the outcome's payoffs; o is then empty: no payoffs, and a total contribution of 0.0 (2.0.1; 2.0.0 kept the
+# total). Safe twice, and on a null o.
 fn sng_public_goods_outcome_drop(o: *SngPublicGoodsOutcome): i64 {
     if (o == 0) { return 0; }
     _sng_free(o.payoffs);
     o.payoffs = 0;
     o.count = 0;
+    var zero: f64 = 0.0;
+    o.total_contribution = zero;
     return 0;
 }
 
 # `PartialEq` (derived): 1 when the payoffs and the totals are equal as f64s (a NaN equals nothing, +0 equals −0),
-# else 0 (and 0 when either is null).
+# else 0 (and 0 when either is null, or edited into a negative count or null payoffs with entries).
 #must_use
 fn sng_public_goods_outcome_eq(a: *SngPublicGoodsOutcome, b: *SngPublicGoodsOutcome): i64 {
     if (a == 0 || b == 0 || a.count != b.count) { return 0; }
+    if (_sng_slice_ok(a.payoffs, a.count) == 0 || _sng_slice_ok(b.payoffs, b.count) == 0) { return 0; }
     var k = 0;
     while (k < a.count) {
         var x: f64 = load64(a.payoffs + k * 8);
@@ -225,13 +229,16 @@ fn sng_public_goods_outcome_clone(out: *SngPublicGoodsOutcome, o: *SngPublicGood
 
 # Appends `{"payoffs":[15.0,15.0],"total_contribution":20.0}`, serde's derive (`null` for a value that is not finite).
 # Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR for a null outcome or builder.
+# SNG_ERR_COMPUTATION_ERROR for a null outcome or builder, or an outcome edited into a malformed slice
+# (`payoffs.len()`, as `sng_public_goods_outcome_new` refuses it).
 #must_use
 fn sng_public_goods_outcome_to_json(o: *SngPublicGoodsOutcome, sb, err: *SngError = 0): i64 {
     if (o == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
           "sng_public_goods_outcome_to_json needs an outcome and a builder");
     }
+    var c = _sng_validate_slice(o.payoffs, o.count, "payoffs.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     var need = _sng_sz_add(48 + _SNG_JSON_F64_ROOM, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, o.count));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
     var e = _sng_json_w_reserve(sb, need);
@@ -713,7 +720,9 @@ fn sng_tragedy_of_commons_from_json(text, n, out: *SngTragedyOfCommons, err: *Sn
 # in turn (`validate_non_negative_at`); `unit margin is not finite (overflow)`; `payoff is not finite (overflow)`.
 # Then Ok(n) with nothing written for a null out, or SNG_ERR_BUFFER_TOO_SMALL for cap < n; out is written only on
 # success. Rounding is monotone, so the greatest extraction's product overflows when any does, with the same ±inf:
-# one test decides 1.1.0's payoff check before anything is written.
+# one test decides 1.1.0's payoff check before anything is written. out may overlap extractions (2.0.1): when it lies
+# inside them past their start the payoffs are written last first, so each extraction is read before it is
+# overwritten (2.0.0 wrote first to last there and gave wrong payoffs); each payoff is one product either way.
 #must_use
 fn sng_tragedy_of_commons_round(game: *SngTragedyOfCommons, extractions, n, out, cap, err: *SngError = 0): Result {
     if (game == 0) {
@@ -749,6 +758,16 @@ fn sng_tragedy_of_commons_round(game: *SngTragedyOfCommons, extractions, n, out,
     if (!(most - most == 0.0)) { return Err(_sng_finite_result(most, "payoff", err)); }
     if (out == 0) { return Ok(n); }
     if (cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
+    if (out > extractions && out < end) {
+        var k = n - 1;
+        while (k >= 0) {
+            var yb: f64 = load64(extractions + k * 8);
+            var pb: f64 = yb * margin;
+            store64(out + k * 8, load64(&pb));
+            k = k - 1;
+        }
+        return Ok(n);
+    }
     q = extractions;
     var w = out;
     while (q < end) {

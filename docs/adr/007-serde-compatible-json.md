@@ -305,3 +305,31 @@ documents:
 - missing fields, unknown members and the wrong arity.
 
 The ten validating types of 1.1.0 are now all ported.
+
+## Amendment, 2026-12-03 (2.0.1's P(-1) review): a missing `Option`, the depth bound, and what a document costs
+
+**A missing `Option` field reads as None.** serde's derive does not refuse every missing field. It calls
+`missing_field(name)`, whose deserializer answers `deserialize_option` with `visit_none` and everything else with the
+"missing field" error (serde-1.0.229, `src/private/de.rs`). So a missing `Option<T>` field is None. M2a's struct
+reader, and both models', refused it. `_sng_json_struct_opt` takes a mask of the fields that are `Option`s, whose slots
+stay 0 when missing. `VoteResult.winner` is the only such field in 1.1.0's `Deserialize` types (a grep of
+`rust-old/src` for `Option<` in a field). The golden row `VoteResult::from_json('{"scores":[]}')` changes from
+`E:Deserialize` to no winner and no scores, and six rows join it: a missing winner with scores, or beside an unknown
+member, and the refusals that remain (no `scores`, no fields, a sequence of one).
+
+**The pre-pass bounds nesting itself.** The refusal of the 129th nested container was bayan's (`_JP_MAX_DEPTH`, 128,
+counting the root). That limit is a public, writable global. Code elsewhere in the process that raised it removed the
+refusal, and bayan's descent then overflowed the stack: about 305 bytes a level for arrays and 888 for objects, so
+27,500 arrays or 9,400 objects on an 8 MiB stack, and 2,300 objects on a 2 MiB thread stack. `_sng_json_lift` now
+counts open containers outside strings and refuses the 129th, bayan's own rule, whatever the global says. Every
+document reads or refuses as before. bodh 2.0.1 made the same change. A global lowered below 128 still makes bayan
+refuse documents that sangha would read; nothing in sangha lowers it.
+
+**What a document costs.** The readers build bayan's whole tree before they look at it. A document's tree takes up to
+about 65.7 bytes of arena a byte of text (an array of empty arrays, measured), and a reader can refuse the document
+only after building it: a 30 MB `[[],[],…]` given to `sng_error_from_json` peaked at 1.99 GB resident. serde_json reads
+as it parses and refuses that document at its first byte, and it skips an unknown member's value without building it.
+A root-byte check would catch the wrong-type document, but not the same array hidden in an unknown member, so it was
+not added. The arena's growth now stops at its stated limit (128 bytes a byte plus 64 KiB): 2.0.0 doubled the last
+claim past it, by up to 64 KiB. A caller reading untrusted JSON bounds the document's length (SECURITY.md). A reader
+that builds only the value it reads is on the roadmap.

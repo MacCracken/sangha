@@ -381,3 +381,18 @@ them, the port refuses with `SNG_ERR_OUT_OF_MEMORY`.
 - **Kinds.** The refusals keep 1.1.0's variants: `empty network` and a weight are ComputationError, a neighbour out of
   range InvalidNetwork, and the iteration's failures (a zero spectral radius, row sums or an iteration that overflow,
   no convergence after 1,000 steps) SimulationFailed.
+
+**Amended 2026-12-03 (2.0.1's P(-1) review): rows 2, 3 and 14.**
+- **Row 2.** `VoteResult.winner` is an `Option<usize>`, and serde's derive reads a missing `Option` field as None
+  (`missing_field`, whose `deserialize_option` calls `visit_none`). 2.0.0 refused `{"scores":[…]}` as a missing field,
+  and both Python models shared the mistake. It now reads as no winner (`SNG_NO_WINNER`). It is 1.1.0's only `Option`
+  field in a type with `Deserialize` (ADR-007's 2.0.1 amendment).
+- **Row 3.** A negative cap holds nothing. Where the result is empty, `find_nash_equilibria` (no pure equilibrium) and
+  `degree_distribution` (no lists) still compare it with the count and refuse it as `SNG_ERR_BUFFER_TOO_SMALL`;
+  `shortest_path` (no path) and the contagion steps (no agents) return Ok(0) before they look at the buffer. Every
+  other function with a cap has at least one result to write. A buffer laid over a network's table of lists is refused
+  as `SNG_ERR_COMPUTATION_ERROR` by `degree_distribution` and `shortest_path`, as the contagion steps refuse one over
+  their adjacency's (ADR-008's 2.0.1 amendment).
+- **Row 14.** Unchanged in what it accepts. The refusal of nesting past 128 containers is now the pre-pass's own, so
+  it no longer depends on bayan's writable `_JP_MAX_DEPTH`. The parity harness counts a document's depth itself to
+  accept those rows.

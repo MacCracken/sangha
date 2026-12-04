@@ -1019,8 +1019,25 @@ fn test_json_forms() {
     sng_vote_result_drop(&r);
     var nul = "{\"winner\":0,\"scores\":[null]}";
     assert_eq(sng_vote_result_from_json(nul, strlen(nul), &r, &e), SNG_ERR_DESERIALIZE, "a null score");
-    var miss = "{\"scores\":[]}";
-    assert_eq(sng_vote_result_from_json(miss, strlen(miss), &r, &e), SNG_ERR_DESERIALIZE, "no winner field");
+    # 2.0.1: winner is an Option<usize>, which serde's derive reads as None when the field is missing (2.0.0 refused
+    # it). scores is not optional, and the sequence form needs both values.
+    var miss = "{\"scores\":[1.5]}";
+    assert_eq(sng_vote_result_from_json(miss, strlen(miss), &r, &e), SNG_ERR_NONE, "no winner field: None");
+    var s0: f64 = 0.0;
+    if (r.count > 0 && r.scores != 0) { s0 = load64(r.scores); }
+    var want15: f64 = 1.5;
+    assert(r.winner == SNG_NO_WINNER && r.count == 1 && s0 == want15, "no winner field: the scores read");
+    sng_vote_result_drop(&r);
+    var miss0 = "{\"scores\":[],\"x\":7}";
+    assert_eq(sng_vote_result_from_json(miss0, strlen(miss0), &r, &e), SNG_ERR_NONE, "no winner, an unknown member");
+    assert(r.winner == SNG_NO_WINNER && r.count == 0, "no winner, no scores");
+    sng_vote_result_drop(&r);
+    var nos = "{\"winner\":2}";
+    assert_eq(sng_vote_result_from_json(nos, strlen(nos), &r, &e), SNG_ERR_DESERIALIZE, "no scores field");
+    var none = "{}";
+    assert_eq(sng_vote_result_from_json(none, strlen(none), &r, &e), SNG_ERR_DESERIALIZE, "no fields");
+    var short = "[[1.5]]";
+    assert_eq(sng_vote_result_from_json(short, strlen(short), &r, &e), SNG_ERR_DESERIALIZE, "a sequence of one");
     var wf = "{\"winner\":1.5,\"scores\":[]}";
     assert_eq(sng_vote_result_from_json(wf, strlen(wf), &r, &e), SNG_ERR_DESERIALIZE, "a float winner");
     var trail = "{\"winner\":null,\"scores\":[]} x";
@@ -1180,6 +1197,41 @@ fn test_soak() {
     return 0;
 }
 
+# 2.0.1 (correctness review C): a ballot or vote result edited by hand into a malformed (pointer, count) compares equal
+# to nothing and is refused by its writer. 2.0.0 read a null block with entries (SIGSEGV) and reported a negative count
+# as out of memory.
+fn test_edited_records() {
+    test_group("edited_records");
+    var sb = str_builder_new();
+    var e: SngError;
+    var b: SngRankedBallot;
+    b.ranking = 0;
+    b.len = 3;
+    assert_eq(sng_ranked_ballot_eq(&b, &b), 0, "a ballot: null ranking with entries equals nothing");
+    assert_eq(sng_ranked_ballot_to_json(&b, sb, &e), SNG_ERR_COMPUTATION_ERROR, "its writer refuses it");
+    var bc: SngRankedBallot;
+    assert_eq(sng_ranked_ballot_clone(&bc, &b), SNG_ERR_COMPUTATION_ERROR, "and its clone");
+    b.len = 0 - 1;
+    assert_eq(sng_ranked_ballot_eq(&b, &b), 0, "a negative length equals nothing");
+    assert_eq(sng_ranked_ballot_to_json(&b, sb, &e), SNG_ERR_COMPUTATION_ERROR, "a negative length, as a slice");
+    var r: SngVoteResult;
+    r.winner = SNG_NO_WINNER;
+    r.scores = 0;
+    r.count = 2;
+    assert_eq(sng_vote_result_eq(&r, &r), 0, "a result: null scores with entries equals nothing");
+    assert_eq(sng_vote_result_to_json(&r, sb, &e), SNG_ERR_COMPUTATION_ERROR, "its writer refuses it");
+    var rc: SngVoteResult;
+    assert_eq(sng_vote_result_clone(&rc, &r), SNG_ERR_COMPUTATION_ERROR, "and its clone");
+    r.count = 0 - 2;
+    assert_eq(sng_vote_result_to_json(&r, sb, &e), SNG_ERR_COMPUTATION_ERROR, "a negative count, as a slice");
+    var msg[SNG_ERROR_MESSAGE_MAX];
+    var tm, nm = sng_error_message(&e, &msg, SNG_ERROR_MESSAGE_MAX);
+    var want = "computation error: scores.len() must be non-negative, got -2";
+    assert(nm == strlen(want) && memeq(&msg, want, nm) == 1, "its message");
+    assert_eq(load64(sb + 8), 0, "nothing written by any of them");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1238,6 +1290,7 @@ fn main() {
     test_json_forms();
     test_refused_allocations();
     test_soak();
+    test_edited_records();
     return assert_summary();
 }
 

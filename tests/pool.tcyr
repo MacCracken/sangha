@@ -158,6 +158,61 @@ fn test_try_filled_vec() {
     return 0;
 }
 
+# 2.0.1 (the security review): a size within 7 of 2⁶³ is refused and counted, and the cursor stays. 2.0.0 rounded it
+# up to a negative step, which passed the fit test and moved the cursor back by 2⁶³.
+fn test_bump_huge_sizes() {
+    test_group("bump_huge_sizes");
+    var buf, slot = _sng_scratch_take(256);
+    var st[32];
+    var a[40];
+    _sng_bump_allocator(&a, &st, buf, 256);
+    var x = _sng_bump_alloc(&st, 8);
+    assert(x == buf, "an honest block first");
+    var big = 9223372036854775807;
+    var k = 0;
+    var bad = 0;
+    while (k < 8) {
+        if (_sng_bump_alloc(&st, big - k) != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "2⁶³ − 1 down to 2⁶³ − 8: none served");
+    assert_eq(_sng_bump_refused(&st), 8, "each one counted");
+    assert_eq(_sng_bump_used(&st), 8, "the cursor where it was");
+    assert_eq(_sng_bump_alloc(&st, 248), buf + 8, "the rest of the claim still serves");
+    assert_eq(_sng_bump_alloc(&st, 1), 0, "and then nothing");
+    _sng_scratch_give(buf, slot);
+    return 0;
+}
+
+# 2.0.1: `_sng_move_words` is memmove for words, at every overlap; `_sng_overlap` is a half-open range test.
+fn test_move_and_overlap() {
+    test_group("move_and_overlap");
+    var blk[256];
+    var bad = 0;
+    var d = 0 - 10;
+    while (d <= 10) {
+        var k = 0;
+        while (k < 32) {
+            store64(&blk + k * 8, 100 + k);
+            k = k + 1;
+        }
+        _sng_move_words(&blk + (11 + d) * 8, &blk + 88, 10);
+        k = 0;
+        while (k < 10) {
+            if (load64(&blk + (11 + d + k) * 8) != 111 + k) { bad = bad + 1; }
+            k = k + 1;
+        }
+        d = d + 1;
+    }
+    assert_eq(bad, 0, "10 words moved by −10 to +10 words");
+    assert_eq(_sng_overlap(1000, 8, 1008, 8), 0, "touching ranges don't overlap");
+    assert_eq(_sng_overlap(1000, 9, 1008, 8), 1, "one byte does");
+    assert_eq(_sng_overlap(1008, 8, 1000, 9), 1, "either way round");
+    assert_eq(_sng_overlap(1000, 0, 1000, 8), 0, "an empty range overlaps nothing");
+    assert_eq(_sng_overlap(1000, 64, 1016, 8), 1, "one inside the other");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -166,6 +221,8 @@ fn main() {
     test_scratch_pool();
     test_bump_allocator();
     test_try_filled_vec();
+    test_bump_huge_sizes();
+    test_move_and_overlap();
     return assert_summary();
 }
 

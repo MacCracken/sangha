@@ -10,7 +10,7 @@ distance is |golden − exact| / ulp(exact); a correctly rounded output is withi
 so a distance above 0.5 measures the algorithm, never the port. It is a finding for 2.1.x, not a gate (port
 plan §5.1).
 
-**117 functions, 43,897 rows, 172,011 float outputs; 145,589 correctly rounded, 26,422 not.**
+**117 functions, 43,899 rows, 172,013 float outputs; 145,591 correctly rounded, 26,422 not.**
 
 Not measured: `const` (3 rows, a constant's value), `literal` (6 rows, an inline literal's value).
 validate.py checks each of them against the Rust text.
@@ -86,9 +86,9 @@ validate.py checks each of them against the Rust text.
 | `collective` | `plurality_vote` | A | each candidate's vote count | 62 | 345 | 345 | 0 | 0.000 | collective.tsv:6 [0] |
 | `collective` | `borda_count` | A | Σ (n − 1 − rank) per candidate | 68 | 323 | 323 | 0 | 0.000 | collective.tsv:84 [0] |
 | `collective` | `VoteResult::new` | A | the scores given | 4 | 13 | 13 | 2 | 0.000 | collective.tsv:329 [0] |
-| `collective` | `VoteResult::from_json` | A | the decimals the document spells | 5 | 10 | 10 | 0 | 0.000 | collective.tsv:368 [1] |
-| `collective` | `wisdom_of_crowds` | B | the mean, the middle value(s), or the mean of the middle 80 %, exact | 672 | 672 | 549 | 3 | ∞ | collective.tsv:532 |
-| `collective` | `jury_theorem` | C | Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact | 522 | 522 | 155 | 0 | 5.858e+05 | collective.tsv:1620 |
+| `collective` | `VoteResult::from_json` | A | the decimals the document spells | 7 | 12 | 12 | 0 | 0.000 | collective.tsv:368 [1] |
+| `collective` | `wisdom_of_crowds` | B | the mean, the middle value(s), or the mean of the middle 80 %, exact | 672 | 672 | 549 | 3 | ∞ | collective.tsv:538 |
+| `collective` | `jury_theorem` | C | Σ_{k>n/2} C(n,k) p^k (1−p)^(n−k), at most 1, exact | 522 | 522 | 155 | 0 | 5.858e+05 | collective.tsv:1626 |
 | `coordination` | `PublicGoodsGame::new` | A | the fields given | 26 | 52 | 52 | 0 | 0.000 | coordination.tsv:6 [0] |
 | `coordination` | `PublicGoodsGame::from_json` | A | the decimals the document spells | 6 | 12 | 12 | 0 | 0.000 | coordination.tsv:131 [0] |
 | `coordination` | `public_goods_round` | B | (e − cᵢ) + m · Σc / n, and Σc, exact | 89 | 1,352 | 825 | 0 | 2.885 | coordination.tsv:278 [3] |
@@ -144,14 +144,14 @@ golden value unless it is listed below with distance ∞.
 
 | Distance (ulp) | Row | Note |
 |---:|---|---|
-| ∞ | collective.tsv:532 | wisdom_of_crowds(3 estimates, Mean) -> inf |
-| ∞ | collective.tsv:534 | wisdom_of_crowds(3 estimates, TrimmedMean) -> inf |
-| ∞ | collective.tsv:544 | wisdom_of_crowds(20 estimates, Mean) -> inf |
+| ∞ | collective.tsv:538 | wisdom_of_crowds(3 estimates, Mean) -> inf |
+| ∞ | collective.tsv:540 | wisdom_of_crowds(3 estimates, TrimmedMean) -> inf |
+| ∞ | collective.tsv:550 | wisdom_of_crowds(20 estimates, Mean) -> inf |
 | ∞ | trust.tsv:540 | reputation_aggregate(net(2 nodes, 1 entries), 1) -> 1, 0.0 |
 | 7.386e+15 | influence.tsv:1055 | bass_diffusion(9007199254740993, 9007199254740995, 0.03, 0.38) -> 1.820765760385256e-16 |
-| 7.206e+15 | collective.tsv:588 | wisdom_of_crowds(12 estimates, TrimmedMean) -> 0.0 |
+| 7.206e+15 | collective.tsv:594 | wisdom_of_crowds(12 estimates, TrimmedMean) -> 0.0 |
 | 6.725e+15 | influence.tsv:1057 | bass_diffusion(9007199254740993, 9007199254740995, 1e300, 1e300) -> 8.88178419700125e284 |
-| 6.005e+15 | collective.tsv:586 | wisdom_of_crowds(12 estimates, Mean) -> 0.0 |
+| 6.005e+15 | collective.tsv:592 | wisdom_of_crowds(12 estimates, Mean) -> 0.0 |
 | 6.005e+15 | math.tsv:24576 | math::mean([3], 1.7976931348623157e308, 1.0, -1.7976931348623157e308) -> 0.0 |
 | 6.005e+15 | math.tsv:24585 | math::mean([3], 1e16, 1.0, -1e16) -> 0.0 |
 | 4.504e+15 | math.tsv:24483 | iter::sum([3], 1e16, 1.0, -1e16) -> 0.0 |

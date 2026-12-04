@@ -140,21 +140,25 @@ fn _sng_coal_same(a, b, count): i64 {
 }
 
 # `PartialEq` (derived): 1 when the player counts and the values are equal (f64s compared as f64s), else 0 (and 0
-# when either is null).
+# when either is null, or edited into a negative count or null values with entries).
 #must_use
 fn sng_coalition_game_eq(a: *SngCoalitionGame, b: *SngCoalitionGame): i64 {
     if (a == 0 || b == 0 || a.player_count != b.player_count || a.count != b.count) { return 0; }
+    if (_sng_slice_ok(a.values, a.count) == 0 || _sng_slice_ok(b.values, b.count) == 0) { return 0; }
     return _sng_coal_same(a.values, b.values, a.count);
 }
 
-# `Clone` (derived): fills out with a copy of g, as it stands (an edited game is copied, not checked). out is
-# overwritten, not dropped, and must not be g. SNG_ERR_NONE, or (out empty) SNG_ERR_OUT_OF_MEMORY, or
-# SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument or out = g.
+# `Clone` (derived): fills out with a copy of g, as it stands (an edited game is copied, not checked, unless its
+# values are a malformed slice). out is overwritten, not dropped, and must not be g. SNG_ERR_NONE, or (out empty)
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument, out = g, or values edited
+# into a malformed slice (`values.len()`: 2.0.0 read through a null block).
 #must_use
 fn sng_coalition_game_clone(out: *SngCoalitionGame, g: *SngCoalitionGame, err: *SngError = 0): i64 {
     if (out == 0 || g == 0 || out == g) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_clone needs two distinct games");
     }
+    var c = _sng_validate_slice(g.values, g.count, "values.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     out.player_count = 0;
     out.values = 0;
     out.count = 0;
@@ -187,12 +191,14 @@ fn _sng_json_w_f64s(sb, p, count): i64 {
 
 # Appends `{"player_count":3,"values":[0.0,…]}`, serde's derive of CoalitionGame (as it stands, unvalidated). Room is
 # reserved first, so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR
-# for a null game or builder.
+# for a null game or builder, or values edited into a malformed slice (`values.len()`).
 #must_use
 fn sng_coalition_game_to_json(g: *SngCoalitionGame, sb, err: *SngError = 0): i64 {
     if (g == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_coalition_game_to_json needs a game and a builder");
     }
+    var c = _sng_validate_slice(g.values, g.count, "values.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     var need = _sng_sz_add(64, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, g.count));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
     var e = _sng_json_w_reserve(sb, need);
@@ -306,10 +312,12 @@ fn sng_shapley_values_drop(s: *SngShapleyValues): i64 {
     return 0;
 }
 
-# `PartialEq` (derived): 1 when the values are equal as f64s, else 0 (and 0 when either is null).
+# `PartialEq` (derived): 1 when the values are equal as f64s, else 0 (and 0 when either is null, or edited into a
+# negative count or null values with entries).
 #must_use
 fn sng_shapley_values_eq(a: *SngShapleyValues, b: *SngShapleyValues): i64 {
     if (a == 0 || b == 0 || a.count != b.count) { return 0; }
+    if (_sng_slice_ok(a.values, a.count) == 0 || _sng_slice_ok(b.values, b.count) == 0) { return 0; }
     return _sng_coal_same(a.values, b.values, a.count);
 }
 
@@ -325,13 +333,15 @@ fn sng_shapley_values_clone(out: *SngShapleyValues, s: *SngShapleyValues, err: *
 
 # Appends `{"values":[1.0,2.0,3.0]}`, serde's derive (`null` for a value that is not finite). Room is reserved first,
 # so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null result
-# or builder.
+# or builder, or values edited into a malformed slice (`values.len()`).
 #must_use
 fn sng_shapley_values_to_json(s: *SngShapleyValues, sb, err: *SngError = 0): i64 {
     if (s == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
           "sng_shapley_values_to_json needs a result and a builder");
     }
+    var c = _sng_validate_slice(s.values, s.count, "values.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     var need = _sng_sz_add(16, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, s.count));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
     var e = _sng_json_w_reserve(sb, need);
@@ -637,6 +647,15 @@ fn _sng_cs_block(count, total, ok): i64 {
     return p;
 }
 
+# 1 when the structure's fields are a block sangha could have built: count and total non-negative, and a block
+# behind the 2·count + total words unless there are none (2.0.1, `_sng_slice_ok`). The offsets and lengths inside the
+# block are not walked: a structure edited there is the caller's to answer for.
+#must_use
+fn _sng_cs_ok(s: *SngCoalitionStructure): i64 {
+    if (s.count < 0 || s.total < 0) { return 0; }
+    return _sng_slice_ok(s.block, _sng_sz_add(_sng_sz_mul(s.count, 2), s.total));
+}
+
 # The members of coalition k of the structure (no check): the first word's address.
 #must_use
 fn _sng_cs_at(s: *SngCoalitionStructure, k): i64 {
@@ -721,10 +740,11 @@ fn sng_coalition_structure_coalition(s: *SngCoalitionStructure, k, len): i64 {
 }
 
 # `PartialEq` (derived): 1 when both hold the same coalitions, member for member, in the same order, else 0 (and 0
-# when either is null).
+# when either is null, or edited into a malformed block: `_sng_cs_ok`).
 #must_use
 fn sng_coalition_structure_eq(a: *SngCoalitionStructure, b: *SngCoalitionStructure): i64 {
     if (a == 0 || b == 0 || a.count != b.count || a.total != b.total) { return 0; }
+    if (_sng_cs_ok(a) == 0 || _sng_cs_ok(b) == 0) { return 0; }
     var k = 0;
     while (k < a.count) {
         var len = _sng_cs_len(a, k);
@@ -742,12 +762,16 @@ fn sng_coalition_structure_eq(a: *SngCoalitionStructure, b: *SngCoalitionStructu
 }
 
 # `Clone` (derived): fills out with a copy of s. out is overwritten, not dropped, and must not be s. SNG_ERR_NONE, or
-# (out empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument or out = s.
+# (out empty) SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR (out untouched) for a null argument, out = s, or a
+# structure edited into a malformed block (`_sng_cs_ok`; 2.0.0 read through a null block).
 #must_use
 fn sng_coalition_structure_clone(out: *SngCoalitionStructure, s: *SngCoalitionStructure, err: *SngError = 0): i64 {
     if (out == 0 || s == 0 || out == s) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
           "sng_coalition_structure_clone needs two distinct structures");
+    }
+    if (_sng_cs_ok(s) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a coalition structure edited into a malformed block");
     }
     out.block = 0;
     out.count = 0;
@@ -764,12 +788,15 @@ fn sng_coalition_structure_clone(out: *SngCoalitionStructure, s: *SngCoalitionSt
 
 # Appends `{"coalitions":[[0,1],[2]]}`, serde's derive, each member a usize printed unsigned. Room is reserved first,
 # so sb gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null
-# structure or builder.
+# structure or builder, or one edited into a malformed block (`_sng_cs_ok`).
 #must_use
 fn sng_coalition_structure_to_json(s: *SngCoalitionStructure, sb, err: *SngError = 0): i64 {
     if (s == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
           "sng_coalition_structure_to_json needs a structure and a builder");
+    }
+    if (_sng_cs_ok(s) == 0) {
+        return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "a coalition structure edited into a malformed block");
     }
     var need = _sng_sz_add(_sng_sz_add(20, _sng_sz_mul(3, s.count)), _sng_sz_mul(21, s.total));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }

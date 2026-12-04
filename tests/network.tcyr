@@ -1884,6 +1884,45 @@ fn test_paths_soak() {
     return 0;
 }
 
+# 2.0.1 (correctness review B): a buffer laid over the network's table of lists is refused before anything is written.
+# 2.0.0 wrote it: the distribution zeroed list records and then read their lengths, a path overwrote a list pointer,
+# and the network's drop then freed a wild pointer.
+fn test_out_over_the_table() {
+    test_group("out_over_the_table");
+    var live = _sng_alloc_live_blocks();
+    var net: SngSocialNetwork;
+    assert_eq(sng_network_new(&net, 4), SNG_ERR_NONE, "made");
+    assert_eq(sng_network_add_edge(&net, 0, 1, 1.0), SNG_ERR_NONE, "0-1");
+    assert_eq(sng_network_add_edge(&net, 1, 2, 1.0), SNG_ERR_NONE, "1-2");
+    var table = net.edges.table;
+    var e: SngError;
+    var t1, v1 = sng_degree_distribution(&net, table, 12, &e);
+    assert(is_err_result(t1) == 1 && v1 == SNG_ERR_COMPUTATION_ERROR, "a distribution into the table");
+    var msg[SNG_ERROR_MESSAGE_MAX];
+    var tm, nm = sng_error_message(&e, &msg, SNG_ERROR_MESSAGE_MAX);
+    var want = "computation error: sng_degree_distribution's out overlaps its network";
+    assert(nm == strlen(want) && memeq(&msg, want, nm) == 1, "its message");
+    var t2, v2 = sng_degree_distribution(&net, table + 88, 3, &e);
+    assert(is_err_result(t2) == 1 && v2 == SNG_ERR_COMPUTATION_ERROR, "one inside the last record");
+    var t3, v3 = sng_shortest_path(&net, 0, 2, table + 8, 12, &e);
+    assert(is_err_result(t3) == 1 && v3 == SNG_ERR_COMPUTATION_ERROR, "a path into the table");
+    var t4, v4 = sng_shortest_path(&net, 3, 3, table + 88, 1, &e);
+    assert(is_err_result(t4) == 1 && v4 == SNG_ERR_COMPUTATION_ERROR, "a one-node path into the table");
+    var t5, v5 = sng_shortest_path(&net, 0, 2, table, 2, &e);
+    assert(is_err_result(t5) == 1 && v5 == SNG_ERR_BUFFER_TOO_SMALL, "a short cap is still reported first");
+    # The network is as it was, and an honest buffer gets its answers.
+    assert_eq(sng_network_edge_count(&net), 2, "two edges still");
+    var buf[64];
+    var t6, v6 = sng_shortest_path(&net, 0, 2, &buf, 8);
+    assert(is_ok(t6) == 1 && v6 == 3 && load64(&buf + 8) == 1 && load64(&buf + 16) == 2, "0, 1, 2");
+    var t7, v7 = sng_degree_distribution(&net, &buf, 8);
+    assert(is_ok(t7) == 1 && v7 == 3 && load64(&buf) == 1 && load64(&buf + 8) == 2 && load64(&buf + 16) == 1,
+      "[1, 2, 1]");
+    sng_network_drop(&net);
+    assert_eq(_sng_alloc_live_blocks(), live, "the drop frees what was made");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -1972,6 +2011,7 @@ fn main() {
     test_betweenness_overflow();
     test_betweenness_refused_allocation();
     test_paths_soak();
+    test_out_over_the_table();
     return assert_summary();
 }
 

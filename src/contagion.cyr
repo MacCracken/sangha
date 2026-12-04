@@ -289,17 +289,10 @@ fn sng_hatfield_config_from_json(text, n, out: *SngHatfieldConfig, err: *SngErro
 
 # ── the steps ──────────────────────────────────────────────────────────────────────────
 
-# 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive). A step tests its out against its input
-# values and its adjacency's table (n records of 24 bytes): a table overwritten mid-step would be a wild list pointer
-# (M6's review). An out inside a list's entries is not tested, since the n records' walk measured +8–12 % on a step:
-# it stays memory-safe (an overwritten neighbour is a double's bits, far past n, refused as InvalidNetwork) and its
-# result is unspecified.
-#must_use
-fn _sng_ct_overlap(a, an, b, bn): i64 {
-    if (an <= 0 || bn <= 0) { return 0; }
-    if (a < b + bn && b < a + an) { return 1; }
-    return 0;
-}
+# A step tests its out against its input values and its adjacency's table with `_sng_overlap` (src/pool.cyr): a
+# table overwritten mid-step would be a wild list pointer (M6's review). An out inside a list's entries is not tested,
+# since the n records' walk measured +8–12 % on a step: it stays memory-safe (an overwritten neighbour is a double's
+# bits, far past n, refused as InvalidNetwork) and its result is unspecified.
 
 # `hatfield_contagion_step(states, adjacency, config, dt)`: for each agent i, with its neighbours' Σw and Σw·v_j in one
 # pass, `mimicry = susceptibility · mimicry_rate · (Σw·v_j − v_i·Σw)`, `feedback = feedback_strength · (expressed −
@@ -345,11 +338,11 @@ fn sng_hatfield_contagion_step(states, n, adjacency: *SngAdjacency, config: *Sng
     }
     if (n == 0) { return Ok(0); }
     if (out == 0 || cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
-    if (_sng_ct_overlap(out, n * 16, states, n * 16) == 1) {
+    if (_sng_overlap(out, n * 16, states, n * 16) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
             "sng_hatfield_contagion_step's out overlaps its states"));
     }
-    if (_sng_ct_overlap(out, n * 16, adjacency.table, n * 24) == 1) {
+    if (_sng_overlap(out, n * 16, adjacency.table, n * 24) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR,
             "sng_hatfield_contagion_step's out overlaps its adjacency"));
     }
@@ -494,10 +487,10 @@ fn sng_mood_propagation(moods, n, adjacency: *SngAdjacency, decay: f64, dt: f64,
     }
     if (n == 0) { return Ok(0); }
     if (out == 0 || cap < n) { return Err(_sng_fail_plain(err, SNG_ERR_BUFFER_TOO_SMALL)); }
-    if (_sng_ct_overlap(out, n * 8, moods, n * 8) == 1) {
+    if (_sng_overlap(out, n * 8, moods, n * 8) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation's out overlaps its moods"));
     }
-    if (_sng_ct_overlap(out, n * 8, adjacency.table, n * 24) == 1) {
+    if (_sng_overlap(out, n * 8, adjacency.table, n * 24) == 1) {
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_mood_propagation's out overlaps its adjacency"));
     }
     var rec = adjacency.table;

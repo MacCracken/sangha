@@ -778,9 +778,11 @@ def read_str(v):
     return v
 
 
-def read_struct(v, names):
+def read_struct(v, names, optional=()):
     """serde derive's struct: {name: node} from the map form (every key read; unknown members skipped, unread; a field
-    named twice or never refuses) or the sequence form (exactly len(names) values, in order)."""
+    named twice refuses, and so does one never named unless it is in `optional`) or the sequence form (exactly
+    len(names) values, in order). A missing optional field is an `Option`, which serde's `missing_field` reads as None
+    (2.0.1: serde-1.0.229/src/private/de.rs, `MissingFieldDeserializer::deserialize_option` calls `visit_none`)."""
     if isinstance(v, list) and v[:1] == ["obj"]:
         got = {}
         for k, x in v[1]:
@@ -789,8 +791,11 @@ def read_struct(v, names):
                 if k in got:
                     raise Refuse()                 # "duplicate field"
                 got[k] = x
-        if set(got) != set(names):
-            raise Refuse()                         # "missing field"
+        for k in names:
+            if k not in got:
+                if k not in optional:
+                    raise Refuse()                 # "missing field"
+                got[k] = None
         return got
     if isinstance(v, list) and len(v) == len(names) and v[:1] != ["obj"]:
         return dict(zip(names, v))
@@ -3203,7 +3208,7 @@ def read_ballot(raw):
 
 
 def read_vote_result(raw):
-    got = read_struct(serde_parse(raw), ["winner", "scores"])
+    got = read_struct(serde_parse(raw), ["winner", "scores"], optional=("winner",))
     w = got["winner"]
     winner = None if w is None else read_usize_node(w)
     if not is_seq(got["scores"]):
@@ -3373,7 +3378,8 @@ def gen_collective():
              '{"scores":[],"winner":0}', '{"winner":0,"scores":[null]}', '{"scores":[]}', '{"winner":1.5,"scores":[]}',
              '{"winner":-1,"scores":[]}', '{"winner":9223372036854775808,"scores":[]}', '{"winner":0,"scores":{}}',
              '{"winner":null,"scores":[]} x', '{"winner":0,"scores":[1e400]}', '{"winner":0,"scores":[-0,1e-400]}',
-             '{"winner":0,"scores":[1],"x":[{}]}', '[1,[2],3]']
+             '{"winner":0,"scores":[1],"x":[{}]}', '[1,[2],3]', '{"scores":[1.5]}', '{"scores":[],"x":7}',
+             '{"winner":2}', '{}', '[[1.5]]', '{"scores":[2],"winner":null}']
     for d in vdocs:
         raw = d.encode()
         try:

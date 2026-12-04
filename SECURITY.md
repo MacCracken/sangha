@@ -50,11 +50,26 @@ Sangha follows these security-relevant design principles:
   `cyrius deps --locked` against the committed `cyrius.lock`, and `cyrius fuzz` on every reader of untrusted input.
 - **Checked arithmetic**: Floating-point validation via `validate_finite`, `validate_positive`, `validate_non_negative` helpers. No silent NaN propagation.
 - **Serde safety**: Every type with invariants validates them during deserialization, so malformed or hostile JSON is rejected at the boundary. Public fields can still be edited after construction; such types also expose `validate()`, and every algorithm re-checks the structure it indexes, so an inconsistent value yields an error rather than a panic.
-- **What the Cyrius records can't check.** A record's counts and values are checked like Rust's fields, but a pointer
-  field (a game's `values`, an adjacency's `table`) edited to an invalid address is not detected. Neither Rust's safe
-  code nor sangha's constructors can make one, so it is the caller's responsibility (M5's review). An output buffer
-  overlapping a step's input is refused. One laid inside an adjacency list's entries can only give a wrong result,
-  never a crash (ADR-008).
+- **What the Cyrius records can't check.** A record's counts and values are checked like Rust's fields. A pointer
+  field edited to null with a count behind it, or a negative count, is refused as a malformed slice where the record
+  is read, written or cloned (2.0.1). A pointer field (a game's `values`, an adjacency's `table`) edited to some other
+  invalid address is not detected. Neither Rust's safe code nor sangha's constructors can make one, so it is the
+  caller's responsibility (M5's review).
+- **Buffers and their inputs.** A buffer overlapping a contagion step's input, or laid over a network's table of
+  lists, is refused. `lorenz_curve` and `tragedy_of_commons_round` give the same result for any overlap (2.0.1). One
+  laid inside an adjacency list's entries can only give a wrong result, never a crash (ADR-008).
+- **Untrusted JSON.** Every `sng_*_from_json` refuses a document nested past 128 containers on its own count, whatever
+  bayan's writable `_JP_MAX_DEPTH` is set to (2.0.1). A reader builds the document's whole tree before it reads it, in
+  up to about 66 bytes of memory a byte of text, even when it then refuses the document (ADR-007's 2.0.1 amendment).
+  Bound the length of a document you did not write before you read it.
+- **Untrusted networks.** `sng_trust_propagation` runs one layer a hop until a layer changes nothing. On some valid
+  networks that never happens, so it runs all `max_hops` layers, as 1.1.0 does (38 ns a layer on 3 agents). Bound
+  `max_hops` for a network you did not build.
+- **Process-wide state.** sangha's mutable globals are tables and counters any code in the process can write: the
+  prisoner's dilemma payoffs, which `sng_prisoners_dilemma` and the iterated game read, `SNG_DUNBAR_LAYERS`, which
+  consumers read, and the pool's counters. In-process code is trusted. `_sng_*` names are internal: `_sng_alloc_fail_after`, the suite's allocation-failure hook, is in
+  the bundle and fails a later allocation in any thread. The stdlib's `VEC_CAP_MAX`, which bayan reads at every push,
+  must not be lowered while another thread reads JSON.
 - **Threads.** Functions keep no results between calls, and the per-call scratch pool claims its slots atomically
   (ADR-008). sangha's suite has no threaded test yet, so calls from several threads are untested.
 

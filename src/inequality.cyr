@@ -75,8 +75,10 @@ fn sng_gini_coefficient(incomes, n, err: *SngError = 0): Result {
 # `lorenz_curve(incomes)`: the n + 1 points (population share, income share) from (0, 0) to (1, 1) of the n incomes
 # sorted ascending, into the caller's buffer `out` of `cap` points, flat as x0, y0, x1, y1, … (16 bytes a point;
 # ADR-005 row 3). All-zero incomes give the line of equality. Ok(n + 1), or Err for an empty slice or an income that
-# is negative or non-finite, then SNG_ERR_BUFFER_TOO_SMALL when cap < n + 1 (out untouched in every case). out must
-# not overlap incomes: the sort runs in out's upper half, which the points overwrite as they are written.
+# is negative or non-finite, then SNG_ERR_BUFFER_TOO_SMALL when cap < n + 1 (out untouched in every case). out may
+# overlap incomes (2.0.1): they are moved into out's upper half first, as memmove would, and read only there, so the
+# points are the same wherever the two lie (2.0.0 copied them forwards, and an out whose upper half began inside the
+# incomes, past their start, gave wrong points).
 #must_use
 fn sng_lorenz_curve(incomes, n, out, cap, err: *SngError = 0): Result {
     var c = _sng_validate_slice(incomes, n, "incomes.len()", err);
@@ -86,7 +88,7 @@ fn sng_lorenz_curve(incomes, n, out, cap, err: *SngError = 0): Result {
     # The sorted incomes sit at words n + 2 … 2n + 1; point k + 1 (words 2k + 2, 2k + 3) is written after income k is
     # read, and 2k + 3 < n + 2 + (k + 1) for every k < n, so no income is overwritten before it is read.
     var vals = out + (n + 2) * 8;
-    _sng_copy_words(vals, incomes, n);
+    _sng_move_words(vals, incomes, n);
     _sng_sort_f64(vals, n);
     var nf: f64 = f64_from(n);
     var max: f64 = load64(vals + (n - 1) * 8);

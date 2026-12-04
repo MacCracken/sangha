@@ -279,3 +279,35 @@ now also refuse an out overlapping the table (n records of 24 bytes; one range t
 An out laid over a list's entries is not tested. Walking the n records measured +8–12 % on a 100-agent step, a cost
 every call would pay for a misuse that needs `table`'s internals. It stays memory-safe: an overwritten neighbour is a
 double's bits, far past n, and is refused as InvalidNetwork. Its result is unspecified, and the steps' docs say so.
+
+## Amendment, 2026-12-03 (2.0.1's P(-1) review): overlaps, edited records, and two allocator bounds
+
+**An output and its input, function by function.** 2.0.1's reviews tested every public function that writes a caller's
+buffer of a given capacity while it reads another input. Two rules now apply, the same as kimiya's 2.0.1:
+- **An overlap the loop can survive at no cost is allowed, and the result is the same.** `lorenz_curve` moves the
+  incomes into its buffer's upper half with `_sng_move_words` (memmove's rule: last word first when the destination
+  lies inside the source past its start). 2.0.0 copied forwards, so an out whose upper half began inside the incomes
+  gave wrong points; its doc forbade the overlap, and every overlap now works. `tragedy_of_commons_round` writes its
+  payoffs last first when out lies inside the extractions past their start. 2.0.0 wrote first to last there and gave
+  wrong payoffs. `tests/inequality.tcyr` and `tests/coordination.tcyr` try every word offset.
+- **An overlap that would corrupt what the caller keeps is refused.** `degree_distribution` and `shortest_path` now
+  refuse an out laid over the network's table of lists (`_sng_overlap`, one range test, before anything is written),
+  as the contagion steps do. 2.0.0 wrote it: the distribution zeroed list records and then read their lengths, a
+  path overwrote a list pointer, and the network's drop then freed a wild pointer. The clones, merge and split keep
+  refusing `out == input`. The overlap test moved from contagion to `src/pool.cyr` for the network to share.
+
+The other functions with an out (`find_nash_equilibria`, the coordination fills, `sir_trajectory`) read all their
+inputs before they write, so every overlap gives the same result.
+
+**Records edited into a malformed slice.** A record holds its vector as a (pointer, count) pair the caller can write.
+The six with their own pair (the ballot, the vote result, the outcome, the coalition game, the Shapley values and the
+coalition structure) now check it where they read it (`_sng_slice_ok`, `_sng_cs_ok`): `_eq` answers 0, and `_to_json`
+and `_clone` refuse it as a malformed slice, with the constructor's message. 2.0.0 read a null pointer with a positive
+count (SIGSEGV) and reported a negative count as out of memory. A pointer edited to some other wrong address still
+can't be detected (SECURITY.md).
+
+**Two allocator bounds.**
+- `_sng_bump_alloc` compares a size with the room left before it rounds it to 8 bytes. A size within 7 of 2⁶³
+  wrapped negative when rounded, passed the fit test and moved the cursor back by 2⁶³. No reader asks for one, since
+  bayan's sizes are bounded by the text, but `tests/pool.tcyr` checks all eight.
+- The JSON arena's last claim is its limit (ADR-007's 2.0.1 amendment).

@@ -770,9 +770,10 @@ def v_read_str(node):
     return node[1]
 
 
-def v_struct(node, fields):
-    """serde derive's struct: {field: node} from an object (keys read, unknown members skipped, a field twice or
-    missing refuses) or from an array of exactly len(fields) values."""
+def v_struct(node, fields, optional=()):
+    """serde derive's struct: {field: node} from an object (keys read, unknown members skipped, a field twice refuses,
+    a missing one too unless it is an `Option` named in `optional`, which reads as a null node: serde's
+    `missing_field`) or from an array of exactly len(fields) values."""
     if node[0] == "obj":
         seen = {}
         for key, val in node[1]:
@@ -781,6 +782,9 @@ def v_struct(node, fields):
                 if k in seen:
                     raise VRefuse()
                 seen[k] = val
+        for k in fields:
+            if k not in seen and k in optional:
+                seen[k] = ("null", None)
         if len(seen) != len(fields):
             raise VRefuse()
         return seen
@@ -2041,7 +2045,7 @@ def collective_model(fn, ins):
                         raise VRefuse()
                     idx = [usize(x) for x in got["ranking"][1]]
                     return [f"v:{len(idx)}"] + [f"i:{as_i64(x)}" for x in idx]
-                got = v_struct(node, ("winner", "scores"))
+                got = v_struct(node, ("winner", "scores"), optional=("winner",))
                 winner = None if got["winner"][0] == "null" else usize(got["winner"])
                 if got["scores"][0] != "arr":
                     raise VRefuse()

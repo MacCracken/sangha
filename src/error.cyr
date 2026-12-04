@@ -182,6 +182,16 @@ fn _sng_validate_slice(p, n, len_name, err: *SngError = 0): i64 {
     return SNG_ERR_NONE;
 }
 
+# 1 when a record's (pointer, count) pair is one sangha could have built: n ≥ 0, and p non-null unless n = 0. A
+# record edited by hand into anything else (2.0.1's review: a null block with entries read through null, a negative
+# count passed for out of memory) compares equal to nothing and is refused as a slice by its writer and clone.
+#must_use
+#pure
+fn _sng_slice_ok(p, n): i64 {
+    if (n < 0 || (p == 0 && n > 0)) { return 0; }
+    return 1;
+}
+
 # 1 when the f64 with these bits is finite (not NaN, not ±inf).
 #must_use
 #pure

@@ -114,8 +114,9 @@ sys_exit_group(r);
   `&[Vec<(usize, f64)>]` is one too, so `&net.edges` in Rust is `sng_network_edges(&net)`.
 - **A slice** is a pointer and a count: `gini_coefficient(&incomes)` is `sng_gini_coefficient(&incomes, n)`. A
   slice of states is n records of 16 bytes.
-- **No aliasing.** An output is never its own input. A clone, merge or split into its source, or a step whose buffer
-  overlaps its input, is refused (ADR-008).
+- **Outputs and inputs.** A clone, merge or split into its source is refused. So is a buffer that overlaps a
+  contagion step's input or lies over a network's table of lists (ADR-008). `lorenz_curve` and
+  `tragedy_of_commons_round` give the same result for any overlap (2.0.1).
 
 ## Counts and indices (row 5)
 

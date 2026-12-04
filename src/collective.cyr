@@ -87,10 +87,12 @@ fn sng_ranked_ballot_drop(b: *SngRankedBallot): i64 {
     return 0;
 }
 
-# `PartialEq` (derived): 1 when the two rankings are the same words, else 0 (and 0 when either is null).
+# `PartialEq` (derived): 1 when the two rankings are the same words, else 0 (and 0 when either is null, or edited into
+# a negative length or a null ranking with entries).
 #must_use
 fn sng_ranked_ballot_eq(a: *SngRankedBallot, b: *SngRankedBallot): i64 {
     if (a == 0 || b == 0 || a.len != b.len) { return 0; }
+    if (_sng_slice_ok(a.ranking, a.len) == 0 || _sng_slice_ok(b.ranking, b.len) == 0) { return 0; }
     var k = 0;
     while (k < a.len) {
         if (load64(a.ranking + k * 8) != load64(b.ranking + k * 8)) { return 0; }
@@ -111,12 +113,14 @@ fn sng_ranked_ballot_clone(out: *SngRankedBallot, b: *SngRankedBallot, err: *Sng
 
 # Appends the ballot as serde writes it: `{"ranking":[2,0,1]}`. Room for the whole document is reserved first, so sb
 # gets all of it or nothing. SNG_ERR_NONE, SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null ballot or
-# builder.
+# builder, or a ballot edited into a malformed slice (`ranking.len()`, as `sng_ranked_ballot_new` refuses it).
 #must_use
 fn sng_ranked_ballot_to_json(b: *SngRankedBallot, sb, err: *SngError = 0): i64 {
     if (b == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_ranked_ballot_to_json needs a ballot and a builder");
     }
+    var c = _sng_validate_slice(b.ranking, b.len, "ranking.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     var need = _sng_sz_add(16, _sng_sz_mul(21, b.len));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
     var e = _sng_json_w_reserve(sb, need);
@@ -210,10 +214,11 @@ fn sng_vote_result_drop(r: *SngVoteResult): i64 {
 }
 
 # `PartialEq` (derived): 1 when the winners are equal and the scores equal as f64s (0.0 equals −0.0, a NaN equals
-# nothing), else 0 (and 0 when either is null).
+# nothing), else 0 (and 0 when either is null, or edited into a negative count or null scores with entries).
 #must_use
 fn sng_vote_result_eq(a: *SngVoteResult, b: *SngVoteResult): i64 {
     if (a == 0 || b == 0 || a.winner != b.winner || a.count != b.count) { return 0; }
+    if (_sng_slice_ok(a.scores, a.count) == 0 || _sng_slice_ok(b.scores, b.count) == 0) { return 0; }
     var k = 0;
     while (k < a.count) {
         var x: f64 = load64(a.scores + k * 8);
@@ -236,12 +241,15 @@ fn sng_vote_result_clone(out: *SngVoteResult, r: *SngVoteResult, err: *SngError 
 
 # Appends the result as serde writes it: `{"winner":1,"scores":[3.0,5.0,2.0]}`, `null` for no winner and for a score
 # that is not finite (serde_json's f64). Room is reserved first, so sb gets all of it or nothing. SNG_ERR_NONE,
-# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null result or builder.
+# SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null result or builder, or a result edited into a
+# malformed slice (`scores.len()`, as `sng_vote_result_new` refuses it).
 #must_use
 fn sng_vote_result_to_json(r: *SngVoteResult, sb, err: *SngError = 0): i64 {
     if (r == 0 || sb == 0) {
         return _sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "sng_vote_result_to_json needs a result and a builder");
     }
+    var c = _sng_validate_slice(r.scores, r.count, "scores.len()", err);
+    if (c != SNG_ERR_NONE) { return c; }
     var need = _sng_sz_add(48, _sng_sz_mul(_SNG_JSON_F64_ROOM + 1, r.count));
     if (need < 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
     var e = _sng_json_w_reserve(sb, need);
@@ -264,8 +272,9 @@ fn sng_vote_result_to_json(r: *SngVoteResult, sb, err: *SngError = 0): i64 {
 }
 
 # Reads a VoteResult document, text[0, n), into out as serde's derive reads it: `{"winner":…,"scores":[…]}` or
-# `[winner, [scores]]`, the winner `null` or a usize, each score any JSON number in f64's range. SNG_ERR_NONE with out
-# filled (drop it), or (out empty) SNG_ERR_DESERIALIZE (a winner of 2⁶³ or more among them: ADR-005 row 5),
+# `[winner, [scores]]`, the winner `null` or a usize, each score any JSON number in f64's range. The map form may leave
+# the winner out: it is an `Option`, which serde reads as None when missing (2.0.1; 2.0.0 refused it). SNG_ERR_NONE
+# with out filled (drop it), or (out empty) SNG_ERR_DESERIALIZE (a winner of 2⁶³ or more among them: ADR-005 row 5),
 # SNG_ERR_OUT_OF_MEMORY, or SNG_ERR_COMPUTATION_ERROR for a null out or text, or a negative n.
 #must_use
 fn sng_vote_result_from_json(text, n, out: *SngVoteResult, err: *SngError = 0): i64 {
@@ -281,11 +290,11 @@ fn sng_vote_result_from_json(text, n, out: *SngVoteResult, err: *SngError = 0): 
     store64(&names + 8, "scores");
     var slots[16];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct_opt(_sng_json_root(&doc), &names, 2, &slots, 1); }
     var winner = SNG_NO_WINNER;
     if (e == SNG_ERR_NONE) {
         var wv = load64(&slots);
-        if (bayan_json_v_tag(wv) != JTAG_NULL) { e = _sng_json_usize(wv, &winner); }
+        if (wv != 0 && bayan_json_v_tag(wv) != JTAG_NULL) { e = _sng_json_usize(wv, &winner); }
     }
     var sv = load64(&slots + 8);
     if (e == SNG_ERR_NONE && bayan_json_v_tag(sv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }

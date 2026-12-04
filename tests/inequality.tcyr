@@ -499,6 +499,44 @@ fn test_soak() {
     return 0;
 }
 
+# 2.0.1 (correctness review B): out may overlap incomes anywhere and the points are the same. 2.0.0 copied the incomes
+# forwards into out's upper half, so an out whose upper half began inside them, past their start, read incomes the copy
+# had already overwritten. Every word offset of out against the incomes in a 6n + 12-word block is tried.
+fn test_lorenz_overlap() {
+    test_group("lorenz_overlap");
+    var n = 9;
+    var src[72];
+    var vals[72];
+    store64(&vals, 5); store64(&vals + 8, 1); store64(&vals + 16, 4); store64(&vals + 24, 1); store64(&vals + 32, 5);
+    store64(&vals + 40, 9); store64(&vals + 48, 2); store64(&vals + 56, 6); store64(&vals + 64, 5);
+    var k = 0;
+    while (k < n) {
+        var x: f64 = f64_from(load64(&vals + k * 8));
+        store64(&src + k * 8, load64(&x));
+        k = k + 1;
+    }
+    var ref[160];
+    var tr, vr = sng_lorenz_curve(&src, n, &ref, n + 1);
+    assert(is_ok(tr) == 1 && vr == n + 1, "the reference, apart");
+    var words = 6 * n + 12;
+    var blk = alloc(words * 8);
+    var at = 3 * n + 5;                     # the incomes' first word
+    var bad = 0;
+    var tried = 0;
+    var w = 0;
+    while (w + 2 * n + 2 <= words) {
+        memset(blk, 0, words * 8);
+        _sng_copy_words(blk + at * 8, &src, n);
+        var t, v = sng_lorenz_curve(blk + at * 8, n, blk + w * 8, n + 1);
+        if (is_ok(t) == 0 || v != n + 1 || memeq(blk + w * 8, &ref, (2 * n + 2) * 8) == 0) { bad = bad + 1; }
+        tried = tried + 1;
+        w = w + 1;
+    }
+    assert_eq(tried, 4 * n + 11, "every offset tried");
+    assert_eq(bad, 0, "the same points at every offset");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -525,6 +563,7 @@ fn main() {
     test_lorenz_buffer();
     test_gini_out_of_memory();
     test_soak();
+    test_lorenz_overlap();
     return assert_summary();
 }
 

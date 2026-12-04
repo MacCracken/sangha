@@ -1021,14 +1021,40 @@ fn _par_game_theory(fp, fl): i64 {
     return 0;
 }
 
-# 1 when bayan refuses the document at the current row's input 0 (after the pre-pass) for one of the checks serde_json
-# skips in an unknown member (ADR-005 row 14): nesting past 128, a repeated key, or a lone surrogate escape.
+# The deepest nesting of the n bytes at p: containers open at once, counted outside strings (an escaped quote stays
+# inside). The harness's own count, so that a pre-pass refusing too much or too little is seen.
+fn _par_json_depth(p, n): i64 {
+    var depth = 0;
+    var most = 0;
+    var instr = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (instr == 1) {
+            if (c == 92) { i = i + 1; } elif (c == 34) { instr = 0; }
+        } elif (c == 34) {
+            instr = 1;
+        } elif (c == 91 || c == 123) {
+            depth = depth + 1;
+            if (depth > most) { most = depth; }
+        } elif (c == 93 || c == 125) {
+            depth = depth - 1;
+        }
+        i = i + 1;
+    }
+    return most;
+}
+
+# 1 when the document at the current row's input 0 is refused for one of the checks serde_json skips in an unknown
+# member (ADR-005 row 14): nesting past 128 (refused by the pre-pass itself from 2.0.1, whatever bayan's writable
+# `_JP_MAX_DEPTH` says), or, by bayan after the pre-pass, a repeated key or a lone surrogate escape.
 fn _par_bayan_strict(): i64 {
     var n = 0;
     var p = _par_in_bytes(0, &n);
     if (p == 0) { return 0; }
     var buf = alloc(2 * n + 32);
     var m = _sng_json_lift(p, n, buf, 2 * n + 32);
+    if (m == 0 - 1 && _par_json_depth(p, n) > 128) { return 1; }
     if (m < 0) { return 0; }
     if (bayan_json_v_parse_buf(buf, m) != 0) { return 0; }
     var why = _json_err_msg;

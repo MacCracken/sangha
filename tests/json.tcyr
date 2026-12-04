@@ -306,6 +306,93 @@ fn test_decode_soak() {
     return 0;
 }
 
+# n bytes: d copies of open, then d of close (an array or an object nest when open is `[` or `{"a":`, close `]`/`}`),
+# with `mid` between. The buffer is the caller's to keep.
+fn tj_nest(open, close, d, mid): i64 {
+    var lo = strlen(open);
+    var lc = strlen(close);
+    var lm = strlen(mid);
+    var p = alloc(d * (lo + lc) + lm + 8);
+    var o = 0;
+    var k = 0;
+    while (k < d) {
+        memcpy(p + o, open, lo);
+        o = o + lo;
+        k = k + 1;
+    }
+    memcpy(p + o, mid, lm);
+    o = o + lm;
+    k = 0;
+    while (k < d) {
+        memcpy(p + o, close, lc);
+        o = o + lc;
+        k = k + 1;
+    }
+    store8(p + o, 0);
+    return p;
+}
+
+# The code of opening and closing the document at p (a C string).
+fn tj_open_code(p): i64 {
+    var d[_SNG_JSON_DOC_SIZE];
+    var e = _sng_json_open(&d, p, strlen(p));
+    _sng_json_close(&d);
+    return e;
+}
+
+# 2.0.1 (the security review): the pre-pass refuses the 129th nested container itself. 2.0.0 left it to bayan's
+# `_JP_MAX_DEPTH`, a writable global: code that raised it let a deep document overflow the stack in bayan's descent
+# (on an 8 MiB stack, about 27,500 arrays or 9,400 objects). Brackets inside a string don't count.
+fn test_depth_is_bounded_here() {
+    test_group("depth_is_bounded_here");
+    assert_eq(tj_open_code(tj_nest("[", "]", 128, "")), SNG_ERR_NONE, "128 arrays read");
+    assert_eq(tj_open_code(tj_nest("[", "]", 129, "")), SNG_ERR_DESERIALIZE, "129 refuse");
+    assert_eq(tj_open_code(tj_nest("{\"a\":", "}", 128, "0")), SNG_ERR_NONE, "128 objects read");
+    assert_eq(tj_open_code(tj_nest("{\"a\":", "}", 129, "0")), SNG_ERR_DESERIALIZE, "129 refuse");
+    var s = tj_nest("[", "]", 1, "\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"");
+    assert_eq(tj_open_code(s), SNG_ERR_NONE, "brackets in a string are text");
+    var q = tj_nest("[", "]", 127, "\"\\\"[[[\"");
+    assert_eq(tj_open_code(q), SNG_ERR_NONE, "and after an escaped quote too");
+    var was = _JP_MAX_DEPTH;
+    _JP_MAX_DEPTH = 100000000;
+    assert_eq(tj_open_code(tj_nest("[", "]", 128, "")), SNG_ERR_NONE, "raised: 128 arrays read");
+    assert_eq(tj_open_code(tj_nest("[", "]", 129, "")), SNG_ERR_DESERIALIZE, "raised: 129 still refuse");
+    assert_eq(tj_open_code(tj_nest("[", "]", 64000, "")), SNG_ERR_DESERIALIZE, "raised: 64,000 arrays refuse");
+    assert_eq(tj_open_code(tj_nest("{\"a\":", "}", 64000, "0")), SNG_ERR_DESERIALIZE, "and 64,000 objects");
+    _JP_MAX_DEPTH = was;
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# 2.0.1 (the security review): the arena's last claim is its limit, 128 bytes a byte plus 64 KiB. 2.0.0 doubled the
+# claim before it, so an array of empty arrays (about 65.7 bytes of tree a byte) opened from 4 bytes a byte made
+# claims up to 64n + 64 KiB, then 128n + 128 KiB: 64 KiB past the limit.
+fn test_arena_stays_within_its_limit() {
+    test_group("arena_stays_within_its_limit");
+    var k = 100000;
+    var n = 3 * k + 1;
+    var t = alloc(n + 8);
+    store8(t, 91);
+    var i = 0;
+    while (i < k) {
+        store8(t + 1 + 3 * i, 91);
+        store8(t + 2 + 3 * i, 93);
+        store8(t + 3 + 3 * i, 44);
+        i = i + 1;
+    }
+    store8(t + n - 1, 93);
+    var d[_SNG_JSON_DOC_SIZE];
+    var e = _sng_json_open_sized(&d, t, n, 4);
+    var span = load64(&d + 72) - load64(&d + 80);
+    var used = _sng_bump_used(&d + 64);
+    _sng_json_close(&d);
+    assert_eq(e, SNG_ERR_NONE, "the document reads");
+    assert(used > 64 * n + 65536, "it needs more than the fifth claim");
+    assert(span <= 128 * n + 65536, "the last claim is within the limit");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
 # Every test; the exit code is the failure count, clamped to 1.
 fn main() {
     alloc_init();
@@ -317,6 +404,8 @@ fn main() {
     test_reader_edges();
     test_decode_under_fault_injection();
     test_decode_soak();
+    test_depth_is_bounded_here();
+    test_arena_stays_within_its_limit();
     return assert_summary();
 }
 

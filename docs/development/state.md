@@ -5,9 +5,9 @@
 
 ## Version
 
-**2.0.0** in `VERSION` (M7, 2026-12-03): the Cyrius port, released when the maintainer tags it. The Rust crate stays at
-**1.1.0**, frozen in `rust-old/` as the functional spec (tag `1.1.0`, `24976de`, published to crates.io), its last
-release.
+**2.0.0** in `VERSION` (M7, 2026-12-03): the Cyrius port, tagged by the maintainer. **2.0.1**, the P(-1) pass, is in
+progress: part 1, the repairs, is done. The Rust crate stays at **1.1.0**, frozen in `rust-old/` as the functional
+spec (tag `1.1.0`, `24976de`, published to crates.io), its last release.
 
 ## Toolchain
 
@@ -77,7 +77,8 @@ all"); ADR-004 records them.
 | M7 part 2 — the user documentation | ✅ `docs/guides/migration-2.0.md` (the rules row by row after ADR-005, what changed on purpose, bhava's calls item by item with its Hatfield wrapper), `docs/guides/api-map.md` (all 197 public items of 1.1.0 beside their Cyrius names, written and gated by `scripts/surface_parity.py`), `README.md` and `docs/guides/getting-started.md` for 2.0.0; `scripts/doc_snippets.py` builds and runs every Cyrius block in them (a gate) |
 | M7 part 3 — the release | ✅ `VERSION` 2.0.0 (the bundle's header with it); the CHANGELOG's [2.0.0] section with its Breaking notes and the migration guide; `SECURITY.md`'s supported versions (2.0.x; 1.x no further releases) and its notes on what records can't check and on threads; `CONTRIBUTING.md` for the finished port; the release gates |
 | **M7 — Release 2.0.0** | ✅ **done 2026-12-03**: the doc test and the gated example, the migration guide and the API map, README and getting-started, `VERSION` 2.0.0. **The port is complete**: 14 modules, 197 public items, 426 of 426 Rust tests, 39 of 39 twins, 61,371 golden rows bit for bit on x86_64 ELF, aarch64 and PE |
-| After the port | the maintainer tags 2.0.0 and, when satisfied, deletes `rust-old/` (CLAUDE.md); the post-port releases (2.1.x: the accuracy findings) are in the [roadmap](roadmap.md) |
+| After the port | the maintainer tagged 2.0.0 (2026-12-03) and, when satisfied, deletes `rust-old/` (CLAUDE.md); the post-port releases (2.1.x: the accuracy findings) are in the [roadmap](roadmap.md) |
+| 2.0.1 part 1 — the P(-1) repairs | ✅ the sweep (gates green on 2.0.0 in 451 s) and baselines (67 benchmarks, three runs); five independent reviews (security; the paths the corpus can't reach, in two halves; performance; external research), every finding checked here. Repaired, each with a test that fails on 2.0.0's `src/` (five by crashing): the JSON pre-pass bounds nesting itself (bayan's writable `_JP_MAX_DEPTH` let a deep document overflow the stack), the arena's last claim is its limit, the bump allocator compares before it rounds; `degree_distribution` and `shortest_path` refuse an out over the network's table; `lorenz_curve` and `tragedy_of_commons_round` give the same result for any overlap; six records edited into a malformed (pointer, count) are refused, not read through null; `VoteResult::from_json` reads a missing `winner` as None, as serde does (both models had refused it: 1 golden row changed, 6 added); the outcome's drop clears its total. ADR-005, ADR-007 and ADR-008 amended; SECURITY.md says what untrusted JSON and networks cost. Part 2 is the performance candidates, part 3 the roadmap and the release |
 
 ## Source
 
@@ -112,11 +113,11 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
 
 - Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
   in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (84), `tests/pool.tcyr` (50),
+- Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (99), `tests/pool.tcyr` (62),
   `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (23),
-  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (43), `tests/game_theory.tcyr` (70) and
-  `tests/network.tcyr` (475), `tests/collective.tcyr` (269), `tests/coordination.tcyr` (695), `tests/coalition.tcyr`
-  (198), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (715), carrying all 425 Rust unit and integration tests, and `tests/sangha.tcyr` (2),
+  `tests/group.tcyr` (32), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (46), `tests/game_theory.tcyr` (70) and
+  `tests/network.tcyr` (488), `tests/collective.tcyr` (289), `tests/coordination.tcyr` (707), `tests/coalition.tcyr`
+  (227), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (717), carrying all 425 Rust unit and integration tests, and `tests/sangha.tcyr` (2),
   `src/lib.rs`'s doc test through `dist/sangha.cyr` (`docs/development/rust-test-ledger.md`); the
   scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
   game_theory's three from part 2, the network's from M3a, collective's three from M4a, coordination's five from
@@ -137,14 +138,14 @@ core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports tr
   correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
   JSON, a pool claim, the sort and select, the adjacency's builds);
   probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 61,371 rows in 18 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
+- Golden corpus: 61,377 rows in 18 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
   `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477, `network` 3,892, `collective` 1,698, `coordination` 1,536, `coalition` 1,632, `trust` 1,467, `contagion` 840). The
-  parity harness (`tests/parity.tcyr`) replays them: 61,346 ok, 0 failed, 0 pending, 25 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
-  ignored member's depth, repeated key or lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`,
+  2,477, `network` 3,892, `collective` 1,704, `coordination` 1,536, `coalition` 1,632, `trust` 1,467, `contagion` 840). The
+  parity harness (`tests/parity.tcyr`) replays them: 61,352 ok, 0 failed, 0 pending, 25 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
+  ignored member's depth, counted by the harness itself from 2.0.1, a repeated key or a lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`,
   aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 172,011 float outputs of
-  117 functions against their exact answers; 145,589 correctly rounded (every `game_theory` and `network` output among
+- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 172,013 float outputs of
+  117 functions against their exact answers; 145,591 correctly rounded (every `game_theory` and `network` output among
   them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
   population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
   trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and

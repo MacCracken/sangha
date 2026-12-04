@@ -63,6 +63,33 @@ fn _sng_copy_words(dst, src, n): i64 {
     return 0;
 }
 
+# `_sng_copy_words` for ranges that may overlap (2.0.1): when dst lies inside src past its start, the words go last
+# first, so each is read before it is overwritten, at any offset; otherwise first to last, which an overlap with dst
+# below src also survives. memmove's rule, a word at a time.
+fn _sng_move_words(dst, src, n): i64 {
+    if (dst > src && dst < src + n * 8) {
+        var k = n - 1;
+        while (k >= 0) {
+            store64(dst + k * 8, load64(src + k * 8));
+            k = k - 1;
+        }
+        return 0;
+    }
+    return _sng_copy_words(dst, src, n);
+}
+
+# 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive), else 0. A function that writes a
+# caller's buffer while it reads another tests the two with it where a write could reach what is still to be read
+# (ADR-008's 2.0.1 amendment): the contagion steps against their states and their adjacency's table (n records of 24
+# bytes), the network's buffers against the table.
+#must_use
+#pure
+fn _sng_overlap(a, an, b, bn): i64 {
+    if (an <= 0 || bn <= 0) { return 0; }
+    if (a < b + bn && b < a + an) { return 1; }
+    return 0;
+}
+
 # ── the counted allocator ───────────────────────────────────────────────────────────────
 
 var _sng_alloc_live = 0;
@@ -231,8 +258,12 @@ fn _sng_scratch_bytes(): i64 {
 fn _sng_bump_alloc(st, size): i64 {
     if (size < 0) { return 0; }
     var cur = load64(st);
-    var n = (size + 7) & (0 - 8);
-    if (n > load64(st + 8) - cur) {
+    var room = load64(st + 8) - cur;
+    # size ≤ room first (2.0.1's security review): rounding a size within 7 of 2⁶³ up to 8 bytes would wrap negative,
+    # pass the test and move the cursor back. Within the room it can't.
+    var n = 0;
+    if (size <= room) { n = (size + 7) & (0 - 8); }
+    if (size > room || n > room) {
         store64(st + 24, load64(st + 24) + 1);
         return 0;
     }

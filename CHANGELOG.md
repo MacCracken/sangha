@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+The 2.0.1 P(-1) pass (CLAUDE.md). Four independent reviews read `src/` against 1.1.0, serde and serde_json: a
+security review, two reviews of the paths the golden corpus can't reach, and a performance review, with external
+research for the roadmap. Each finding was checked against the code here. No public signature changes. Every golden
+row gives the result it gave in 2.0.0 but one: a VoteResult document without its `winner` field, which 1.1.0 reads
+and 2.0.0 refused. 85 new checks (7,601 → 7,686). Each new test group was run against 2.0.0's `src/` and fails
+there, five of them by crashing, except `tests/pool.tcyr`'s check of the two new helpers, which can't compile there.
+
+### Security
+
+- **The JSON readers bound their own nesting depth** (`src/json.cyr`). Their refusal of the 129th nested container
+  rested on bayan's `_JP_MAX_DEPTH`, a writable global. Code elsewhere in the process that raised it removed the
+  refusal, and a deep document then overflowed the stack in bayan's descent: 27,500 arrays (55 KB) or 9,400 objects
+  (47 KB) on an 8 MiB stack. The pre-pass now counts open containers outside strings and refuses the 129th, bayan's
+  own rule, whatever the global says. Every document reads or refuses as before. `tests/json.tcyr` checks 128 and 129
+  levels under bayan's limit and with it raised to 10⁸, and 64,000 levels of arrays and of objects; on 2.0.0 the
+  129-level document reads and the 64,000-level one crashes. bodh 2.0.1 made the same change.
+- **Writing over a network's lists** (`network`). `degree_distribution` and `shortest_path` wrote an out laid over the
+  network's table of lists. The distribution zeroed list records, then read their lengths; a path overwrote a list
+  pointer; and the network's drop then freed a wild pointer. Both now refuse that out as `SNG_ERR_COMPUTATION_ERROR`
+  (`… out overlaps its network`) before anything is written, as the contagion steps refuse one over their adjacency.
+- **Records edited into a malformed slice** (`collective`, `coordination`, `coalition`). The ballot, the vote result,
+  the public-goods outcome, the coalition game, the Shapley values and the coalition structure read a null vector with
+  a positive count through the null pointer in `_eq` and `_to_json` (SIGSEGV), and the game's and the structure's
+  `_clone` copied from it. A negative count was reported as `SNG_ERR_OUT_OF_MEMORY`. `_eq` now answers 0, and
+  `_to_json` and `_clone` refuse the record as a malformed slice, with the constructor's message
+  (`payoffs.len() must be non-negative, got -3`).
+- **The JSON arena stops at its limit.** Its claim doubled while bayan ran out, and the last doubling could pass the
+  documented 128 bytes a byte (plus 64 KiB) by up to 64 KiB. It is now clamped to the limit.
+- **The bump allocator compares before it rounds.** A size within 7 of 2⁶³ rounded to a negative step, passed the fit
+  test and moved the cursor back by 2⁶³. Nothing asks for one today: bayan's sizes are bounded by the text.
+- **SECURITY.md** now says what untrusted input costs: a JSON reader builds the whole tree first, in up to about 66
+  bytes a byte of text even for a document it then refuses (a 30 MB `[[],[],…]` peaked at 1.99 GB); and
+  `trust_propagation` on some valid networks runs all `max_hops` layers, as 1.1.0 does. Bound both for input you did
+  not make. It also lists the process-wide state in-process code can write.
+
+### Fixed
+
+- **`VoteResult::from_json` reads a missing `winner` as None** (`collective`). serde's derive reads a missing
+  `Option` field as None (`missing_field` calls `visit_none`), so 1.1.0 reads `{"scores":[1.5]}` as no winner. 2.0.0
+  refused it, and both Python models shared the mistake. The struct reader takes a mask of optional fields
+  (`_sng_json_struct_opt`). The golden row for `{"scores":[]}` changes from `E:Deserialize`, and six rows join it
+  (61,371 → 61,377). `winner` is 1.1.0's only `Option` field in a `Deserialize` type. ADR-005 row 2 and ADR-007 are
+  amended.
+- **`lorenz_curve` with out overlapping incomes** (`inequality`). It copied the incomes forwards into out's upper half,
+  so an out whose upper half began inside the incomes, past their start, gave wrong points. The copy now moves them as
+  memmove would (`_sng_move_words`), and every overlap gives the same points. The doc forbade the overlap; it is now
+  allowed.
+- **`tragedy_of_commons_round` with out inside extractions** (`coordination`). An out inside the extractions past
+  their start overwrote extractions before reading them. It now writes the payoffs last first there; each payoff is
+  the same one product.
+- **`sng_public_goods_outcome_drop`** leaves the total contribution 0.0, as its doc's "then empty" says. 2.0.0 kept it.
+
+### Changed
+
+- **Documented:** a negative cap with an empty result is `SNG_ERR_BUFFER_TOO_SMALL` for `find_nash_equilibria` and
+  `degree_distribution`, and Ok(0) for `shortest_path` (no path) and the contagion steps (no agents) (ADR-005 row 3);
+  `trust_propagation`'s time on networks whose values never settle.
+
 ## [2.0.0] - 2026-12-03 — the Cyrius port
 
 sangha 2.0.0 is the Cyrius port of the Rust crate 1.1.0. It has a counterpart for:
