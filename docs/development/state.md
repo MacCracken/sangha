@@ -1,184 +1,141 @@
 # sangha — Current State
 
-> Refreshed every milestone part. `CLAUDE.md` is preferences/process/procedures (durable); this file is **state**
-> (volatile).
+> Refreshed every release and every verified part. `CLAUDE.md` is preferences/process/procedures (durable); this file
+> is **state** (volatile). The history of each part is in [`port-parity.md`](port-parity.md), the port plan's §10 and
+> the [CHANGELOG](../../CHANGELOG.md).
 
 ## Version
 
-**2.0.1** in `VERSION` (2026-12-03): the P(-1) pass after the port, for the maintainer to tag. **2.0.0** (M7,
-2026-12-03) is the Cyrius port, tagged. The Rust crate stays at **1.1.0**, frozen in `rust-old/` as the functional
-spec (tag `1.1.0`, `24976de`, published to crates.io), its last release.
+**2.0.1** in `VERSION`, tagged and released by the maintainer (2026-12-03): the P(-1) pass after the port. **2.0.0**
+(2026-12-03) is the Cyrius port. The Rust crate stays at **1.1.0**, its last release: frozen in `rust-old/` as the
+functional spec (tag `1.1.0`, `24976de`, on crates.io).
+
+Next, by the [roadmap](roadmap.md): 2.0.x upkeep (no API or value change), and 2.1, whose ADR comes first: for the
+functions it changes, the exact answer replaces 1.1.0's operation order as the reference.
 
 ## Toolchain
 
 - Cyrius **6.7.18** (`cyrius.cyml` `[package].cyrius`)
 - Reference tooling: Python 3 (standard library) with `libmpfr.so.6` (MPFR 4.2.2 here) through ctypes. No Rust.
 
-## Port progress
+## History
 
 Plan of record: [`sangha-port-plan.md`](sangha-port-plan.md). The maintainer accepted P1–P13 on 2026-12-02 ("Accept
 all"); ADR-004 records them.
 
-| Milestone | Status |
-|---|---|
-| M0 step 0 — freeze | ✅ tag `1.1.0` at `24976de`, published to crates.io. The Rust benchmark record: two full runs of the 1.1.0 code (A 2026-12-02T00:36Z, B 21:42Z at `3cfbb35`), the per-row minimum in `docs/benchmarks-rust-v-cyrius.md` (load on the shared machine inflated different groups in each). crates.io reverse dependencies: bhava 2.0.0 only. The spec's environment (rustc 1.100.0, x86_64) recorded for history only |
-| M0 step 1 — scaffold | ✅ `cyrius port` (6.7.18) after removing `target/`: the crate in `rust-old/` (8,043 lines of Rust, `LINES_OF_SOURCE.txt`), with the scaffold also moving `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml` and the bench record. By hand: the three Rust scripts, the architecture overview, the usage and integration guides, the Rust workflows, the Rust README and CONTRIBUTING |
-| M0 step 2 — repairs | ✅ `CLAUDE.md` rewritten for Cyrius; the roadmap and ADR index restored (the scaffold overwrote them); ADRs 004–008; this file; CI (build, test, bounds, bench, audit; the reference job joins at step 5); README, CONTRIBUTING, SECURITY, CHANGELOG; `.gitignore` rewritten; the getting-started guide |
-| M0 step 3 — `cyrius.cyml` | 🟡 base done: `version = "${file:VERSION}"`, `cyrius = "6.7.18"`, the scaffold's `[deps] stdlib` until M1 sets the library's own, `[test] stdlib = ["assert", "bench"]`; `lib/` vendored with `cyrius.lock` (27 deps); the stubs documented. `cyrius build`, `test` (no warnings), `test --bounds`, `bench`, `audit`, `deps --locked` and `vet` all clean. `[lib]` lands at M1 |
-| M0 step 4 — math check | ✅ part 2a: probe 1 (`scripts/probes/p1_math.cyr` against `p1_math.py`; `run.sh`, `compare.py`): 1,173 of 1,173 lines identical on x86_64 ELF, aarch64 and PE: the Lcg, i64 → f64, and the Rust-semantics helpers M1 carries (max/min with P12b zeros, clamp, total order, the −0.0 sum, midpoint). The stdlib `f64_max`/`f64_min` differ from Rust on NaN and ±0. stdlib `math` added to `[deps] stdlib` (28 deps locked) |
-| M0 step 5 — reference tooling | ✅ (completed at M1: `cr_verify.py` in part 2b, `exact.py` in part 2c) part 2a: `scripts/oracle/` (`golden.py`, `mpfr.py`, `rustsrc.py`, `gen.py`, `validate.py`, README); golden `constants` 8, `lcg` 262, `math` 24,518 rows (3.0 MB, committed); validate.py agrees on all 24,788 and catches seeded mutations; CI `reference` job. `exact.py` and `cr_verify.py` come at M1 |
-| M0 step 6 — generated constants | ✅ part 2b: `src/constants.cyr` from `gen.py` (8 `const` items, 10 inline literals from pinned snippets, every exponent-notation literal proved pinned); `validate.py` reads it back under its own name table; golden `constants` 18 rows |
-| M0 step 7 — parity harness | ✅ part 2b: `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr` (rasayan's); 1,087 rows ok, 0 failed, 23,711 pending (LCG and math until M1), identical on x86_64 ELF, `--bounds`, aarch64 and PE; `overflow` in `[test] stdlib` (29 deps locked) |
-| M0 step 8 — gates and baselines | ✅ part 3a: `scripts/gates.sh` (rasayan's six stages): every step exits 0 in 80 s; six SKIPs name their milestone; the parity summary is one line on ELF, `--bounds`, PE and aarch64 |
-| M0 step 9 — probes | ✅ part 3a: probes 2 (per-node arrays chosen, ADR-008 amended), 3 (checked sizes, the counted fault-injectable allocator), 4 (total-order sort and select), 5 (two-word u128 and its conversion); `freelist` in `[deps] stdlib`. Part 3b: probes 6 (strategies as fn pointer + context), 8 (the error record and messages; `src/fmtf.cyr` vendored; ADR-005 amended), 9 (result shapes; ADR-005 amended), 10 (f64 hygiene), 11 (names and the bundle); `result` in `[deps] stdlib`. All green on three targets. Part 3c: probe 7 (1,040 documents of the 26 serde types byte-identical to serde_json and read back exactly; 44 number texts correctly rounded after the bayan pre-pass); `bayan` in `[deps] stdlib` (42 deps locked) |
-| M0 step 10 — upstream drafts | ✅ part 3c: `docs/development/issues/` (2 new, 7 addenda; none filed: the maintainer files them); the port plan's §8 ledger, L1–L9 |
-| **M0** | ✅ **done 2026-12-02**: `bash scripts/gates.sh` green end to end |
-| M1 part 1 — the error layer | ✅ `src/error.cyr`; golden `error` 1,603 rows (both Python models agree; 1,603 ok on four targets); `tests/error.tcyr` (9 of error.rs's 11 tests); `[lib]`, `dist/sangha.cyr`; `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` and coverage in the gates |
-| M1 part 2a — math: helpers, `Lcg`, `mean` | ✅ `src/math.cyr` (Rust's `max`, `min`, `clamp`, `total_cmp`, `midpoint`, the −0.0-seeded sum; `clamp01`, `mean`, `SngLcg`); the `lcg` module and the `math` A/B rows replay with 0 failures (9,688 ok); `math::clamp01` and `math::mean` rows added (both models agree); `tests/math.tcyr` (4 of math.rs's 7 tests); `scripts/upstream_ledger.py` in the gates; the first Cyrius benchmarks |
-| M1 part 2b — the correctly rounded primitives | ✅ `src/crmath.cyr` and `src/crmath_data.cyr` vendored from pramana 2.0.1's tag (`scripts/vendor_crmath.py`: 44 functions, 1 constant, 32 tables, the closure of 15 entry points, renamed `_sng_cr_*`; L1's note); `src/math.cyr`'s shims `_sng_exp`, `_sng_exp_m1`, `_sng_ln`, `_sng_ln_1p`, `_sng_powi`, `_sng_sqrt`; the 16,835 class-C `math` rows gated at 0 ulp (26,523 ok, 0 pending, on four targets); `scripts/oracle/crmath_tables.py` (all 32 items equal their MPFR recomputation); `scripts/oracle/cr_verify.py` (6,746,689 arguments per target, 0 mismatches, identical on three targets; `--quick` in the gates); math.rs's 7 tests all ported; 7 more benchmarks |
-| M1 part 2c — the accuracy report | ✅ `scripts/oracle/exact.py`: every float output of the corpus against its function's exact answer (exact rationals or MPFR at 256 bits), in ulps, written to `docs/development/accuracy-report.md` (generated; `--check` in the gates and CI's reference job; distances not gated). 16 functions, 24,503 outputs: 24,438 correctly rounded; the other 65 are 1.1.0's `sum` and `mean` (a roadmap item for 2.1.x). `const`/`literal` rows are values, not measured |
-| M1 part 3a — the JSON writers | ✅ `src/json.cyr`'s writer half (ADR-007, amended): serde_json's text on the caller's `str_builder`, every piece reserved first (L10's note; a cyrius addendum drafted); `sng_error_to_json` (Cyrius-only codes refused); error form 7, a counted text; golden `json` 5,649 rows, both models in agreement, byte-identical on four targets; `tests/json.tcyr` (50 assertions); 2 benchmarks (an f64 write is 3.0 µs, re-measured at part 3b: fmtf's exact bignum printer). Part 3 split in two by dependency: the readers need the pool |
-| M1 part 3b — the pool and the JSON readers | ✅ `src/pool.cyr` (ADR-008, amended): checked sizes (L5), the counted freelist allocator with fault injection, pramana's eight-slot scratch pool and bump allocator, 1.1.0's `try_filled_vec` (L4); `src/json.cyr`'s readers (ADR-007, amended): the pre-pass (L7: −0, integers ≥ 2⁶³, raw control bytes; L11: exponents of 7+ digits), bayan's tree in a pool-claimed arena (L4's size guard), the f64, usize, String and newtype-variant readers, `sng_error_from_json`; golden `json` read rows 5,652 (both models: Python's json module with hooks, and a hand-written strict parser), ok on four targets with 2 accepted (ADR-005 row 5); error.rs's 11 tests all ported; `tests/pool.tcyr` (50 assertions), `tests/json.tcyr` (84, with fault injection at every allocation of a decode and a 10⁵-decode soak), the fuzz harness (20,000 mutated documents, twice, under `--poison --bounds`); 3 benchmarks |
-| M1 part 4 — the adjacency and the sort | ✅ `src/adjacency.cyr` (ADR-008, amended): probe 2's per-node arrays on the counted allocator, insertion order kept, `add_edge`'s pair reserved all-or-nothing, find, update, `retain`, the derived equality and clone; `tests/adjacency.tcyr` (160 assertions: each of a 50-node build's 101 allocations refused in turn with nothing leaked, a 10⁵ build/drop soak with the heap unmoved). `src/sort.cyr` (L3): an in-place introsort and introselect on total-order keys, no allocation; golden `sort` 764 rows (both models), ok on four targets; `tests/sort.tcyr` (20: the NaN order bit for bit, a reference sort, every selection, the heapsort fallback, 10⁵-element adversarial orders). 10⁶ doubles sort in 129 ms (probe 4's stand-in: 614 ms on its array, where the new sort takes 152) |
-| **M1 — Foundation** | ✅ **done 2026-12-02**: error, math, the correctly rounded primitives, the accuracy report, JSON, the pool, the adjacency and the sort; error.rs and math.rs fully ported (18 tests); 38,588 golden rows ok on four targets |
-| M2a part 1 — population | ✅ `src/population.cyr`: `logistic_growth`, `logistic_growth_step`, `sir_step`, `r_naught`, `herd_immunity_threshold`, `sir_trajectory` (a caller buffer), `SirState` with `new` and its serde JSON; the JSON struct reader (`_sng_json_struct`); ADR-005 row 14 (ignored members). Golden `population` 2,597 rows (B, T, A; both models), ok on four targets, 4 accepted (row 14); 21 unit + 3 integration tests (`tests/population.tcyr`, 57 assertions); the 2 Rust twins at 10–11× Rust. M2a split in two by size |
-| M2a part 2 — influence and group | ✅ `src/influence.cyr` (`conformity_threshold`, `social_proof_weight`, `bass_diffusion`) and `src/group.cyr` (`TuckmanStage` with its name and serde JSON, `social_loafing`, `groupthink_risk`, `collective_intelligence`); error forms 8 (influence.rs's adopters message) and 9 (the port's negative-count refusal, ADR-005 row 5, now also in `sir_trajectory`); the JSON unit-variant reader. Golden `influence` 2,323 and `group` 1,200 rows (A, B, C; both models), ok on four targets; 31 tests (`tests/influence.tcyr` 23, `tests/group.tcyr` 32 assertions); 3 more Rust twins, 8–14× Rust |
-| **M2a** | ✅ **done 2026-12-02**: population, influence, group |
-| M2b part 1 — opinion and inequality | ✅ `src/opinion.cyr` (`Opinion` as an f64 with `new` and its serde JSON, the first validating reader, in serde_json's order: ADR-005 row 15, ADR-007 amended; `deffuant_interaction`'s `(code, f64, f64)`; `echo_chamber_index`, `has_consensus`) and `src/inequality.cyr` (`gini_coefficient` on a scratch copy, `lorenz_curve` sorted inside the caller's buffer: ADR-008 amended); slices as (pointer, length), checked first (ADR-005 row 5 amended); the sort's run check (Rust's: sorted or strictly descending input in one pass); ledger L12 (`memcpy`). Golden `opinion` 2,269 and `inequality` 844 rows (A, B; both models), ok on four targets; 41 tests and 1 integration (`tests/opinion.tcyr` 55, `tests/inequality.tcyr` 39 assertions); 4 more Rust twins, 8–15× Rust at load 20. M2b split in two: game_theory is part 2 |
-| M2b part 2 — game_theory | ✅ `src/game_theory.cyr`: `SngStrategy` (with `SNG_STRATEGY_NONE`), `SngPayoffMatrix` with `new` and `prisoners_dilemma`, `SngNashEquilibrium` with `new`, `find_nash_equilibria` (a caller array of up to `SNG_NASH_MAX`), the iterated prisoner's dilemma with strategies as function pointers and contexts (`fn(opponent_last, ctx)`, the context defaulting to 0 so 1.1.0's three are also plain functions), the three types' serde JSON; serde's tuples and fixed arrays in the JSON layer (ADR-005 rows 2, 3, 7, 11 and ADR-007 amended). Golden `game_theory` 2,477 rows (A; T for the IPD, every round's moves; both models), ok on four targets; 16 tests and 1 integration (`tests/game_theory.tcyr`, 70 assertions); the `find_nash_equilibria` twin at 3.4× Rust after reading the payoffs once (254 → 70 ns) |
-| **M2 — Scalar models** | ✅ **done 2026-12-02**: population, influence, group, opinion, inequality, game_theory; all 109 unit and 5 integration tests of its modules |
-| M2's milestone-end review | ✅ the validation fast path in every fallible function (the twins 5–53 % faster; CLAUDE.md gains the rule); null-pointer refusals in `sng_sir_step`, `sng_sir_state_new` (which gains `err`) and `sng_error_message`; a no-heap-growth soak for Gini; the ten twins re-measured at load 1.4–2.7: 1.3–9.1× Rust |
-| M3a — network: the type, its methods, density, the distribution, its JSON | ✅ `src/network.cyr`: `SngSocialNetwork` (`node_count` and an `SngAdjacency` in place), the first handle type: `new`, `drop`, `edges`, `validate`, `add_edge`, `degree`, `average_degree`, `edge_count`, `eq`, `clone`, its serde JSON (the first validating struct reader: the leading value's end found by its brackets, validated, then the trailing text); `sng_density`; `sng_degree_distribution` (a caller buffer, a null `out` asking the length). The public adjacency (`sng_adjacency_*`). A usize's bits: node indices and counts compared and printed unsigned, so −1 is usize::MAX with 1.1.0's message (error forms 4 and 5; form 10, the shape mismatch). ADR-005 rows 3, 4, 5, 15 and null pointers, ADR-007 and ADR-008 amended. Golden `network` 2,952 rows (A; B for `average_degree` and `density`; both models), ok on four targets, 6 accepted (row 5: 4; row 14: 2); `error` gains 8 rows past 2⁶³. 15 of network.rs's 62 tests (`tests/network.tcyr`, 188 assertions: refused allocations at every step, a 10³-round build/JSON/drop soak). The review: `add_edge`'s pushes write in place (a 5,000-edge build 493 → 313 µs), `edge_count` steps a pointer (−14 %), the network reader's arena starts at 48 bytes a byte so it parses once (608 → 381 µs); a bayan addendum drafted (175–285 ns a value) |
-| M3b — network: the seeded generators | ✅ `sng_watts_strogatz_with_seed`, `sng_barabasi_albert_with_seed` and the unseeded forms (seed 42), drawn from the `Lcg` in 1.1.0's order: every seed gives 1.1.0's network, its three recorded Barabási-Albert fingerprints among them (`gen.py` checks its model against them). Sizes as usizes; the stub count's `checked_mul` through `mulh64`; the stubs and targets pool scratch (ADR-005 amended). Golden `network` +397 rows (whole networks to 30 nodes, 40 fingerprints to 10⁴ nodes; both models), ok on four targets. network.rs's 19 generator tests (`tests/network.tcyr`, 315 assertions: refusals, seeds, every allocation refused, a soak). The review: plain allocation counters while single-threaded (−10 %), each lattice list reserved once, the pair push and the `Lcg` step written out: WS(1000, 10) 493 → 291 µs (ADR-008 amended; a first-block slab left for M3's review) |
-| M3c part 1 — network: clustering and paths | ✅ `sng_clustering_coefficient`, `sng_average_clustering_coefficient` (1.1.0's two paths: dedup and pair tests to 16 entries; sorted, a 64-bit mask to k = 64, a sorted list past it), `sng_shortest_path` (the first shortest path in insertion order into a caller buffer, Ok(0) for `None`, a null `out` asking the length), `sng_average_path_length` (u128 sums in two words, `_sng_u128_f64`; ledger L6's note). Neighbours out of bounds refused where 1.1.0 reads them (ADR-005 amended). Golden `network` +434 rows (103 networks four ways, hubs either side of 16 and 64, the benchmarks' and tests' generated networks to 10⁴ nodes; both models, validate.py's clustering as a definition), 0 ulp on four targets. 20 tests and the last 2 integration tests (`tests/network.tcyr`, 419 assertions). The review: a stack buffer and inline pair tests for the small path (213 → 163 ns), inline searches skipping impossible entries (379 → 327 µs), u128 words in locals (75 → 62 µs). A finding: the average clustering's sum of rounded coefficients, up to 91.5 ulp (roadmap). M3c split in two by size |
-| M3c part 2 — network: betweenness | ✅ `sng_betweenness_centrality`: 1.1.0's Brandes accumulation, the predecessors one scratch block sliced by in-bound entries, 1.1.0's refusals in order and its overflow (`got NaN` past 2¹⁰²⁴ paths; ADR-005 amended). Golden `network` +109 rows (both models; validate.py from a stack over levels), 0 ulp on four targets. network.rs's last 8 tests (`tests/network.tcyr`, 470 assertions). The twin at 3.5× Rust; betweenness within 4.5 ulp of exact (roadmap) |
-| **M3 — Social networks** | ✅ **done 2026-12-03**: network.rs whole, its 62 tests and both integration tests; 3,892 golden rows; eight twins 2.5–4.3× Rust |
-| M3's milestone-end review | ✅ the first-block slab built and declined (12–18 % slower: the freelist maps every block over 4 KB; ADR-008 amended, a consumer note on cyrius's open issue drafted); a soak of every path query (heap and pool unmoved); the eight twins re-measured together at load 3.0–3.6, 2.5–4.3× Rust |
-| M4a part 1 — collective: the voting | ✅ `src/collective.cyr`: `SngRankedBallot` and `SngVoteResult` (owned vectors; `_new`, `_drop`, `_clone`, `_eq`, serde JSON), `sng_plurality_vote`, `sng_borda_count`, `sng_condorcet_winner` (the pairwise matrix pool scratch), `sng_majority_rule`; a winner an index or `SNG_NO_WINNER` (ADR-005 amended); error form 11 (a template with usizes); `_sng_copy_words` moved to `src/pool.cyr`. Golden `collective` 365 rows (A; both models), ok on four targets, 2 accepted (row 5, now for every reader). 25 tests and 1 integration (`tests/collective.tcyr`, 130 assertions). The review: the ballot check's index test written out (Condorcet −12 % interleaved). M4a split in two: the wisdom of crowds and the jury are part 2 |
-| M4a part 2 — collective: the wisdom of crowds and the jury | ✅ `SngAggregationMethod` (name, serde JSON), `sng_wisdom_of_crowds` (the total-order keys of a pool copy: the median selected, an even median's lower value the lower half's greatest key; the trimmed mean sorted over its kept ranks only and summed ascending, P12a) and `sng_jury_theorem` (1.1.0's log-space sum with the correctly rounded `ln` and `exp`; a usize size, its log-factorials pool scratch) (ADR-005 amended); `src/sort.cyr`'s windowed sort and key copy. Golden `collective` +1,333 rows (B, C gated at 0 ulp, A; both models), ok on four targets. collective.rs's last 20 tests and its integration test (`tests/collective.tcyr`, 265 assertions). The review: the median 16.2 → 12.2 µs, the trimmed mean 41.1 → 35.5 µs. Findings: `mean`'s fallback overflows for three MAXes; the jury's log-space sum drifts with size (924 ulp at 101) (roadmap) |
-| **M4a — Collective choice** | ✅ **done 2026-12-03**: collective.rs whole, its 45 tests and both integration tests; 1,698 golden rows; five twins 4.1–9.4× Rust |
-| M4b part 1 — coordination: the public goods game and the auctions | ✅ `src/coordination.cyr`: `SngPublicGoodsGame` (`_new`, `_validate`, its validating JSON), `SngPublicGoodsOutcome` (owned payoffs; `_new`, `_drop`, `_clone`, `_eq`, JSON), `SngAuctionType`, `SngAuctionResult` (JSON), `sng_public_goods_round`, `sng_free_rider_equilibrium` and `sng_social_optimum` (a caller buffer, a null `out` asking the length, 1.1.0's `cannot allocate` first), `sng_sealed_bid_auction`, `sng_mechanism_efficiency` (ADR-005, ADR-007 amended); error form 12, a typed template with f64s. Golden `coordination` 780 rows (A, B; both models), ok on four targets, 3 accepted (row 5). 31 tests and 1 integration (`tests/coordination.tcyr`, 164 assertions). The review: stepped pointers and one test for a contribution's two checks (the round 1.00 → 0.77 µs). A finding: the payoffs within 2.9 ulp (roadmap). M4b split in two: the commons, the discount and the folk theorem are part 2 |
-| M4b part 2 — coordination: the commons, the discount, the folk theorem | ✅ `SngTragedyOfCommons` (`_new`, `_validate`, its validating JSON), `sng_tragedy_of_commons_round` (a caller buffer written only on success; 1.1.0's payoff overflow decided by the greatest extraction's product, rounding being monotone), `sng_commons_nash_equilibrium`, `sng_commons_social_optimum`, `sng_repeated_game_discount` (class C: 1.1.0's three branches, correctly rounded `powi`, `exp_m1`, `ln_1p`), `sng_folk_theorem_threshold` (ADR-005, ADR-007 amended). Golden `coordination` +756 rows (A, B, C gated at 0 ulp; both models), ok on four targets. coordination.rs's last 29 tests and its integration test (`tests/coordination.tcyr`, 695 assertions). A finding: the commons' unit margin cancels, payoffs up to 110 ulp (roadmap); the discount is within 1.1 ulp |
-| M4's milestone-end review | ✅ the candidate taken: `jury_theorem`'s log-factorials up to 1,024 are a generated table, `src/collective_data.cyr` (gen.py from MPFR, every word recomputed by validate.py, a seeded one-bit error caught by both), the same bits as 1.1.0's loop: `jury_theorem_101` 8.66 → 2.97 µs (ADR-006 amended). A re-read of the JSON reserves, scratch sizes and divisions found nothing. The eleven twins together at load 3.6–4.1: 2.0–15× Rust |
-| **M4 — Collective choice & coordination** | ✅ **done 2026-12-03**: collective.rs and coordination.rs whole, their 105 tests and 4 integration tests; 3,234 golden rows; eleven twins, 2.0–15× Rust (the discount's correctly rounded `powi` the most) |
-| M5a part 1 — coalition: the game, the Shapley value, the core | ✅ `src/coalition.cyr`: `SngCoalitionGame` (owned 2ⁿ values; `_new` with 1.1.0's checks, `_validate`, `_drop`, `_clone`, `_eq`, its validating JSON), `SngShapleyValues` (JSON), `SngStabilityStatus`, `sng_shapley_value` (1.1.0's recurrence and subset walk, transcribed), `sng_coalition_value`, `sng_is_core_stable` (pool scratch sums); only the shape checked by the analyses, as in 1.1.0 (ADR-005, ADR-007 amended); error form 12's `{v}`/`{w}`; `_sng_popcount` (SWAR) to `src/math.cyr`, `_sng_json_tail_ok` to `src/json.cyr`. Golden `coalition` 398 rows (A, B; both models), ok on four targets, 1 accepted (row 5). 26 tests and 1 integration (`tests/coalition.tcyr`, 137 assertions). The review: the core's inline lowest member (15.8 → 9.1 µs), Shapley's inline count (57.2 → 49.2 µs). A finding: Shapley's cancellation, up to 247 ulp (roadmap). M5a split in two: the coalition structure is part 2 |
-| M5a part 2 — coalition: the coalition structure | ✅ `SngCoalitionStructure` (1.1.0's `Vec<Vec<usize>>` as one block: a (start, length) table, then the members; `_new` from flat members and lengths, `_len`, `_coalition`, `_drop`, `_clone`, `_eq`, serde JSON), `sng_merge_coalitions`, `sng_split_coalition` (ADR-005 amended); `_sng_json_w_usizes` to `src/json.cyr`. Golden `coalition` +1,234 rows (A; both models), ok on four targets, 2 more accepted (row 5). coalition.rs's last 6 tests (`tests/coalition.tcyr`, 198 assertions) |
-| **M5a — Coalition** | ✅ **done 2026-12-03**: coalition.rs whole, its 32 tests and its integration test; 1,632 golden rows; two twins, 3.0× and 8.9× Rust |
-| M5b part 1 — trust: the types and the scalar models | ✅ `src/trust.cyr`: `SngTrustRelation` (validated, its validating JSON), `SngTrustNetwork` (the network's layout, directed: `_new`, `_add_trust` setting an existing relation in place, `_get_trust` with a found flag, `_validate`, `_relations`, `_drop`, `_clone`, `_eq`, its validating JSON), `SngReputationScore` (JSON), `sng_trust_decay` (class C, its correctly rounded `exp`), `sng_betrayal_impact`, `sng_reputation_aggregate` (a stepped walk, 750 → 540 ns) (ADR-005, ADR-007 amended); the adjacency's JSON writer and reader to `src/adjacency.cyr`, shared with the network. Golden `trust` 1,131 rows (A, B, C gated at 0 ulp; both models), ok on four targets, 4 accepted (row 5). 27 of trust.rs's tests (`tests/trust.tcyr`, 139 assertions). Findings: `trust_decay` 49.8 ulp from its rounded exponent, `betrayal_impact` 6.1 ulp from its cancellation, `reputation_aggregate` 0 for an edited network holding a NaN level (roadmap). M5b split in two: `trust_propagation` is part 2 |
-| M5b part 2 — trust: propagation | ✅ `sng_trust_propagation`: 1.1.0's layered signed search, transcribed: the (max, min) per node per layer, its checks in order, an out-of-range target refused when reached; one pool block of 10n words, `touched` listing a node once per layer (1.1.0's repeats after NaN-only visits change nothing; ADR-005, ADR-008 amended). Golden `trust` +336 rows (B; both models, 256 also against a brute-force walk maximum), ok on four targets; within 1.6 ulp of the exact best walk. trust.rs's last 12 tests and the integration test (`tests/trust.tcyr`, 4,510 assertions). A lazy setup measured and declined (−6 % on the chain, +2 % on the signed network) |
-| **M5b — Trust** | ✅ **done 2026-12-03**: trust.rs whole, its 39 tests and its integration test; 1,467 golden rows; four twins, 3.5–8.6× Rust |
-| **M5 — Coalitions & trust** | ✅ **done 2026-12-03**: coalition.rs and trust.rs whole, their 71 tests and 2 integration tests; 3,099 golden rows; six twins, 3.0–8.2× Rust at its review |
-| M5's milestone-end review | ✅ an independent read of coalition.cyr and trust.cyr against 1.1.0 found no parity bug and one hazard: a clone, merge or split into its own input emptied or leaked it. Every clone, merge and split now refuses `out == input` (ADR-008 amended; collective's and coordination's clones too), with tests; three doc comments corrected. The core check takes its masks in pairs (18.3 → 14.1 µs interleaved, the same additions in 1.1.0's order); the same pairing in the Shapley walk (−5 %) declined. The six twins together at load 4.2–4.5: 3.0–8.2× Rust |
-| M6 part 1 — contagion: the types and the steps | ✅ `src/contagion.cyr`: `SngEmotionalState`, `SngSisState`, `SngHatfieldConfig` (validated, their validating JSON through one pair reader and writer), `sng_hatfield_contagion_step` and `sng_mood_propagation` (an `SngAdjacency`, a caller buffer: too small refused before anything is written, a later agent's refusal leaving the earlier ones written, an overlapping out refused), `sng_sis_step`, `sng_sis_endemic_equilibrium`, `sng_emotional_convergence` (ADR-005, ADR-007 amended: all ten validating types now ported). Golden `contagion` 743 rows (A, B; both models), ok on four targets. 37 tests and the integration test (`tests/contagion.tcyr`, 572 assertions). Findings: subnormal Hatfield weights, and the endemic, mood and SIS cancellations (roadmap). M6 split in two: the threshold's power iteration is part 2 |
-| M6 part 2 — contagion: the epidemic threshold | ✅ `sng_contagion_threshold`: 1.1.0's power iteration transcribed (each row's Σ and Σw² from −0, the 10⁻¹⁰ change test, the shifted retry for a periodic matrix, its refusals' order and kinds), its two vectors one pool claim (ADR-005 amended), Σw² folded as each w_i is made (674 → 652 µs). Golden `contagion` +97 rows (B; both models), ok on four targets; measured against the Perron root from the characteristic polynomial: symmetric within 7·10⁶ ulp, directed within 3·10⁻⁷ relative (roadmap). contagion.rs's last 9 tests (`tests/contagion.tcyr`, 715 assertions): all 425 of 1.1.0's tests ported |
-| **M6 — Contagion** | ✅ **done 2026-12-03**: contagion.rs whole, its 46 tests and its integration test; 840 golden rows; four twins, 5.0–8.8× Rust. Every module, public function and Rust test is ported |
-| M6's milestone-end review | ✅ an independent read of contagion.cyr against 1.1.0 found no behaviour difference and one hazard: a step's buffer laid over the adjacency's table overwrote a list record and the next row read a wild pointer. The steps now refuse it (one range test; the lists' entries left untested, the walk costing +8–12 %: ADR-008 amended), with tests; three doc comments corrected. The four twins together at load 3.8, within 2 % of their parts' readings |
-| M7 part 1 — the doc test and the example | ✅ `tests/sangha.tcyr`: `src/lib.rs`'s doc test, through `dist/sangha.cyr` (the ledger counts doc tests: 426 of 426). `docs/examples/basic.cyr`: `examples/basic.rs` in Cyrius through the bundle, Rust's `{:.p}` exact and `{:?}` with its ".0"; `docs/examples/basic.expected` written by gen.py from its models (each modelled line pinned to `basic.rs`), the gates comparing it byte for byte |
-| M7 part 2 — the user documentation | ✅ `docs/guides/migration-2.0.md` (the rules row by row after ADR-005, what changed on purpose, bhava's calls item by item with its Hatfield wrapper), `docs/guides/api-map.md` (all 197 public items of 1.1.0 beside their Cyrius names, written and gated by `scripts/surface_parity.py`), `README.md` and `docs/guides/getting-started.md` for 2.0.0; `scripts/doc_snippets.py` builds and runs every Cyrius block in them (a gate) |
-| M7 part 3 — the release | ✅ `VERSION` 2.0.0 (the bundle's header with it); the CHANGELOG's [2.0.0] section with its Breaking notes and the migration guide; `SECURITY.md`'s supported versions (2.0.x; 1.x no further releases) and its notes on what records can't check and on threads; `CONTRIBUTING.md` for the finished port; the release gates |
-| **M7 — Release 2.0.0** | ✅ **done 2026-12-03**: the doc test and the gated example, the migration guide and the API map, README and getting-started, `VERSION` 2.0.0. **The port is complete**: 14 modules, 197 public items, 426 of 426 Rust tests, 39 of 39 twins, 61,371 golden rows bit for bit on x86_64 ELF, aarch64 and PE |
-| After the port | the maintainer tagged 2.0.0 (2026-12-03) and, when satisfied, deletes `rust-old/` (CLAUDE.md); the post-port releases are in the [roadmap](roadmap.md), replanned at 2.0.1 into 2.0.x upkeep, 2.1 accuracy and model decisions, and 2.2 onward features |
-| 2.0.1 part 1 — the P(-1) repairs | ✅ the sweep (gates green on 2.0.0 in 451 s) and baselines (67 benchmarks, three runs); five independent reviews (security; the paths the corpus can't reach, in two halves; performance; external research), every finding checked here. Repaired, each with a test that fails on 2.0.0's `src/` (five by crashing): the JSON pre-pass bounds nesting itself (bayan's writable `_JP_MAX_DEPTH` let a deep document overflow the stack), the arena's last claim is its limit, the bump allocator compares before it rounds; `degree_distribution` and `shortest_path` refuse an out over the network's table; `lorenz_curve` and `tragedy_of_commons_round` give the same result for any overlap; six records edited into a malformed (pointer, count) are refused, not read through null; `VoteResult::from_json` reads a missing `winner` as None, as serde does (both models had refused it: 1 golden row changed, 6 added); the outcome's drop clears its total. ADR-005, ADR-007 and ADR-008 amended; SECURITY.md says what untrusted JSON and networks cost. Part 2 is the performance candidates, part 3 the roadmap and the release |
-| 2.0.1 part 2 — the performance candidates | ✅ the review's eleven, each measured pinned and interleaved against the code before it, every result the same bits (the corpus on three targets; the changed paths compared directly: 2,000,322 f64 writes against fmtf's printer, 40,000 random core checks against the old loop, a million discounts around the skipped `powi`). Kept: ln n and e^(−0.5·n) tables for groups up to 1,024 (`src/group_data.cyr`, `src/influence_data.cyr`, generated and checked like the jury's; ADR-006 amended: loafing 76.6 → 15.7 ns, conformity 68.2 → 13.5), the JSON writers' integral f64s and direct adjacency writes (`to_json_100` 215 → 18.7 µs), the discount's skipped `powi` (265 → 127 ns), `average_path_length`'s up-front bounds check and row sums (60.8 → 41.9 µs), the incomes sorted as integers (Gini 1,818 → 1,309 ns), the partition's inline swap (the sorts −5–12 %, Lorenz 50.4 → 41.6 µs with the previous), the core check four masks at a time (6.75 → 5.54 µs), `sir_step` and `sis_step`'s written-out floors (−17 %), the pre-pass's narrowed calls (`from_json_100` −6 %). Declined: `#inline` on the shims (no change), the trimmed mean's key map and betweenness's bounds check (about −4 and −5 %, each a second copy of a loop) |
-| 2.0.1 part 3 — the roadmap and the release | ✅ the [roadmap](roadmap.md) replanned into three 2.x lines: 2.0.x upkeep (no API or value change), 2.1 accuracy (every accuracy-report finding with a candidate fix built on crmath's TwoSum, TwoProduct and `rn3` and an exact accumulator; an ADR first, since it departs from 1.1.0's operation order) and six model decisions, 2.2 onward features (1.x's lists and the external research's), and the models' documented caveats; the research's claims checked against the code (one, an absolute core tolerance, wrong and left out); the port plan's §9 to match. `VERSION` 2.0.1, the bundle's header with it; the CHANGELOG's [2.0.1] - 2026-12-03 under an empty [Unreleased]; README, CONTRIBUTING, getting-started and the migration guide's tag at 2.0.1; [`port-parity.md`](port-parity.md) §40. The release gates green in 465 s, no SKIP, one parity summary line on four targets (61,352 ok, 25 accepted), coverage 191 of 191. For the maintainer to tag 2.0.1 |
+| Milestone | Done | Record |
+|---|---|---|
+| M0 Prep and scaffold: the freeze, `cyrius port`, the reference tooling, the parity harness, the gates, probes 1–11, the upstream drafts | 2026-12-02 | port-parity §0–6 |
+| M1 Foundation: errors, math and the `Lcg`, the correctly rounded primitives, the accuracy report, JSON, the pool, the adjacency, the sort | 2026-12-02 | §7–13 |
+| M2 Scalar models: population, influence, group, opinion, inequality, game_theory, and the review's validation fast path | 2026-12-02 | §14–18 |
+| M3 Social networks: the type and its JSON, the seeded generators, clustering, paths, betweenness | 2026-12-03 | §19–23 |
+| M4 Collective choice and coordination: voting, the wisdom of crowds, the jury; public goods, auctions, the commons, the discount, the folk theorem | 2026-12-03 | §24–28 |
+| M5 Coalitions and trust: the Shapley value, the core, coalition structures; trust types, models and propagation | 2026-12-03 | §29–33 |
+| M6 Contagion: the steps and the epidemic threshold | 2026-12-03 | §34–36 |
+| M7 Release 2.0.0: the doc test, the example, the user guides, the release | 2026-12-03 | §37–39 |
+| 2.0.1 The P(-1) pass: the repairs, nine performance changes giving the same bits, the roadmap replanned | 2026-12-03 | §40 |
 
 ## Source
 
-`src/error.cyr` (M1 part 1) and `src/math.cyr` (M1 parts 2a, 2b) are ported; `src/pool.cyr` and `src/json.cyr` (M1
-parts 3a, 3b) are the memory and JSON layers, `src/adjacency.cyr` and `src/sort.cyr` (M1 part 4) the shared adjacency
-and the total-order sort; `src/constants.cyr` (M0 part 2b), `src/collective_data.cyr` (M4's review), `src/influence_data.cyr` and `src/group_data.cyr` (2.0.1) are generated; `src/fmtf.cyr` (M0 part 3b) and `src/crmath.cyr` with `src/crmath_data.cyr` (M1 part 2b) are vendored. `src/population.cyr`, `src/influence.cyr` and `src/group.cyr` (M2a), and `src/opinion.cyr` and `src/inequality.cyr` (M2b part 1), and `src/game_theory.cyr` (M2b part 2), port their Rust modules; `src/network.cyr` ports network.rs whole: its type, methods, density, distribution and JSON (M3a), its generators (M3b), its clustering and paths (M3c part 1) and betweenness (part 2). `src/collective.cyr` ports collective.rs whole: its voting (M4a part 1), the wisdom of crowds and the jury (part 2).
-`src/coordination.cyr` ports coordination.rs whole: the public goods game and auctions (M4b part 1), the commons,
-the discount and the folk theorem (part 2). `src/coalition.cyr` ports coalition.rs whole: its game, Shapley value and
-core (M5a part 1) and its coalition structure (part 2). `src/trust.cyr` ports trust.rs whole: its types and scalar models
-(M5b part 1) and trust propagation (part 2). `src/contagion.cyr` ports contagion.rs whole: its types and steps (M6 part 1) and the epidemic threshold (part 2). `[lib]` bundles them as `dist/sangha.cyr`. `src/main.cyr` and the
-`tests/sangha.tcyr` stub is the scaffold's.
+`[lib]` bundles every `src/` file but `main.cyr` as `dist/sangha.cyr` (committed; `cyrius distlib --check` in the
+gates).
 
-| Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Status |
+| Role | Files |
+|---|---|
+| Shared layers | `error.cyr` (codes, the error record, messages), `math.cyr` (Rust's `max`/`min`/`clamp`, the `Lcg`, `mean`, the correctly rounded shims), `pool.cyr` (checked sizes, the counted allocator, scratch pool, bump allocator), `json.cyr` (serde_json's text both ways), `adjacency.cyr` (per-node lists, insertion order), `sort.cyr` (total-order introsort and select) |
+| Models, one per 1.1.0 module | `population`, `influence`, `group`, `opinion`, `inequality`, `game_theory`, `network`, `collective`, `coordination`, `coalition`, `trust`, `contagion` |
+| Generated by gen.py, checked word for word by validate.py | `constants.cyr`, `collective_data.cyr` (log-factorials), `influence_data.cyr` (e^(−n/2)), `group_data.cyr` (ln n) |
+| Vendored, sha256-pinned, never edited here | `fmtf.cyr` (rasayan's exact f64 printer), `crmath.cyr` and `crmath_data.cyr` (pramana 2.0.1's correctly rounded primitives) |
+| Binary | `main.cyr`, the scaffold's entry point |
+
+| Rust module (spec) | Code lines | Public fns | Unit tests | Cyrius module | Checks |
 |---|---|---|---|---|---|
-| `error.rs` | 128 | — | 11 | `src/error.cyr` | ✅ M1 parts 1, 3a, 3b (11 tests; `try_filled_vec` in `src/pool.cyr`, the serde codec in `src/json.cyr`) |
-| `math.rs` | 93 | — | 7 | `src/math.cyr` | ✅ M1 parts 2a, 2b (7 tests) |
-| `population.rs` | 97 | 7 | 21 | `src/population.cyr` | ✅ M2a part 1 (21 tests, and 3 integration) |
-| `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | ✅ M2a part 2 (15 tests) |
-| `group.rs` | 47 | 3 | 16 | `src/group.cyr` | ✅ M2a part 2 (16 tests) |
-| `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | ✅ M2b part 1 (23 tests) |
-| `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | ✅ M2b part 1 (18 tests, and 1 integration) |
-| `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | ✅ M2b part 2 (16 tests, and 1 integration) |
-| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | ✅ M3a (15 tests), M3b (19), M3c part 1 (20, and 2 integration), part 2 (8) |
-| `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | ✅ M4a: the voting (part 1), the wisdom of crowds and the jury (part 2); all 45 tests and both integration tests |
-| `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | ✅ M4b: the public goods game and the auctions (part 1), the commons, the discount and the folk theorem (part 2); all 60 tests and both integration tests |
-| `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | ✅ M5a: the game, the Shapley value and the core (part 1), the coalition structure (part 2); all 32 tests and the integration test |
-| `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` | ✅ M5b: the types and the scalar models (part 1), trust propagation (part 2); all 39 tests and the integration test |
-| `contagion.rs` | 348 | 11 | 46 | `src/contagion.cyr` | ✅ M6: the types and the steps (part 1), the epidemic threshold (part 2); all 46 tests and the integration test |
+| `error.rs` | 128 | — | 11 | `src/error.cyr` (the codec in `json.cyr`, `try_filled_vec` in `pool.cyr`) | 53 |
+| `math.rs` | 93 | — | 7 | `src/math.cyr` | 61 |
+| `population.rs` | 97 | 7 | 21 | `src/population.cyr` | 60 |
+| `influence.rs` | 45 | 3 | 15 | `src/influence.cyr` | 26 |
+| `group.rs` | 47 | 3 | 16 | `src/group.cyr` | 38 |
+| `opinion.rs` | 86 | 4 | 23 | `src/opinion.cyr` | 55 |
+| `inequality.rs` | 56 | 2 | 18 | `src/inequality.cyr` | 46 |
+| `game_theory.rs` | 119 | 8 | 16 | `src/game_theory.cyr` | 70 |
+| `network.rs` | 487 | 17 | 62 | `src/network.cyr` | 488 |
+| `collective.rs` | 249 | 8 | 45 | `src/collective.cyr` | 289 |
+| `coordination.rs` | 334 | 16 | 60 | `src/coordination.cyr` | 707 |
+| `coalition.rs` | 216 | 9 | 32 | `src/coalition.cyr` | 227 |
+| `trust.rs` | 272 | 10 | 39 | `src/trust.cyr` | 4,510 |
+| `contagion.rs` | 348 | 11 | 46 | `src/contagion.cyr` | 717 |
 | **Total** | **2,595** (with `lib.rs`) | **98** | **411** (+ 14 integration, 1 doc) | | |
+
+Every one of 1.1.0's 197 public items has its Cyrius names ([`api-map.md`](../guides/api-map.md), checked by
+`scripts/surface_parity.py`), and ADR-005 lists every deliberate difference.
 
 ## Tests and benchmarks
 
-- Rust 1.1.0 (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the record
-  in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
-- Cyrius: `tests/error.tcyr` (53 asserts), `tests/math.tcyr` (61), `tests/json.tcyr` (99), `tests/pool.tcyr` (62),
-  `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25), `tests/population.tcyr` (60), `tests/influence.tcyr` (26),
-  `tests/group.tcyr` (38), `tests/opinion.tcyr` (55), `tests/inequality.tcyr` (46), `tests/game_theory.tcyr` (70) and
-  `tests/network.tcyr` (488), `tests/collective.tcyr` (289), `tests/coordination.tcyr` (707), `tests/coalition.tcyr`
-  (227), `tests/trust.tcyr` (4,510), `tests/contagion.tcyr` (717), carrying all 425 Rust unit and integration tests, and `tests/sangha.tcyr` (2),
-  `src/lib.rs`'s doc test through `dist/sangha.cyr` (`docs/development/rust-test-ledger.md`); the
-  scaffold's smoke test; the JSON readers' fuzz harness (`tests/sangha.fcyr`: the Opinion reader from M2b part 1,
-  game_theory's three from part 2, the network's from M3a, collective's three from M4a, coordination's five from
-  M4b, coalition's four from M5a, trust's three from M5b part 1, contagion's three from M6 part 1);
-  all 39 Rust twins (1.3–15× Rust; M2's review at load 1.4–2.7: `find_nash_equilibria` 1.3×,
-  `deffuant_interaction` 2.7×, Lorenz 3.3×, `social_loafing` 9.1× with its correctly rounded ln; the network's eight 2.5–4.3× at load 3.0–3.6,
-  M3's review: `watts_strogatz_1000_10` 2.5×, `shortest_path_100` 2.8×, `betweenness_centrality_50` 3.5×,
-  `clustering_coefficient` 4.3×; M4's eleven at its review, load 3.6–4.1: `borda_count_50v_5c` 3.9×, `condorcet_50v_10c`
-  4.6×, `wisdom_median_1001` 4.9×, `wisdom_trimmed_mean_1001` 7.9×, `jury_theorem_101` 3.3× with its log-factorial
-  table; `public_goods_100` 4.5×, `auction_100` 2.9×, `tragedy_100` 2.0×,
-  `folk_theorem` 2.2×, `repeated_discount` 15× and `repeated_discount_near_one` 9.7× with their correctly rounded
-  `powi`, `ln_1p` and `exp_m1`; M5a part 1 at load 4: M5's six at its review, load 4.2–4.5: `shapley_value_10p` 3.0×, `is_core_stable_10p` 6.7× with its paired masks,
-  `reputation_aggregate_100` 4.9×, `trust_decay` 8.2× with its correctly rounded `exp`, `propagation_100_chain` 3.5×,
-  `propagation_signed_50` 4.8×; M6 part 1 at load 3.5: `hatfield_100` 8.8×, `sis_step` 5.0×,
-  `mood_propagation_100` 8.4×; M6 part 2 at load 4: `contagion_threshold_ws_200` 6.8×) and
-  28 Cyrius-only benchmarks (the 20-player Shapley value from M5a part 1, (the IPD from M2b part 2; a network built, written and read as JSON, and
-  its distribution from M3a) (`tests/sangha.bcyr`: the `Lcg` draws, `mean`, `clamp01`, the five
-  correctly rounded shims and the stdlib's `f64_exp` and `f64_ln`, an f64 and an error document written and read as
-  JSON, a pool claim, the sort and select, the adjacency's builds);
-  probes 1–11 on three targets (`scripts/probes/run.sh`); `bash scripts/gates.sh` runs everything.
-- Golden corpus: 61,377 rows in 18 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json` 11,301,
-  `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844, `game_theory`
-  2,477, `network` 3,892, `collective` 1,704, `coordination` 1,536, `coalition` 1,632, `trust` 1,467, `contagion` 840). The
-  parity harness (`tests/parity.tcyr`) replays them: 61,352 ok, 0 failed, 0 pending, 25 accepted (ADR-005 row 5: a usize of 2⁶³ or more in a document; row 14: an
-  ignored member's depth, counted by the harness itself from 2.0.1, a repeated key or a lone surrogate), class C at 0 ulp, the same on x86_64 ELF, `--bounds`,
-  aarch64 and PE.
-- The accuracy report (`docs/development/accuracy-report.md`, `scripts/oracle/exact.py`): 172,013 float outputs of
-  117 functions against their exact answers; 145,591 correctly rounded (every `game_theory` and `network` output among
-  them). The rest are 1.1.0's algorithms: `sum` and `mean`; the
-  population models' cancellation (up to 168 ulp in `sir_step`, 97 in `logistic_growth`, about 33 over a 500-frame
-  trajectory); `bass_diffusion` at counts past 2⁵³, where `as f64` makes adopters and population the same double and
-  the rate collapses to 0; the decimal weights 0.4 and 0.3 (1.2 ulp); Deffuant's threshold test on a rounded
-  difference (15 rows decide against the exact answer); the echo chamber's rounded mean (an index doubled for two
-  opinions an ulp apart); Gini's and Lorenz's sums (up to 18 ulp); `mean`'s overflow fallback (+∞ for three
-  `f64::MAX`); the jury theorem's log-space sum (924 ulp at 101 jurors, 5.9·10⁵ at 5,000); the public goods payoffs
-  (2.9 ulp); the commons' cancelling margin (110 ulp); the Shapley value's cancellation (247 ulp); `trust_decay`'s
-  rounded exponent (49.8 ulp); `betrayal_impact`'s cancellation (6.1 ulp); `reputation_aggregate`'s 0 for a NaN level;
-  `trust_propagation`'s two roundings a relation (1.6 ulp); the Hatfield step's subnormal weights (its expressed mean
-  1.0 for 0.8); the endemic, mood and SIS steps' cancellations (6.7, 17, 5.6 ulp); the threshold's stop on a 10⁻¹⁰
-  change between steps (up to 3·10⁻⁷ relative on a directed network) (not a gate).
-- The correctly rounded primitives: `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
-  against MPFR on 6,746,689 arguments per target (full run; `--quick`, about 690,000, in the gates), and
+- **Rust 1.1.0** (the record, never run again): 411 unit + 14 integration + 1 doc test; 39 criterion benchmarks, the
+  record in `rust-old/bench-history.csv` and its column in `docs/benchmarks-rust-v-cyrius.md`.
+- **Cyrius tests:** 20 files, warning-free. The module files above (the Checks column), `tests/json.tcyr` (99),
+  `tests/pool.tcyr` (62), `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25) and `tests/sangha.tcyr` (2:
+  `src/lib.rs`'s doc test through the bundle) hold 7,695 checks; `tests/parity.tcyr` replays the golden corpus. All 426
+  of 1.1.0's tests are ported (`docs/development/rust-test-ledger.md`). Coverage: 191 of 191 public functions.
+- **Fuzzing:** `tests/sangha.fcyr` mutates documents for 24 of the 26 public JSON readers, under `--poison --bounds`
+  in the gates. Not yet in it: `sng_sir_state_from_json` and `sng_tuckman_stage_from_json` (M2a, ported before the
+  harness reached the models).
+- **Benchmarks:** 67 in `tests/sangha.bcyr`: the 39 Rust twins, at 1.3–16× Rust's time (the 2.0.1 column of
+  [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md)), and 28 Cyrius-only (the `Lcg`, `mean`, `clamp01`,
+  the correctly rounded shims beside the stdlib's `f64_exp` and `f64_ln`, JSON writes and reads, a pool claim, the sort
+  and select, the adjacency's builds, the IPD, a lattice build, a network's JSON and distribution, the 20-player Shapley
+  value).
+- **Probes** 1–11 on x86_64 ELF, aarch64 (qemu) and PE (wine): `scripts/probes/run.sh`.
+- **Golden corpus:** 61,377 rows in 18 modules (`constants` 18, `error` 1,611, `lcg` 262, `math` 24,640, `json`
+  11,301, `sort` 764, `population` 2,597, `influence` 2,323, `group` 1,200, `opinion` 2,269, `inequality` 844,
+  `game_theory` 2,477, `network` 3,892, `collective` 1,704, `coordination` 1,536, `coalition` 1,632, `trust` 1,467,
+  `contagion` 840). The parity harness replays them: 61,352 ok, 0 failed, 0 pending, 25 accepted, the same on x86_64
+  ELF, `--bounds`, aarch64 and PE. The accepted rows are ADR-005 row 5 (a usize of 2⁶³ or more in a document) and
+  row 14 (an ignored member's depth, counted by the harness itself; a repeated key; a lone surrogate). Class C is
+  gated at 0 ulp.
+- **The accuracy report** ([`accuracy-report.md`](accuracy-report.md), `scripts/oracle/exact.py`, not a gate): 117
+  functions, 172,013 float outputs against their exact answers, 145,591 correctly rounded. The rest are 1.1.0's own
+  arithmetic, which the port reproduces; each finding and its candidate fix is in the roadmap's 2.1.
+- **The correctly rounded primitives:** `scripts/oracle/cr_verify.py` checks `exp`, `expm1`, `ln`, `log1p` and `pow`
+  against MPFR on 6,746,689 arguments per target (the full run; `--quick`, about 690,000, in the gates), and
   `scripts/oracle/crmath_tables.py` their 32 tables.
+- **The gates:** `bash scripts/gates.sh` runs everything above; at the 2.0.1 release every step exited 0 in 465 s,
+  with no SKIP.
 
 ## Consumers
 
 | Consumer | Language | Uses | Notes |
 |---|---|---|---|
-| bhava | Rust (2.0.0 on crates.io) | `sangha = "^1"`, optional `sociology` feature, `default-features = false`; 20 calls in `src/sociology.rs` | the only crates.io reverse dependency (2026-12-02); keeps 1.1.0 until it ports |
+| bhava | Rust (bhava 2.0.0 on crates.io) | `sangha = "^1"`, optional `sociology` feature, `default-features = false`; 20 calls in `src/sociology.rs` | the only crates.io reverse dependency (2026-12-02); keeps 1.1.0 until it moves to 2.0 (the roadmap's 2.0.x; the migration guide maps its calls) |
 | kiran / joshua | — | NPC social behaviour | no local repo; not a crates.io dependent |
 | agnosai | Cyrius | — | does not use sangha |
 | bodh | Rust | — | does not use sangha |
 
 ## Upstream
 
-Drafts go in `docs/development/issues/` (from M0 step 10); the ledger is the port plan's §8, checked against the
-`UPSTREAM(Ln)` notes in `src/` by `scripts/upstream_ledger.py --check` (from M1 part 2a). 12 rows open; 13 notes: L12's
-in `src/pool.cyr` (M2b part 1, moved from `src/inequality.cyr` at M4a); L6's in `src/math.cyr` (M3); L3's in `src/sort.cyr` and L4's in `src/adjacency.cyr` (M1 part 4); L2's in
-`src/math.cyr`; L1's in `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b); L10's, L7's, L11's and L4's in
-`src/json.cyr` (M1 parts 3a, 3b); L5's and L4's in `src/pool.cyr` (M1 part 3b). M3a drafted an addendum to bayan's
-open parse-speed issue (number-dense documents at 175–285 ns a value), with no stand-in in `src/`: the network reader
-only sizes its arena to parse once.
+The ledger is the port plan's §8, with the drafts in `docs/development/issues/` for the maintainer to file.
+`scripts/upstream_ledger.py --check` matches it to the `UPSTREAM(Ln)` notes in `src/`: 12 rows open, 13 notes.
+
+| Row | Stand-in (where its note is) |
+|---|---|
+| L1 | `crmath.cyr`, `crmath_data.cyr`: the correctly rounded primitives (ganita) |
+| L2 | `math.cyr`: `_sng_min` / `_sng_max` / `_sng_clamp`, Rust's NaN and ±0 semantics |
+| L3 | `sort.cyr`: the slice sort and select |
+| L4 | `adjacency.cyr`, `pool.cyr`, `json.cyr`: non-aborting vectors, the counted freelist, the document-size guard |
+| L5 | `pool.cyr`: checked arithmetic that reports overflow |
+| L6 | `math.cyr`: u128 → f64 |
+| L7 | `json.cyr`: the pre-pass for bayan's −0, large integers and raw control bytes |
+| L8 | CLAUDE.md's rule for the field-store miscompile (no note in `src/`) |
+| L9 | `cyrius port` clobbering docs (one-time; no note) |
+| L10 | `json.cyr`: `_sng_json_w_reserve`, the non-aborting builder |
+| L11 | `json.cyr`: `_sng_json_big_exp`, long exponents |
+| L12 | `pool.cyr`: `_sng_copy_words`, a word-at-a-time copy |
+
+M3a also drafted an addendum to bayan's open parse-speed issue (number-dense documents at 175–285 ns a value), with
+no stand-in in `src/`.
+
+## Open items
+
+- `rust-old/` stays until the maintainer deletes it (CLAUDE.md), after the architecture overview and the bench
+  baseline are carried over (the roadmap's 2.0.x).
+- The fuzz harness lacks the `SirState` and `TuckmanStage` readers (above).
