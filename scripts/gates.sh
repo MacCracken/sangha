@@ -92,6 +92,8 @@ if [ -f docs/examples/basic.cyr ]; then
 else
     skip "docs/examples/basic.cyr (M7)"
 fi
+# The documentation's code: every ```cyrius block in README.md and docs/guides/ builds warning-free and runs (M7).
+PAT='doc snippets|FAIL' run python3 -I -B scripts/doc_snippets.py .
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
 for t in '' --bounds --win --aarch64; do

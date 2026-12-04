@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Surface parity (port plan §6, every milestone's gate): every public item of sangha 1.1.0 has its Cyrius name.
 
-    python3 -I -B scripts/surface_parity.py .
+    python3 -I -B scripts/surface_parity.py .            # check, docs/guides/api-map.md among it
+    python3 -I -B scripts/surface_parity.py . --write    # write docs/guides/api-map.md
 
 rasayan 2.0.1's scripts/surface_parity.py (ushma's originally) with sangha's rules (ADR-004 P6, ADR-005). For each Rust
 module whose milestone has come (PORTED), it lists rust-old/src/<module>.rs's public items before `#[cfg(test)]` and
@@ -20,12 +21,19 @@ STDLIB names the items the Cyrius stdlib provides (the value-form `Result`). WAI
 land in a later part of its milestone, with that part. Every file under rust-old/src is PORTED, SCHEDULED or WIRING
 (src/lib.rs: module declarations, which the [lib] module list replaces). Exits 1 on a missing name, an unaccounted
 file, or a MAPPED, STDLIB or WAITING entry that names no Rust item.
+
+It also renders docs/guides/api-map.md (M7): every public item of 1.1.0 beside the Cyrius names that carry it, module
+by module, the table the migration guide points to. Without `--write`, a map that differs from what it renders is
+STALE.
 """
 import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
+write = "--write" in sys.argv[2:]
+MAP = root / "docs/guides/api-map.md"
+map_rows = {}
 
 PORTED = ["error", "math", "population", "influence", "group", "opinion", "inequality", "game_theory",
           "network", "collective", "coordination", "coalition", "trust", "contagion"]
@@ -194,6 +202,7 @@ for module in PORTED:
         if key in STDLIB:
             seen.add(key)
             found += 1
+            map_rows.setdefault(module, []).append((label, [STDLIB[key]]))
             continue
         if key in WAITING:
             seen.add(key)
@@ -209,6 +218,7 @@ for module in PORTED:
             print(f"MISSING  {key}: no rule gives its Cyrius name and MAPPED has no entry")
             continue
         absent = [n for n in names if not (member_defined(n) if kind in ("variant", "member") else defined(n))]
+        map_rows.setdefault(module, []).append((label, names))
         if absent:
             problems += 1
             print(f"MISSING  {key}: {', '.join(absent)}")
@@ -220,5 +230,40 @@ for key in list(MAPPED) + list(STDLIB) + list(WAITING):
     if key not in seen:
         problems += 1
         print(f"STALE    {key} names no public Rust item of a PORTED module")
+
+def cyrius_name(spec):
+    """`fn sng_x` -> `sng_x(…)`, `struct SngT` -> `SngT`, `SngErr SNG_ERR_X` -> `SNG_ERR_X`; prose stays prose."""
+    kind, _, name = spec.partition(" ")
+    if kind == "fn":
+        return f"`{name}(…)`"
+    if kind in ("const", "struct", "enum") or re.fullmatch(r"Sng\w+ SNG_\w+", spec):
+        return f"`{name}`"
+    return spec
+
+
+lines = ["# sangha 1.1.0 → 2.0.0: the API map", "",
+         "> **Generated** by `python3 -I -B scripts/surface_parity.py . --write`; the gates check it is current. Every",
+         "> public item of the Rust crate 1.1.0 (`rust-old/src/`) beside the Cyrius names that carry it, module by",
+         "> module. The [migration guide](migration-2.0.md) explains the rules;",
+         "> [ADR-005](../adr/005-port-api-divergences.md) lists every deliberate difference.", ""]
+total = 0
+for module in PORTED:
+    rows = map_rows.get(module, [])
+    if not rows:
+        continue                                 # math.rs: crate-private helpers only
+    total += len(rows)
+    lines += [f"## `{module}`", "", "| Rust 1.1.0 | Cyrius 2.0.0 |", "|---|---|"]
+    for label, names in rows:
+        lines.append(f"| `{label}` | " + ", ".join(cyrius_name(n) for n in names) + " |")
+    lines.append("")
+lines.append(f"{total} items in {sum(1 for m in PORTED if map_rows.get(m))} modules (math.rs's helpers are "
+             "crate-private).")
+text = "\n".join(lines) + "\n"
+if write:
+    MAP.parent.mkdir(parents=True, exist_ok=True)
+    MAP.write_text(text)
+elif not MAP.exists() or MAP.read_text() != text:
+    problems += 1
+    print(f"STALE    {MAP.relative_to(root)} (regenerate: python3 -I -B scripts/surface_parity.py . --write)")
 print(f"surface parity: {len(PORTED)} modules ported, {len(SCHEDULED)} scheduled; {problems} problem(s)")
 sys.exit(1 if problems else 0)

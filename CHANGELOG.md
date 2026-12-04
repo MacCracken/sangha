@@ -530,6 +530,18 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     f64 with its ".0".
   - gen.py writes `docs/examples/basic.expected` from the same calls on its models, each modelled line pinned to
     `basic.rs`'s text. The gates build and run the example and compare its output byte for byte.
+- M7 part 2, the user documentation.
+  - `docs/guides/migration-2.0.md` maps the Rust API onto the Cyrius one. It covers:
+    - getting the library, names, results and errors, `Option`s, vectors, owned records and slices, counts and
+      indices;
+    - what changed on purpose;
+    - bhava's sociology calls, item by item, with its Hatfield wrapper in Cyrius.
+  - `docs/guides/api-map.md` lists all 197 public items of 1.1.0 beside their Cyrius names. `scripts/surface_parity.py`
+    writes it (`--write`) and its check, in the gates, fails when the map is stale.
+  - `README.md` and `docs/guides/getting-started.md` are rewritten for 2.0.0: the modules, the consumers, a quick start,
+    the API's shapes, accuracy and speed.
+  - `scripts/doc_snippets.py` builds and runs every Cyrius block in the README and the guides, which must be whole
+    programs, warning-free, exiting 0. It is a gate.
 
 ### Changed
 

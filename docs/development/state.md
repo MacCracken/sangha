@@ -73,7 +73,8 @@ all"); ADR-004 records them.
 | **M6 — Contagion** | ✅ **done 2026-12-03**: contagion.rs whole, its 46 tests and its integration test; 840 golden rows; four twins, 5.0–8.8× Rust. Every module, public function and Rust test is ported |
 | M6's milestone-end review | ✅ an independent read of contagion.cyr against 1.1.0 found no behaviour difference and one hazard: a step's buffer laid over the adjacency's table overwrote a list record and the next row read a wild pointer. The steps now refuse it (one range test; the lists' entries left untested, the walk costing +8–12 %: ADR-008 amended), with tests; three doc comments corrected. The four twins together at load 3.8, within 2 % of their parts' readings |
 | M7 part 1 — the doc test and the example | ✅ `tests/sangha.tcyr`: `src/lib.rs`'s doc test, through `dist/sangha.cyr` (the ledger counts doc tests: 426 of 426). `docs/examples/basic.cyr`: `examples/basic.rs` in Cyrius through the bundle, Rust's `{:.p}` exact and `{:?}` with its ".0"; `docs/examples/basic.expected` written by gen.py from its models (each modelled line pinned to `basic.rs`), the gates comparing it byte for byte |
-| M7 parts 2–3 | ⏳ next: part 2, the migration guide for bhava, README and getting-started; part 3, `VERSION` 2.0.0, the CHANGELOG's 2.0.0 section and the release gates |
+| M7 part 2 — the user documentation | ✅ `docs/guides/migration-2.0.md` (the rules row by row after ADR-005, what changed on purpose, bhava's calls item by item with its Hatfield wrapper), `docs/guides/api-map.md` (all 197 public items of 1.1.0 beside their Cyrius names, written and gated by `scripts/surface_parity.py`), `README.md` and `docs/guides/getting-started.md` for 2.0.0; `scripts/doc_snippets.py` builds and runs every Cyrius block in them (a gate) |
+| M7 part 3 | ⏳ next: `VERSION` 2.0.0, the CHANGELOG's 2.0.0 section, SECURITY.md's supported versions, the release gates |
 
 ## Source
 

@@ -2595,3 +2595,49 @@ example's test for a point misread the stdlib's `memchr`. A plain scan fixed it.
 - coverage is 191 of 191 public functions;
 - surface parity, the ledgers (426 of 426 Rust tests), the audit, the fuzz harness under `--poison --bounds` and the
   probes pass.
+
+## 38. M7 part 2: the user documentation (2026-12-03)
+
+**The migration guide** (`docs/guides/migration-2.0.md`) follows rasayan's. It covers:
+- **Getting the library:** the `[deps.sangha]` stanza pinned by tag, and one bundle with no feature split.
+- **The names** (P6).
+- **Results and errors:** the value-form `Result`, the trailing `err` record and `sng_error_message`, the three new
+  codes, each family's `Option` form.
+- **Vectors, owned records and slices:** caller buffers, the records with `_new`, `_drop`, `_clone` and `_eq`, the
+  `SngAdjacency`, no aliasing.
+- **Counts and indices** as usizes' bits.
+- **What changed on purpose:** out of memory as a code, correctly rounded primitives, the definite orders, strategies,
+  JSON, no `Debug`.
+
+It ends with bhava's sociology calls (twenty call sites in `src/sociology.rs`), item by item, and its Hatfield wrapper
+in Cyrius. ADR-005 stays the authority row by row; the guide points to it.
+
+**The API map** (`docs/guides/api-map.md`) lists all 197 public items of 1.1.0 beside the Cyrius names that carry
+them, module by module. math.rs has none: its helpers are crate-private. `scripts/surface_parity.py` renders it from
+the same rules and MAPPED table its check uses. `--write` writes it, and the gates' check reports a stale map, so the
+map can't drift from the code.
+
+**README and getting-started** are rewritten for 2.0.0:
+- **Modules:** what each one models.
+- **Consumers:** bhava today, on the Rust crate; the planned ones.
+- **A quick start:** the Shapley values of the majority game.
+- **The API's shapes:** a number, a yes or no, a record, a list, a failure's reason, with a network built, measured,
+  searched and written as JSON.
+- **Accuracy and speed,** with links to the accuracy report, the roadmap and the benchmark record.
+
+Three claims in the first README draft were cut or corrected before it went in:
+- "every function is reentrant", which no threaded test supports (ADR-008);
+- agnosai and bodh as current users (state.md records they don't use sangha);
+- "pow and exp make the widest gaps", now the two `pow` rows by name.
+
+**The documentation's code is a gate.** `scripts/doc_snippets.py` writes every Cyrius block in `README.md` and
+`docs/guides/*.md` to `build/snippets/` and builds it from the root against `dist/sangha.cyr`, as a consumer would. It
+runs each one, which must be warning-free and exit 0. Six blocks, all whole programs: the quick start, the first
+program and the network walk, and the guide's three.
+
+**Gates:** all steps exit 0 in 412 s, at load 4–5, on the first run:
+- the example matches `basic.expected`;
+- the six doc snippets build and run;
+- the twenty test files pass on four targets, with one parity summary line on all four (61,346 ok, 25 accepted);
+- coverage is 191 of 191 public functions;
+- surface parity (the API map current), the ledgers (426 of 426), the audit, the fuzz harness and the probes pass.

@@ -4,78 +4,113 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
-> 🟡 **Porting to Cyrius.** This repository is mid-port: the Cyrius library (2.0.0) is being built in `src/` against
-> the frozen Rust **1.1.0** crate in [`rust-old/`](rust-old/), which stays on [crates.io](https://crates.io/crates/sangha)
-> for Rust consumers. Progress: [state](docs/development/state.md) · [port plan](docs/development/sangha-port-plan.md).
+> **Cyrius 2.0.0.** The Cyrius library in `src/` is the port of the Rust crate **1.1.0**. 1.1.0 is frozen in
+> [`rust-old/`](rust-old/) as the port's functional spec and stays on [crates.io](https://crates.io/crates/sangha) for
+> Rust consumers.
+>
+> Every Rust module, public item, test, benchmark and the example has a Cyrius counterpart. The
+> [migration guide](docs/guides/migration-2.0.md) explains the API and the [API map](docs/guides/api-map.md) lists
+> it item by item. The [state](docs/development/state.md) and the [port plan](docs/development/sangha-port-plan.md)
+> record how it was verified.
 
-## Key Capabilities
+## Modules
 
-- **Social Networks**: Watts-Strogatz small-world, Barabasi-Albert scale-free, BFS shortest path, average path length, betweenness centrality, clustering coefficient, degree distribution, density
-- **Game Theory**: Nash equilibria, prisoner's dilemma, iterated games, tit-for-tat
-- **Coordination**: N-player public goods, sealed-bid auctions (first/second price), tragedy of the commons, repeated game discounting, folk theorem
-- **Coalition Game Theory**: Shapley value, core stability, coalition value, faction merge/split
-- **Collective Decision-Making**: Plurality vote, Borda count, Condorcet winner, majority rule, wisdom of crowds, Condorcet jury theorem
-- **Trust & Reputation**: Directed trust networks, trust propagation, reputation aggregation, exponential decay, betrayal impact
-- **Emotional Contagion**: Hatfield model with feedback, SIS dynamics, mood propagation, epidemic threshold
-- **Opinion Dynamics**: Deffuant bounded confidence, echo chamber detection, consensus
-- **Group Dynamics**: Tuckman stages, social loafing (Ringelmann), groupthink risk, collective intelligence
-- **Population Models**: Logistic growth, SIR epidemiological model, herd immunity
-- **Social Influence**: Conformity (Asch), social proof, Bass diffusion
-- **Inequality**: Gini coefficient, Lorenz curve
+| Module | What it models |
+|--------|----------------|
+| `network` | Social networks: Watts-Strogatz small worlds and Barabási-Albert scale-free networks (seeded, the same graphs for every seed as 1.1.0), clustering, shortest paths, mean path length, betweenness centrality, degree distribution, density, Dunbar's layers |
+| `game_theory` | 2×2 games: Nash equilibria, the prisoner's dilemma, the iterated game with tit-for-tat and its rivals |
+| `coordination` | N-player public goods, sealed-bid auctions (first and second price), the tragedy of the commons, repeated-game discounting, the folk theorem |
+| `coalition` | Coalition games: the Shapley value, core stability, coalition values, coalition structures with merge and split |
+| `collective` | Collective choice: plurality, Borda, Condorcet, majority rule, the wisdom of crowds, the Condorcet jury theorem |
+| `trust` | Directed trust networks: signed trust propagation, reputation, decay, betrayal |
+| `contagion` | Emotional contagion (Hatfield, with feedback), SIS dynamics, mood propagation, convergence, the epidemic threshold |
+| `opinion` | Deffuant bounded confidence, echo chambers, consensus |
+| `group` | Tuckman's stages, social loafing (Ringelmann), groupthink risk, collective intelligence |
+| `population` | Logistic growth, the SIR model, R₀, herd immunity |
+| `influence` | Conformity (Asch), social proof, Bass diffusion |
+| `inequality` | The Gini coefficient, the Lorenz curve |
+
+Every value type has serde_json's JSON both ways, and the types that validate check what they read.
+
+## Consumers
+
+[bhava](https://github.com/MacCracken/bhava) uses sangha today for the social context of emotion, through the Rust
+crate 1.1.0. The [migration guide](docs/guides/migration-2.0.md) maps its calls one by one. sangha is also meant for
+kiran and joshua (NPC social behaviour, faction dynamics), agnosai (multi-agent coordination) and bodh (group
+decision-making).
 
 ## Quick Start
 
-The Rust 1.1.0 API (crates.io). The Cyrius API arrives with the port (`sng_*` names, ADR-005); its guide
-lands at M7.
+```cyrius
+include "dist/sangha.cyr"
 
-```rust
-use sangha::{population, inequality, game_theory, coalition, collective, trust};
+fn main(): i64 {
+    alloc_init();
+    # Herd immunity threshold for R0 = 3: about 66.7 %.
+    var th, vh = sng_herd_immunity_threshold(3.0);
+    # The Condorcet jury theorem: 101 jurors, each right 60 % of the time.
+    var tj, vj = sng_jury_theorem(0.6, 101);
+    # The Shapley values of the 3-player majority game: 1/3 each.
+    var values[64];
+    var zero: f64 = 0.0;
+    var one: f64 = 1.0;
+    var mask = 0;
+    while (mask < 8) {
+        var v: f64 = zero;
+        if (mask == 3 || mask >= 5) { v = one; }
+        store64(&values + mask * 8, load64(&v));
+        mask = mask + 1;
+    }
+    var game: SngCoalitionGame;
+    var sv: SngShapleyValues;
+    if (sng_coalition_game_new(&game, 3, &values, 8) != SNG_ERR_NONE) { return 1; }
+    if (sng_shapley_value(&game, &sv) != SNG_ERR_NONE) { return 1; }
+    var phi: f64 = load64(sv.values);
+    fmt_float(load64(&phi), 4);              # 0.3333
+    print("\n", 1);
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&game);
+    return 0;
+}
 
-// Herd immunity threshold for R0 = 3
-let h = population::herd_immunity_threshold(3.0).unwrap();
-assert!((h - 2.0 / 3.0).abs() < 1e-10); // ~66.7%
-
-// Gini coefficient
-let g = inequality::gini_coefficient(&[100.0, 100.0, 100.0]).unwrap();
-assert!(g.abs() < 1e-10); // perfect equality
-
-// Nash equilibrium of prisoner's dilemma
-let eq = game_theory::find_nash_equilibria(&game_theory::prisoners_dilemma());
-assert_eq!(eq[0].player1, game_theory::Strategy::Defect);
-
-// Shapley value of a 3-player majority game
-let mut values = vec![0.0; 8];
-values[0b011] = 1.0; values[0b101] = 1.0;
-values[0b110] = 1.0; values[0b111] = 1.0;
-let game = coalition::CoalitionGame::new(3, values).unwrap();
-let sv = coalition::shapley_value(&game).unwrap();
-assert!((sv.values[0] - 1.0 / 3.0).abs() < 1e-10);
-
-// Condorcet jury theorem: 101 jurors with 60% individual accuracy
-let prob = collective::jury_theorem(0.6, 101).unwrap();
-assert!(prob > 0.97);
+var r = main();
+sys_exit_group(r);
 ```
 
-## Feature Flags (Rust 1.1.0)
+[`docs/examples/basic.cyr`](docs/examples/basic.cyr) is the Rust crate's `examples/basic.rs`, every section of it,
+with its output in `basic.expected`. [Getting started](docs/guides/getting-started.md) shows how to depend on sangha
+and use each kind of function. For Rust 1.1.0, use `sangha = "1"` in `Cargo.toml` (see
+[`rust-old/README.md`](rust-old/README.md)).
 
-The Cyrius port has one `[lib]` bundle and no feature split.
+## Accuracy and speed
 
-| Feature | Default | Description |
-|---------|---------|-------------|
-| `std` | Yes | Standard library; platform float intrinsics (fastest) |
-| *(none)* | — | `no_std + alloc` for embedded and WASM; float math via `libm` |
-| `full` | No | All features (currently just `std`) |
-| `logging`, `hisab`, `pramana` | No | Deprecated no-ops, kept so existing builds compile |
+- **Accuracy is the reference** (ADR-004). Every function computes 1.1.0's expression in its operation order, and a
+  golden corpus of 61,371 rows holds each value: the function evaluated in binary64 with correctly rounded
+  primitives (MPFR). Two independent Python models write and check every row. The port reproduces every row bit for
+  bit on x86_64, aarch64 and Windows PE. No Rust runs anywhere.
+- **The same bits everywhere.** Transcendentals are correctly rounded (ADR-006). The seeded generators give 1.1.0's
+  networks for every seed.
+- **Measured against exact answers.** The [accuracy report](docs/development/accuracy-report.md) measures each float
+  output against its function's exact answer, rationals or MPFR at 256 bits. The places where 1.1.0's own arithmetic
+  loses accuracy are on the [roadmap](docs/development/roadmap.md).
+- **Speed** against Rust 1.1.0, for all 39 of its benchmarks, is in
+  [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md): 1.3–15× Rust's time. The widest gaps are
+  the correctly rounded `pow` in the repeated-game discount (15× and 9.7×).
 
-```toml
-# no_std + alloc
-sangha = { version = "1.1", default-features = false }
+## Development
+
+```sh
+cyrius deps                                   # resolve dependencies (vendors lib/)
+cyrius build src/main.cyr build/sangha        # compile
+cyrius test                                   # tests/*.tcyr, the golden parity corpus among them
+cyrius bench                                  # the benchmarks
+cyrius distlib                                # the [lib] bundle, dist/sangha.cyr
+bash scripts/gates.sh                         # every gate, on x86_64 ELF, PE and aarch64
 ```
 
-Runtime dependencies: `serde`, `thiserror`, `libm`.
-
-Minimum supported Rust version: **1.100**.
+The reference side is Python 3 and `libmpfr.so.6` (`scripts/oracle/`). [CONTRIBUTING.md](CONTRIBUTING.md) has the
+cleanliness check, and [CLAUDE.md](CLAUDE.md) the full process.
 
 ## License
 
-GPL-3.0-only
+GPL-3.0-only. See [LICENSE](LICENSE).
