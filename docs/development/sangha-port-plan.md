@@ -664,27 +664,20 @@ Vendored-source `--check`s report SKIP where the sibling checkouts are absent, a
 
 ## 9. After 2.0.0
 
-The roadmap holds the post-port work by release.
-- **2.0.x** changes no API:
-  - retire `rust-old/`, after carrying over the architecture overview and the bench baseline;
-  - bhava's move to 2.0;
-  - the upstream conversions (§8);
-  - performance and docs.
-- **2.1.x:** the 1.1.0 "Known model limitations", each as its own decision:
-  - distrust propagation (Guha, Kumar, Raghavan & Tomkins 2004 one-step distrust);
-  - `jury_theorem` for `p ≤ 0.5`;
-  - herd immunity clamped at 0 for R₀ < 1;
-  - β = 0 / γ = 0 as valid degenerate models;
-  - partition checks for `CoalitionStructure`;
-  - a parallel-edge policy;
-  - Watts-Strogatz's marker array;
-  - Latané's social impact `I ∝ Nᵗ`;
-  - the exact-distance report's findings, including correctly rounded means (P12).
-- **2.2.x onward:** the 1.x roadmap's open items:
-  - `betweenness_centrality_all`, Erdős–Rényi, Louvain communities, SEIR, the voter model, evolutionary games, approval
-    and instant-runoff voting;
-  - directed and temporal networks, Schelling, Axelrod, power-law fitting, motifs;
-  - pramana (now Cyrius) for statistics, in place of the retired Rust `pramana`/`hisab` features.
+The [roadmap](roadmap.md) holds the post-port work, replanned at 2.0.1 (2026-12-03) into three lines.
+- **2.0.x** changes no API and no value: 2.0.1, the P(-1) pass (done); retiring `rust-old/`, after carrying over the
+  architecture overview and the bench baseline; bhava's move to 2.0; the upstream conversions (§8); performance and
+  docs.
+- **2.1** takes the accuracy report's findings and 1.1.0's "Known model limitations", each as its own decision. It
+  needs an ADR first: for the functions it changes, the exact answer replaces 1.1.0's operation order as the reference
+  (ADR-004, P11), and the seeded generators stay bit-identical (P10). The model decisions: distrust propagation
+  (Guha, Kumar, Raghavan & Tomkins 2004), `jury_theorem` for `p ≤ 0.5`, herd immunity clamped at 0 for R₀ < 1,
+  β = 0 / γ = 0 as valid degenerate models, partition checks for `CoalitionStructure`, a parallel-edge policy.
+- **2.2 onward** adds features: 1.x's open items (`betweenness_centrality_all`, Erdős–Rényi, community detection,
+  now Leiden rather than Louvain; SEIR, the voter model, evolutionary games, approval and instant-runoff voting;
+  directed and temporal networks, Schelling, Axelrod, power-law fitting, motifs) and the external research's (more
+  centralities, mixed equilibria, Banzhaf, EigenTrust, Hegselmann–Krause, Theil and Atkinson, Latané's social impact,
+  among others); pramana (now Cyrius) for statistics, in place of the retired Rust `pramana`/`hisab` features.
 
 ---
 
@@ -700,3 +693,4 @@ The roadmap holds the post-port work by release.
 | M5 Coalitions & trust | ✅ **done 2026-12-03. The milestone-end review**: an independent read against 1.1.0 (no parity bug); every clone, merge and split refuses an output that is its own input (ADR-008 amended); the core check's masks in pairs (−23 %); the six twins together, 3.0–8.2× Rust. Next: M6. **M5b part 2**: `sng_trust_propagation`, 1.1.0's layered signed search transcribed, one pool block of 10n words, `touched` once per layer (ADR-005, ADR-008 amended); 336 rows, 256 of them also against a brute-force walk maximum. Next: M5's milestone-end review. **M5b part 1 done 2026-12-03**: `src/trust.cyr`'s `SngTrustRelation` (validated, its validating JSON), `SngTrustNetwork` (the network's layout, directed; `add_trust` in place, `get_trust` a found flag, its validating JSON), `SngReputationScore` (JSON), `trust_decay` (C), `betrayal_impact`, `reputation_aggregate` (ADR-005, ADR-007 amended); the adjacency's JSON shared from `src/adjacency.cyr`. M5b split in two: part 2 `trust_propagation`. **M5a done 2026-12-03. Part 2**: `SngCoalitionStructure` (one block: a (start, length) table, then the members; JSON), `sng_merge_coalitions`, `sng_split_coalition` (ADR-005 amended). Next: M5b. **Part 1**: `src/coalition.cyr`'s `SngCoalitionGame` (owned values, validated, its validating JSON), `SngShapleyValues` (JSON), `SngStabilityStatus`, the Shapley recurrence transcribed, `coalition_value`, the core with pool scratch sums; the analyses check only the shape, as 1.1.0's (ADR-005, ADR-007 amended); error form 12's `{v}`/`{w}`. M5a split in two: part 2 the coalition structure, merge and split | `coalition` 1,632 (A, B; 3 accepted, row 5); `trust` 1,467 (A, B, C; 4 accepted, row 5) | 71 of 71 unit and 2 integration | `shapley_value_10p` 48.1 µs (Rust 15.8 µs), `is_core_stable_10p` 8.77 µs (988 ns) at load 4; 20 players 102 ms; `reputation_aggregate_100` 559 ns (108 ns), `trust_decay` 67 ns (7.77 ns) at load 5; `propagation_100_chain` 3.15 µs (890 ns), `propagation_signed_50` 5.79 µs (1.17 µs) at load 4; at the review, load 4.2–4.5: `shapley_value_10p` 47.3 µs, `is_core_stable_10p` 6.59 µs, `reputation_aggregate_100` 530 ns, `trust_decay` 64 ns, `propagation_100_chain` 3.13 µs, `propagation_signed_50` 5.67 µs | ADR-005, ADR-007, ADR-008 amended |
 | M6 Contagion | ✅ **done 2026-12-03. The milestone-end review**: an independent read against 1.1.0 (no behaviour difference); a step's buffer refused over the adjacency's table (ADR-008 amended); the four twins together, within 2 % of their parts. Next: M7. **Part 2**: `sng_contagion_threshold`, 1.1.0's power iteration with its shifted retry, transcribed; two vectors one pool claim (ADR-005 amended); 97 rows, measured against the Perron root from the characteristic polynomial. Next: M6's milestone-end review. **M6 part 1 done 2026-12-03**: `src/contagion.cyr`'s `SngEmotionalState`, `SngSisState`, `SngHatfieldConfig` (validated, their validating JSON), the Hatfield and mood steps on an `SngAdjacency` into a caller buffer, the SIS step and its endemic equilibrium, emotional convergence (ADR-005, ADR-007 amended). M6 split in two: part 2 the threshold's power iteration | `contagion` 840 (A, B) | 46 of 46 unit and 1 integration | `hatfield_100` 6.9 µs (Rust 788 ns), `sis_step` 46 ns (9.23 ns), `mood_propagation_100` 3.67 µs (439 ns) at load 3.5; `contagion_threshold_ws_200` 659 µs (96.4 µs) at load 4 | ADR-005, ADR-007 amended |
 | M7 Release 2.0.0 | ✅ **done 2026-12-03. Part 3**: `VERSION` 2.0.0, the CHANGELOG's [2.0.0] section (Breaking, with the migration guide), SECURITY.md and CONTRIBUTING.md for the release, the release gates. The port is complete. **Part 2 done 2026-12-03**: `docs/guides/migration-2.0.md` (bhava's calls item by item), `docs/guides/api-map.md` (197 items, generated and gated), README and getting-started for 2.0.0, every code block built and run by `scripts/doc_snippets.py` in the gates. **Part 1 done 2026-12-03**: the doc test in `tests/sangha.tcyr` through `dist/sangha.cyr`; `docs/examples/basic.cyr` with `basic.expected` written by gen.py and compared byte for byte by the gates. Next: part 3 | every module's rows, 61,371 | 426 of 426 (411 unit, 14 integration, 1 doc) | 39 of 39 twins | |
+| 2.0.1 P(-1) pass | ✅ **done 2026-12-03**, after the port: the repairs (part 1), nine performance changes with the same bits (part 2), the roadmap replanned and the release (part 3); [`port-parity.md`](port-parity.md) §40 | 61,377 (six VoteResult rows added, one changed) | 426 of 426 | 39 of 39 twins, 1.3–16× Rust | gates green in 465 s on four targets |

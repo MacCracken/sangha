@@ -1,6 +1,6 @@
 # Contributing to Sangha
 
-Thank you for considering a contribution! sangha 2.0.0 is a Cyrius library, the port of the Rust crate 1.1.0, which
+Thank you for considering a contribution! sangha 2.0.1 is a Cyrius library, the port of the Rust crate 1.1.0, which
 stays frozen in `rust-old/` as its functional spec. Never edit `rust-old/`: the Rust 1.x contribution guide is
 `rust-old/CONTRIBUTING.md`, kept for the record.
 

@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-The 2.0.1 P(-1) pass (CLAUDE.md). Four independent reviews read `src/` against 1.1.0, serde and serde_json: a
+## [2.0.1] - 2026-12-03 — the P(-1) pass
+
+The P(-1) pass after the port (CLAUDE.md). Four independent reviews read `src/` against 1.1.0, serde and serde_json: a
 security review, two reviews of the paths the golden corpus can't reach, and a performance review, with external
 research for the roadmap. Each finding was checked against the code here. No public signature changes. Every golden
 row gives the result it gave in 2.0.0 but one: a VoteResult document without its `winner` field, which 1.1.0 reads
@@ -106,6 +108,14 @@ Declined, measured or estimated:
 - **Documented:** a negative cap with an empty result is `SNG_ERR_BUFFER_TOO_SMALL` for `find_nash_equilibria` and
   `degree_distribution`, and Ok(0) for `shortest_path` (no path) and the contagion steps (no agents) (ADR-005 row 3);
   `trust_propagation`'s time on networks whose values never settle.
+- **The roadmap is replanned** into three 2.x lines ([`docs/development/roadmap.md`](docs/development/roadmap.md),
+  the port plan's §9). 2.0.x is upkeep, with no API or value change. 2.1 takes the accuracy report's findings, each
+  with a candidate fix built on the TwoSum, TwoProduct and `rn3` already in `src/crmath.cyr` and an exact accumulator
+  for the sums, and reopens six of 1.1.0's model choices; it needs an ADR first, since it departs from 1.1.0's
+  operation order. 2.2 onward adds features, from 1.x's roadmap and the external research (Leiden communities, more
+  centralities, mixed equilibria, Banzhaf, EigenTrust, Hegselmann–Krause, Theil and Atkinson, among others). A new
+  section lists the models' documented caveats (the mean-field epidemic threshold is a lower bound, only pure Nash
+  equilibria, the population Gini, and others).
 
 ## [2.0.0] - 2026-12-03 — the Cyrius port
 

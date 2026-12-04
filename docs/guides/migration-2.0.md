@@ -17,7 +17,7 @@ Declare sangha in your `cyrius.cyml`, pinned by tag, and include its bundle:
 ```toml
 [deps.sangha]
 git = "https://github.com/MacCracken/sangha.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/sangha.cyr"]
 ```
 

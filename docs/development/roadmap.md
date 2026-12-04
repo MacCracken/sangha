@@ -1,5 +1,14 @@
 # Roadmap
 
+sangha 2.x is the Cyrius library. The work after the port runs on three lines, each released on its own:
+- **2.0.x, upkeep.** No API change, and the values stay 1.1.0's, bit for bit.
+- **2.1, accuracy and model decisions.** The values move from 1.1.0's arithmetic towards the exact answer, and six
+  of 1.1.0's model choices are reopened, each as its own decision. No signature changes.
+- **2.2 onward, features.** New models and measures, additive only.
+
+Every item lands by the port's method: two independent Python models (`gen.py`, `validate.py`) on MPFR write and
+check the golden rows, the port matches them on three targets, and the benchmark record measures the cost.
+
 ## v2.0.0 — the Cyrius port (complete 2026-12-03)
 
 sangha is ported to Cyrius; Rust 1.1.0 is the last Rust release and the functional spec, frozen in `rust-old/`. The
@@ -8,150 +17,241 @@ record of each milestone is in [`state.md`](state.md) and [`port-parity.md`](por
 scaffold, M1 foundation, M2 scalar models, M3 social networks, M4 collective choice and coordination, M5 coalitions and
 trust, M6 contagion, M7 release 2.0.0, all done.
 
-After 2.0.0: 2.0.x changes no API (retiring `rust-old/`, bhava's move, the upstream conversions); 2.1.x takes the known
-model limitations below, each as its own decision; the v1.2/v1.3 feature lists below carry over as 2.2.x onward.
+## v2.0.1 — the P(-1) pass (2026-12-03)
+
+Four independent reviews of `src/` (security, the two halves of the paths the golden corpus can't reach, and
+performance), with external research for this roadmap. The repairs: the JSON readers bound their own nesting depth,
+two network outputs that could overwrite the network are refused, six record types edited into a malformed slice no
+longer crash, the JSON arena and the bump allocator stay within their limits, and a VoteResult document without its
+`winner` reads as None, as serde reads it. Nine performance changes, each giving the same bits as before. The
+CHANGELOG has the list and the numbers.
+
+## 2.0.x — upkeep
+
+- **Retire `rust-old/`** (the maintainer), after carrying over the architecture overview and the bench baseline.
+- **bhava's move to 2.0.** The [migration guide](../guides/migration-2.0.md) maps its 20 calls.
+- **The upstream conversions.** The port plan's §8 ledger has 12 open rows (L1–L12). Each stand-in converts when its
+  library ships the fix, and its parity rows are re-run.
+- **Performance, the same bits:**
+  - `watts_strogatz` tests a rewiring target with a linear scan of the node's neighbours, so near-complete lattices
+    (k ≈ n) cost O(n²) per rewired edge. A marker array makes the test O(1), and the network is the same for every
+    seed (P10).
+  - The f64 writer: fmtf's exact shortest-digit printer takes about 3 µs a non-integral value. 2.0.1's integral fast
+    path covers whole numbers below 2⁵³. A faster shortest-digit printer (Ryū-class) belongs upstream in fmtf, since
+    `src/fmtf.cyr` is vendored.
+  - A streaming JSON reader. Today a reader builds bayan's whole tree first, in up to about 66 bytes a byte of text
+    (SECURITY.md). The fix is bayan's.
+  - 2.0.1 declined two changes, each for a second copy of a loop: the trimmed mean mapping its keys inside its sum
+    (about −4 %) and betweenness without its per-entry test (about −5 %). Take them only if a later change makes
+    them free.
+
+## 2.1 — accuracy
+
+The accuracy report ([`accuracy-report.md`](accuracy-report.md), `scripts/oracle/exact.py`) measures every float
+output of 117 functions against its exact answer: 145,591 of 172,013 are correctly rounded. The rest are 1.1.0's own
+arithmetic, which the port reproduces on purpose (P11). 2.1 changes that arithmetic, function by function.
+
+**First, an ADR.** ADR-004 makes each golden value its function in 1.1.0's operation order. 2.1 needs a successor
+that makes the exact answer the reference for the functions it changes: the golden row becomes the exact value,
+rounded, and the function's tolerance class tightens to match. P11 then binds the functions left as they are, and the
+seeded generators stay bit-identical (P10). The 2.0.x line keeps 1.1.0's bits for any consumer that needs them. Each
+change is its own decision, with an ADR-005 row and a CHANGELOG entry giving its error before and after.
+
+**The building blocks are in the code.** Cyrius has no fma. The vendored `src/crmath.cyr` has Knuth's TwoSum
+(`_sng_km_two_sum`), Dekker's TwoProduct with Veltkamp's split (`_sng_km_two_prod`, for |a|, |b| < 2⁹⁹⁶ with no
+underflow), the correctly rounded sum of three doubles by rounding to odd (`_sng_km_rn3`; Boldo & Melquiond, IEEE TC
+57(4), 2008), and an `exp` core that takes a double-double argument (`_sng_km_exp_core`, |xh| < 1180, |xl| ≤ 2⁻⁴²).
+
+### 2.1.0 — exact sums
+
+One kernel serves most of the findings: an exact accumulator, then the mean as the correctly rounded S/n from the
+exact sum. Neal's small superaccumulator (arXiv:1505.05571, 2015) is exact and order-independent. Shewchuk's
+expansions (DCG 18, 1997) are the method behind Python's `math.fsum`. The quotient: q = RN(S/n), the remainder
+S − q·n exactly by TwoProduct, then q corrected. Neumaier's compensated sum is a cheap fallback, but not correctly
+rounded. The measured findings it fixes:
+- **`math::mean` and every 1.1.0 sum** (`iter::sum` from −0.0, left to right) lose accuracy under cancellation: 65 of
+  131 such outputs are off by more than 0.5 ulp, up to 6·10¹⁵ ulp for `mean(1e16, 1, −1e16)` = 0 (exactly 1/3). The
+  exact accumulator's range is wider than a double's, so the sum can't overflow either.
+- **`mean`'s overflow fallback**, Σ (x / n), overflows itself where x / n rounds up: `wisdom_of_crowds` gives +∞ for
+  the mean of [MAX, MAX, MAX] and of twenty MAXes (exactly MAX), where 1.1.0's doc says a mean of finite estimates
+  can't overflow. [1, 10¹⁶, −10¹⁶] × 4 gives 0 for 1/3. A power-of-two pre-scale is an exact stopgap.
+- **`inequality::gini_coefficient`** computes 2·Σ i·y / (n·Σy) − (n + 1)/n, which cancels for near-equal incomes (its
+  `max(0)` hides the sign), and divides every income by the largest, a rounding each. Up to 18 ulp over 1,000–2,000
+  incomes. Candidate: G = Σ (2i − n − 1)·y₍ᵢ₎ / (n·Σy), whose integer weights make each product exact in the
+  accumulator, then one division; scale by the largest income's power of two, which is exact (Damgaard & Weiner,
+  Ecology 81, 2000).
+- **`inequality::lorenz_curve`**, up to 18 ulp in its running sums. The incomes are non-negative, so the sums are
+  well conditioned: Neumaier prefix sums and the power-of-two scale give about 1.5 ulp (Higham, *Accuracy and
+  Stability*, §4.3).
+- **`opinion::echo_chamber_index`** divides the variance's sum by a rounded mean. For two opinions one ulp apart the
+  mean rounds onto one of them and the index doubles (6.2·10⁻³³ against 3.1·10⁻³³); over 1,000 opinions at the poles
+  it loses 131 ulp. Candidate: the corrected two-pass variance Σd² − (Σd)²/n on the exact mean, the squares by a
+  compensated dot product (Chan, Golub & LeVeque, Am. Stat. 37(3), 1983; Ogita, Rump & Oishi, SIAM J. Sci. Comput.
+  26(6), 2005). Two values an ulp apart then give Δ²/4 exactly.
+- **`network::average_clustering_coefficient`** sums rounded coefficients: up to 91.5 ulp from the exact mean over
+  Barabási-Albert(2000, 10, 7), 14 over Watts-Strogatz(100, 98, 1). Each coefficient alone is correctly rounded.
+  Candidate: each coefficient as a double-double (the quotient and its exact remainder), summed, then one division.
+- **`coordination::public_goods_round`**, within 2.9 ulp of the exact (e − cᵢ) + m·Σc/n (825 of 1,352 correctly
+  rounded): three roundings, the pool's running sum, the share, the payoff. Candidate: Σc exact, the share in
+  double-double, the payoff by `rn3`.
+- **`coordination::tragedy_of_commons_round`**, up to 110 ulp from the exact eᵢ·(K − E) − c·eᵢ (393 of 1,285
+  correctly rounded). The unit margin (K − E) − c cancels when the extractions nearly exhaust the surplus: a margin of
+  −10.9 against E ≈ 361 carries E's rounding into every payoff. Candidate: the margin exact in the accumulator, the
+  payoff by TwoProduct and `rn3`. (`repeated_game_discount` is within 1.1 ulp already: its `exp_m1` branch does what
+  1.1.0's comment says.)
+- **`coalition::shapley_value`**, up to 247 ulp from the exact value (95 of 156 correctly rounded). A player's value is
+  a sum of 2ⁿ⁻¹ weighted marginals, and where it is small next to them it carries their rounding: φ = 0.073 from
+  marginals near ±10 at n = 7. The weights' recurrence adds a few ulp (the |S|² game's 10 comes out
+  10.00000000000002). Candidate: group by coalition size, φᵢ = (1/n)·Σₛ [Σ_{|S|=s} marginal] / C(n − 1, s), each
+  inner sum exact, the divisions by exact integers in double-double, one rounding. About 2–3× the cost; Σφ = v(N)
+  still need not hold bit for bit.
+- **`contagion::mood_propagation`**, up to 17 ulp: m + dt·Σ w(m_j − m) − dt·decay·(m − ½) cancels. Candidate: every
+  term into one double-double accumulation, rounded once, at about 10 flops more per edge.
+
+### 2.1.x — the scalar models
+
+Each is a few flops on the building blocks above.
+- **`population::logistic_growth`**'s r·N·(1 − N/K) loses up to 97 ulp near N = K. Candidate: r·N·((K − N)/K),
+  dividing first; K − N is exact near K (Sterbenz), about 1.5 ulp, and N·(K − N) can't overflow. The step's N + N·g
+  by TwoProduct and `rn3`.
+- **`population::sir_step`** (βSI − γI, up to 168 ulp; about 33 over a 500-frame trajectory) and
+  **`contagion::sis_step`** (up to 5.6 ulp, 0.42 − 1.05). Candidate: the flow as I·RN(βS − γ), with βS − γ by
+  TwoProduct and `rn3` (correctly rounded), within about 1 ulp; ds = −di keeps S + I (+ R) conserved (Jeannerod,
+  Louvet & Muller, Math. Comp. 82, 2013).
+- **`population::herd_immunity_threshold`** (up to 16 ulp near R₀ = 1) and **`contagion::sis_endemic_equilibrium`**
+  (6.7 ulp as β nears γ). Candidates: (R₀ − 1)/R₀ and (β − γ)/β. The subtraction is exact where the cancellation
+  occurs (Sterbenz), so one rounding remains there.
+- **`trust::betrayal_impact`**, up to 6.1 ulp from max(−1, t − s·|t|) (214 of 260 correctly rounded): 0.3 − 0.9·0.3
+  gives 0.02999999999999997. Candidate: `rn3`(t, −p, −e) with (p, e) = TwoProduct(s, |t|), correctly rounded for
+  every s. (t·(1 − s) is correctly rounded only for s ≥ 0.5.)
+- **`trust::trust_decay`**, up to 49.8 ulp from t·e^(−r·s) (114 of 178 correctly rounded). `exp` is correctly rounded,
+  but its argument is a rounded product, and `exp` turns the product's absolute error into a relative one |r·s| times
+  as large (r·s ≈ 74.5 at the worst row). Candidate: TwoProduct(−r, s) as the core's (xh, xl), the result times t,
+  one rounding with Ziv's test. About 1.2× the cost.
+- **`opinion::deffuant_interaction`** tests |opinion2 − opinion1| < threshold on the rounded difference: 0.1 and 0.9
+  at threshold 0.8 should interact (the doubles differ by 0.8000000000000000166), but the difference rounds to 0.8.
+  So do 5e-324 and 0.5 at 0.5: 15 of the corpus's 1,069 rows. Candidate: the rounded test is exact unless
+  RN(Δ) = threshold, and there TwoSum's error term decides. About 6 flops, on equality only. The update o + μΔ by
+  TwoProduct and `rn3`.
+- **`coordination::folk_theorem_threshold`** decides δ ≥ (T − R)/(T − P) on a rounded quotient. Candidate:
+  compare δ·(T − P) with T − R exactly. (Not in the accuracy report: it is a decision, not a float output.)
+- **`influence::bass_diffusion`** past 2⁵³ people: `adopters as f64` and `population as f64` can round to the same
+  double, so F = 1 and the rate is 0 where it is not (2⁵³ + 1 of 2⁵³ + 3). Candidate: N − a in integers, F and
+  1 − F as integer ratios in double-double. Low priority.
+- **`contagion::hatfield_contagion_step`** with subnormal weights: w·v_j underflows, so 0.8·5·10⁻³²⁴ rounds to
+  5·10⁻³²⁴ and the expressed mean comes out 1.0 for 0.8 (3.6·10¹⁴ ulp). Other weights stay within 3.5 ulp. Candidate:
+  scale the weights by the largest |w|'s power of two, and form D = Σ w(v_j − vᵢ) directly by a compensated dot
+  product, since Σwv − v·Σw cancels.
+- **`collective::jury_theorem`**'s log-space sum loses accuracy as the jury grows: about 3 ulp up to n = 5, 59 at 25,
+  924 at 101 and 5.9·10⁵ at 5,000 (155 of 522 correctly rounded). Candidate: double-double terms with a separate
+  exponent, the first C(n, m)·pᵐ·qⁿ⁻ᵐ by double-double products (q = 1 − p is exact), then
+  tₖ₊₁ = tₖ·(n − k)/(k + 1)·(p/q): about 3n·2⁻¹⁰⁴, faithful at any n, O(n) with no `ln` or `exp`. (A regularized
+  incomplete beta, TOMS 708, gives about 14 digits from about 1,500 lines.) Also expose 1 − P, which rounds away
+  when P ≈ 1.
+- **`network::betweenness_centrality`**, up to 4.5 ulp from the exact Σ σ_st(v)/σ_st (22 of 494 not correctly
+  rounded). σ is an exact integer below 2⁵³ (add the bound check). Candidate: the δ recursion in double-double and a
+  compensated sum across sources, safe since every term is ≥ 0: about 3× the accumulation's flops.
+- **`trust::reputation_aggregate`** returns 0 for a network edited to hold a NaN level among the target's relations:
+  Σ|t| is NaN, `total > 0.0` fails, and every other relation is discarded. A network read from JSON or built by
+  `add_trust` can't hold one. Candidate: validate first and return the error (a NaN result would break the library's
+  no-NaN convention).
+- **`contagion::contagion_threshold`** stops its power iteration when successive norms differ by 10⁻¹⁰ of the norm,
+  which bounds the change, not the error. A symmetric network's threshold is within 7·10⁶ ulp (under 10⁻⁹ relative);
+  a directed one's, through the shifted retry, within 2.9·10⁹ ulp (3·10⁻⁷ relative; the 4-cycle 1, 2, 3, 4 gives
+  0.4518009849 for 24^(−1/4) = 0.4518010018). Candidate: stop on the Collatz–Wielandt bracket
+  min (Ax)ᵢ/xᵢ ≤ ρ ≤ max (Ax)ᵢ/xᵢ, a certified bound for any A ≥ 0 and x > 0 (Horn & Johnson, *Matrix Analysis*,
+  §8.1), at O(n) a step; per strongly connected component (Tarjan) for a directed network; for a symmetric one, the
+  Rayleigh quotient with a residual bound, which converges twice as fast (Parlett). Expect a certified 10⁻¹³, not a
+  correctly rounded result.
+- **Low priority:** `group::groupthink_risk` as (4c + 3i + 3b)/10 by TwoProduct, `rn3` and a corrected division (the
+  decimal weights 0.4 and 0.3 cost 1.2 ulp); `social_loafing`'s 1 − L·ln n with ln n in double-double.
+- **No change needed:** `trust::trust_propagation` is within 1.6 ulp of the exact best walk (254 of 305 correctly
+  rounded): each relation rounds twice (value·t, then ·decay). A double-double product per hop would make the maximum
+  pick the exactly best walk.
+
+### 2.1 — model decisions
+
+1.1.0's audit left these as they are, since changing them is a design decision, not a bug fix. Each changes what a
+function accepts or returns, so each needs its own ADR-005 row and golden rows.
+- **Distrust propagation.** `trust::trust_propagation` takes the literal maximum over signed path products. When the
+  target is reachable only through distrust, it prefers the *weakest* distrust, including through weaker trust
+  prefixes. Candidate: one-step distrust (Guha, Kumar, Raghavan & Tomkins, WWW 2004): distrust ends a path and is
+  never propagated.
+- **`collective::jury_theorem` for p ≤ 0.5.** The majority-correct probability is well defined for any p; only the
+  theorem's monotone improvement needs p > 0.5.
+- **`population::herd_immunity_threshold` for R₀ < 1** returns a negative value. Candidate: clamp it to 0.
+- **β = 0 and γ = 0.** `population::sir_step`, `r_naught`, `contagion::sis_step` and `sis_endemic_equilibrium` refuse
+  them, though they are valid degenerate models (no transmission; the SI model).
+- **`coalition::CoalitionStructure`** doesn't check that it is a partition: duplicate or missing players are accepted.
+- **Parallel edges.** `network::SocialNetwork::add_edge` allows them. Clustering treats the graph as simple, but
+  `degree`, `edge_count` and `density` count every parallel edge. Candidate: refuse them, or document a multigraph.
+
+## 2.2 onward — features
+
+Additive: new functions and types, golden rows from both models for each. In rough priority order, from 1.x's
+roadmap and the external research (2026-12-03).
+- **Networks:**
+  - `betweenness_centrality_all`: Brandes already computes every node's in the pass the single-node function runs;
+  - Erdős–Rényi in O(n + m) (Batagelj & Brandes, PRE 71, 2005);
+  - communities by **Leiden**, not Louvain, which can return disconnected communities (Traag, Waltman & van Eck,
+    Sci. Rep. 9, 2019);
+  - closeness, eigenvector and PageRank centrality; connected components and the k-core; global transitivity;
+  - weighted paths (Dijkstra): weights are stored today but paths, clustering and betweenness ignore them;
+  - the configuration model and the stochastic block model;
+  - a directed network type (`DirectedNetwork`), and temporal networks (edge timestamps);
+  - power-law degree fitting by maximum likelihood with a KS test, never log-log regression (Clauset, Shalizi &
+    Newman, SIAM Rev. 51, 2009); network motifs.
+- **Epidemics and diffusion:** SEIR, SIRS and vital dynamics; closed forms (the logistic N(t), the SIR final size by
+  Lambert W, the peak); stochastic network SIS/SIR (Gillespie); threshold cascades (Granovetter 1978; Watts, PNAS
+  2002); independent cascade and linear threshold (Kempe, Kleinberg & Tardos 2003); Bass's cumulative F(t) and its
+  peak time ln(q/p)/(p + q).
+- **Opinion:** the voter model; Hegselmann–Krause (JASSS 2002); DeGroot and Friedkin–Johnsen; the q-voter;
+  polarization measures (Esteban–Ray); Schelling segregation; Axelrod's culture model.
+- **Games:** mixed equilibria (2×2 in closed form, support enumeration beyond); m×n games; iterated tournaments with
+  noise, more strategies (WSLS, Grim, GTFT) and custom payoffs; evolutionary dynamics (replicator, Moran).
+- **Coordination:** public goods with punishment (Fehr & Gächter, AER 2000); threshold public goods and the stag hunt;
+  English, Dutch and all-pay auctions, reserve prices, VCG.
+- **Coalitions:** Banzhaf and Shapley–Shubik indices by the weighted-voting recurrence; sampled Shapley values for
+  large n (Castro, Gómez & Tejada, Comput. Oper. Res. 36, 2009); the nucleolus and the least core.
+- **Collective choice:** approval and instant-runoff voting; Copeland, Schulze and ranked pairs; truncated ballots;
+  heterogeneous and correlated juries (Grofman, Owen & Feld 1983; Ladha 1992); the surprisingly popular answer
+  (Prelec, Seung & McCoy, Nature 2017).
+- **Trust:** EigenTrust (Kamvar, Schlosser & Garcia-Molina 2003); beta reputation and subjective logic (Jøsang &
+  Ismail 2002); TidalTrust.
+- **Groups and influence:** Latané's social impact I = s·Nᵗ, t < 1 (Am. Psychol. 1981) and its dynamic form (Nowak,
+  Szamrej & Latané 1990); Steiner's process loss.
+- **Inequality:** Theil and the mean log deviation; Atkinson; Palma and top shares; the weighted Gini.
+- **Statistics:** pramana (now Cyrius) where a model needs it, in place of 1.x's retired Rust `pramana` and `hisab`
+  features.
+
+## Model caveats (documented, not defects)
+
+What the models are, for a consumer choosing one. Each is 1.1.0's design, and the port keeps it. Notes on these
+belong in the docs (2.0.x); new models that lift them are under 2.2.
+- `contagion_threshold`'s 1/λ_max is the mean-field (NIMFA) threshold, a lower bound on the exact SIS threshold
+  (Van Mieghem, Omic & Kooij, IEEE/ACM ToN 17, 2009).
+- `find_nash_equilibria` finds pure equilibria only, so matching pennies has none.
+- `folk_theorem_threshold` is the grim-trigger condition.
+- `jury_theorem` counts a tied even jury as wrong; some authors count a tie as ½.
+- `echo_chamber_index` is the variance normalized by its maximum, 0.25, not a network measure of echo chambers
+  (Cinelli et al., PNAS 2021): a 0.3/0.7 split scores 0.16.
+- `gini_coefficient` is the population Gini; a sample's is n/(n − 1) times it (Deltas, REStat 85, 2003).
+- `social_loafing`'s ln n law never saturates, where Ingham et al. (1974) found the loss levels off after about three
+  members. `groupthink_risk` and `collective_intelligence` use modelling weights, not empirical estimates.
+- `conformity_threshold`'s 1 − e^(−N/2) is sangha's own saturating form, not a fit to Asch's data (Bond & Smith,
+  Psychol. Bull. 1996).
+- `hatfield_contagion_step` is sangha's own model: Hatfield, Cacioppo & Rapson (1993) publish no equations.
+- The step functions are forward Euler, first order. `sir_step` clamps at zero, which hides an overshoot when dt·β > 1.
+  `mood_propagation` with non-negative weights is monotone only when dt·(Σw + decay) ≤ 1, and its clamp to [0, 1]
+  hides an overshoot past that.
+- `reputation_aggregate` weights each relation by t·|t|, a modelling choice.
 
 ## v1.1.0 (released 2026-12-01)
 
-- MSRV 1.100, dependency refresh, genuine `no_std + alloc` support; unused
-  `tracing`, `tracing-subscriber`, `hisab`, `pramana` dependencies removed
-- P(-1) audit: Watts-Strogatz rewiring probability, Barabási-Albert `m = 1`,
-  tragedy-of-commons payoff consistency, signed trust propagation, betrayal
-  direction, panic-free handling of edited/deserialized structures, overflow
-  reporting, allocation-free validation on hot paths
-- See CHANGELOG for the full list
-
-## Known model limitations (documented, not yet changed)
-
-Found during the 1.1 audit and left as-is because changing them is a design
-decision rather than a bug fix:
-
-- `trust::trust_propagation` takes the literal maximum over signed path
-  products. When the target is reachable only through distrust, it prefers
-  the *weakest* distrust (including via weaker trust prefixes). Candidate:
-  one-step distrust (Guha, Kumar, Raghavan & Tomkins, 2004), where distrust
-  ends a path but is never propagated.
-- `math::mean` (and every 1.1.0 sum: `iter::sum` from −0.0, left to right) loses accuracy under cancellation. The
-  port's accuracy report (`docs/development/accuracy-report.md`, M1 part 2c) measures 65 of 131 such outputs off
-  by more than 0.5 ulp, up to 6·10¹⁵ ulp for `mean(1e16, 1, −1e16) = 0` (exactly 1/3). Candidate: correctly rounded
-  sums and means (exact accumulation), as the port plan's P12 anticipates. The port reproduces 1.1.0's sums.
-- The accuracy report (M2a part 1) also measures cancellation in 1.1.0's models: `logistic_growth`'s `r·N·(1 − N/K)`
-  loses up to 97 ulp near N = K, `sir_step`'s `βSI − γI` up to 168 ulp, and `herd_immunity_threshold` up to 16 ulp
-  near R₀ = 1. Candidate: forms that avoid the cancellation (r·N·(K − N)/K, for one), each its own decision, since
-  the port reproduces 1.1.0's forms. And `bass_diffusion` past 2⁵³ people: `adopters as f64` and
-  `population as f64` can round to the same double, so F = 1 and the rate is 0 where it is not (2⁵³ + 1 of 2⁵³ + 3).
-  Candidate: F computed from the exact ratio of the integers.
-- The accuracy report (M2b part 1) finds a decision and two statistics that rounding moves:
-  - `opinion::deffuant_interaction` tests `|opinion2 − opinion1| < threshold` on the rounded difference. 0.1 and 0.9
-    with threshold 0.8 should interact, since the doubles differ by 0.8000000000000000166, but the difference rounds to
-    0.8 and they don't. So do 5e-324 and 0.5 at threshold 0.5. That is 15 of the corpus's 1,069 Deffuant rows.
-    Candidate: compare the exact difference (a two-sum gives it). Otherwise the steps stay within 8 ulp of exact.
-  - `opinion::echo_chamber_index` divides the variance's sum by a rounded mean. For two opinions one ulp apart, the
-    mean rounds onto one of them and the index doubles (6.2·10⁻³³ against 3.1·10⁻³³). Over 1,000 opinions at the
-    poles it loses 131 ulp. Candidate: a compensated or exact two-pass variance.
-  - `inequality::gini_coefficient` and `lorenz_curve` lose up to 18 ulp in their running sums over 1,000–2,000
-    incomes. Candidate: exact accumulation, as for `mean`.
-- The accuracy report (M3c part 1) finds `network::average_clustering_coefficient` summing rounded coefficients:
-  up to 91.5 ulp from the exact mean over Barabási-Albert(2000, 10, 7), 14 over Watts-Strogatz(100, 98, 1). Each
-  coefficient alone is correctly rounded. Candidate: exact accumulation of the rationals, as for `mean`.
-- The accuracy report (M3c part 2) finds `network::betweenness_centrality`'s float accumulation (σ and δ summed in
-  binary64 over Brandes's order) up to 4.5 ulp from the exact Σ σ_st(v)/σ_st; 22 of 494 outputs are not correctly
-  rounded. Candidate: exact path counts (integers) and rational dependencies, or a compensated sum.
-- The accuracy report (M4a part 2) finds two more in `collective`:
-  - `math::mean`'s overflow fallback, Σ (x / n), can overflow itself, since x / n can round up. So
-    `wisdom_of_crowds` gives +∞ for the mean of [MAX, MAX, MAX] and of twenty MAXes (exactly MAX), where 1.1.0's doc
-    says a mean of finite estimates can't overflow (its test's two MAXes halve exactly). Candidate: scale by a power
-    of two, which is exact, before summing, or the exact mean. Cancellation reaches it too, as for `mean`:
-    [1, 10¹⁶, −10¹⁶] × 4 gives 0 for 1/3.
-  - `collective::jury_theorem`'s log-space sum loses accuracy as the jury grows. The running log-factorials' rounding
-    grows with n, and `exp` turns an absolute error in a logarithm into a relative one: about 3 ulp up to n = 5, 59 at
-    25, 924 at 101 and 5.9·10⁵ at 5000, with 155 of 522 outputs correctly rounded. Candidate: the terms by the
-    recurrence C(n, k + 1) = C(n, k)·(n − k)/(k + 1) with a compensated sum, or a regularized incomplete beta function.
-- The accuracy report (M4b part 1) finds `coordination::public_goods_round` within 2.9 ulp of the exact payoffs
-  (e − cᵢ) + m·Σc/n, with 825 of 1,352 outputs correctly rounded. There are three roundings: the pool's running sum,
-  the share's product and quotient, and the payoff's subtraction and addition. Candidate: exact accumulation, as for
-  `mean`.
-- The accuracy report (M4b part 2) finds `coordination::tragedy_of_commons_round`'s payoffs up to 110 ulp from the
-  exact eᵢ · (K − E) − c · eᵢ, with 393 of 1,285 outputs correctly rounded. The unit margin (K − E) − c cancels when
-  the extractions nearly exhaust the surplus: a margin of −10.9 against E ≈ 361 carries E's rounding error into every
-  payoff. Candidate: an exact (or compensated) sum and margin. `repeated_game_discount`, in contrast, is within 1.1
-  ulp: its `exp_m1` branch does what 1.1.0's comment says.
-- The accuracy report (M5a part 1) finds `coalition::shapley_value` up to 247 ulp from the exact Σ_S |S|!(n − |S| −
-  1)!/n! · (v(S ∪ {i}) − v(S)), with 95 of 156 outputs correctly rounded. A player's value is a sum of 2ⁿ⁻¹ weighted
-  marginals, and where it is small next to them it carries their rounding: φ = 0.073 from marginals near ±10 at n = 7.
-  The weights' recurrence adds a few ulp of its own (the |S|² game's 10 comes out 10.00000000000002). Candidate: exact
-  accumulation, or the weights as exact rationals.
-- The accuracy report (M5b part 1) finds three things in trust.rs:
-  - `trust::trust_decay` is up to 49.8 ulp from the exact t · e^(−r·s), with 114 of 178 outputs correctly rounded.
-    `exp` is correctly rounded, but its argument −r·s is a rounded product, and `exp` turns the product's absolute
-    error into a relative one of |r·s| times it (r·s ≈ 74.5 at the worst row). Candidate: the product split exactly
-    (an fma or Dekker's two-product) and e^(hi + lo) as e^hi · (1 + lo).
-  - `trust::betrayal_impact` is up to 6.1 ulp from the exact max(−1, t − s·|t|), with 214 of 260 outputs correctly
-    rounded. t − s·|t| cancels as s nears 1 (0.3 − 0.9·0.3 gives 0.02999999999999997). Candidate: t·(1 − s) for
-    t ≥ 0 and t·(1 + s) for t < 0; 1 − s is exact for s ≥ 0.5 (Sterbenz), so one rounding remains.
-  - `trust::reputation_aggregate` returns 0 for a network edited to hold a NaN level among the target's relations: Σ|t|
-    is NaN, `total > 0.0` is false, and the score falls back to "no trusters", discarding every other relation. A
-    network read from JSON or built by `add_trust` can't hold one. Candidate: run `validate()` first, or return
-    NaN.
-- The accuracy report (M5b part 2) finds `trust::trust_propagation` within 1.6 ulp of the exact best walk, with 254 of
-  305 outputs correctly rounded. Each relation rounds twice (value · t, then · decay), so a walk of k relations
-  carries 2k roundings. Candidate: none needed. Multiplying by the decay once per walk length, or carrying the
-  product exactly, would round once.
-- The accuracy report (M6 part 1) finds four things in contagion.rs:
-  - `contagion::hatfield_contagion_step` with subnormal weights: w · v_j underflows, so 0.8 · 5·10⁻³²⁴ rounds to
-    5·10⁻³²⁴ and the expressed mean Σw·v_j / Σw comes out 1.0 instead of 0.8 (3.6·10¹⁴ ulp on the agent's new
-    valence). Other weights stay within 3.5 ulp. Candidate: scale the weights by the largest |w|, a power of two, before
-    summing.
-  - `contagion::sis_endemic_equilibrium` is up to 6.7 ulp off: 1 − γ/β cancels as β nears γ. Candidate: (β − γ)/β,
-    whose subtraction is exact when γ ≥ β/2 (Sterbenz), one rounding.
-  - `contagion::mood_propagation` is up to 17 ulp off: m + dt·Σ w(m_j − m) − dt·decay·(m − ½) cancels. Candidate:
-    exact accumulation, as for `mean`.
-  - `contagion::sis_step` is up to 5.6 ulp off: the flow βSI − γI cancels (0.42 − 1.05), as `sir_step`'s does.
-- The accuracy report (M6 part 2) measures `contagion::contagion_threshold` against 1/ρ, ρ the Perron root isolated
-  from the characteristic polynomial in rationals. The power iteration stops when successive norms differ by 10⁻¹⁰
-  of the norm, which bounds the change, not the error: where the estimate converges slowly the error is that change
-  over (1 − r), r the convergence ratio. A symmetric network's threshold is within 7·10⁶ ulp (under 10⁻⁹ relative);
-  a directed network's, through the shifted retry, within 2.9·10⁹ ulp (3·10⁻⁷ relative; the 4-cycle 1, 2, 3, 4
-  gives 0.4518009849 for 24^(−1/4) = 0.4518010018). Candidate: stop on the residual ‖Av − λv‖, extrapolate (Aitken),
-  or, for a directed network, an eigenvalue solver; the threshold is a spreading-rate estimate, so 10⁻⁷ rarely matters.
-- `collective::jury_theorem` rejects `p <= 0.5`, although the majority-correct
-  probability is well defined for any `p` (only the theorem's monotone
-  improvement needs `p > 0.5`).
-- `population::herd_immunity_threshold` returns a negative value for
-  `R0 < 1` instead of clamping to 0.
-- `population::sir_step`, `r_naught`, `contagion::sis_step` and
-  `sis_endemic_equilibrium` reject `beta = 0` / `gamma = 0`, which are valid
-  degenerate models (no transmission; SI model).
-- `coalition::CoalitionStructure` does not check that it is a partition
-  (duplicate or missing players are accepted).
-- `network::SocialNetwork::add_edge` allows parallel edges. Clustering treats
-  the graph as simple, but `degree`, `edge_count` and `density` count every
-  parallel edge.
-- `network::watts_strogatz` checks a candidate rewiring target with a
-  linear scan of the node's neighbors, so near-complete lattices
-  (`k ≈ n`) cost `O(n²)` per rewired edge. A marker array would make it O(1).
-- `group::social_loafing` (log model with a 10% floor), `groupthink_risk` and
-  `collective_intelligence` use modelling weights, not empirical estimates.
-  Candidate: Latané (1981) social impact power law `I ∝ N^t`, `t < 1`.
-
-## v1.2.0 (Next)
-
-- [ ] `betweenness_centrality_all` — Brandes computes every node's
-      centrality in the same pass that the single-node function already runs
-- [ ] Erdos-Renyi random graph generator
-- [ ] Community detection (modularity-based Louvain)
-- [ ] SEIR epidemiological model
-- [ ] Voter model simulation
-- [ ] Multi-round evolutionary game theory
-- [ ] Approval voting, instant-runoff voting
-
-## v1.3.0 (Future)
-
-- [ ] Directed network type (`DirectedNetwork`)
-- [ ] Temporal/dynamic networks (edge timestamps)
-- [ ] Schelling segregation model
-- [ ] Axelrod culture model
-- [ ] Power-law degree distribution fitting
-- [ ] Network motif detection
-- [ ] `hisab` integration for advanced math (re-add the dependency when used)
-- [ ] `pramana` integration for statistics (re-add the dependency when used)
+The last Rust release, frozen in `rust-old/`.
+- MSRV 1.100, dependency refresh, genuine `no_std + alloc` support; unused `tracing`, `tracing-subscriber`, `hisab`,
+  `pramana` dependencies removed.
+- P(-1) audit: Watts-Strogatz rewiring probability, Barabási-Albert `m = 1`, tragedy-of-commons payoff consistency,
+  signed trust propagation, betrayal direction, panic-free handling of edited and deserialized structures, overflow
+  reporting, allocation-free validation on hot paths.
+- See the CHANGELOG for the full list.

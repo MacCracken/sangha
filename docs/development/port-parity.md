@@ -2682,3 +2682,47 @@ Tagging 2.0.0, and deleting `rust-old/` once satisfied, are the maintainer's. Th
   accepted);
 - coverage is 191 of 191 public functions;
 - surface parity, the ledgers (426 of 426), the audit, the fuzz harness under `--poison --bounds` and the probes pass.
+
+## 40. 2.0.1: the P(-1) pass (2026-12-03)
+
+The first pass after the port (CLAUDE.md's P(-1)), in three parts; the CHANGELOG's [2.0.1] section has each change
+with its numbers.
+- **The baseline.** The gates on 2.0.0 were green in 451 s, and 67 benchmarks were measured in three runs.
+- **Part 1, the repairs.** Every repair has a test group that fails on 2.0.0's `src/`, five of them by crashing.
+  With part 2's table tests, 94 new checks (7,601 → 7,695).
+- **The corpus, 61,371 → 61,377 rows.** VoteResult's `winner` is an `Option`, which serde's derive reads as None
+  when the field is missing. 2.0.0 refused it, and both models shared the mistake (`read_struct` in gen.py and
+  `v_struct` in validate.py now take the optional fields). The row for `{"scores":[]}` changes from `E:Deserialize`,
+  and six rows join it. Every other row keeps its value.
+- **The harness counts depth itself.** The readers refuse the 129th nested container in their own pre-pass, whatever
+  bayan's `_JP_MAX_DEPTH` says. The parity harness's strict read (`_par_bayan_strict`) recognises ADR-005 row 14's
+  deep ignored members by its own count too (`_par_json_depth`), so the two rows stay accepted for the same reason.
+- **Part 2, the performance changes, give the same bits.** The corpus is unchanged on x86_64 ELF, `--bounds`, PE and
+  aarch64, and the changed paths were compared directly:
+  - 2,000,322 f64 writes against fmtf's printer (733,923 of them on the new integral path): no difference;
+  - 40,000 random core checks against the old loop, built to fail at every depth: the same status every time;
+  - a million discounts around the skipped `powi`: 961,295 skipped, each δⁿ above 0.5 (the least 0.750087);
+  - all 2,049 words of the two new tables against the correctly rounded shims (`tests/group.tcyr`,
+    `tests/influence.tcyr`).
+- **Part 3, the roadmap and the release.** The roadmap is replanned into 2.0.x upkeep, 2.1 accuracy and model
+  decisions, and 2.2 onward features, with the external research's candidates checked against the code (the crmath
+  helpers they build on exist as described; one caveat, an absolute core tolerance, was wrong, since 1.1.0's is
+  relative, and is left out). `VERSION` is 2.0.1, the bundle's header with it, and the CHANGELOG's section is
+  [2.0.1] - 2026-12-03 under an empty [Unreleased].
+
+| Measure | 2.0.0 | 2.0.1 |
+|---|---|---|
+| Golden rows | 61,371 | 61,377 |
+| Parity | 61,346 ok, 25 accepted | 61,352 ok, 25 accepted |
+| Test checks | 7,601 | 7,695 |
+| Public functions covered | 191 of 191 | 191 of 191 |
+| Rust twins | 1.3–15× Rust's time | 1.3–16× (one interleaved run beside 2.0.0 at load 4.3–5.5; the eleven changed 9–80 % faster) |
+
+**The release gates:** all steps exit 0 in 465 s on the first run, with no SKIP:
+- the reference side current (gen, validate, the vendored printers and primitives, the accuracy report);
+- the bundle current at v2.0.1, the example identical, the six doc snippets run;
+- the twenty test files pass on x86_64 ELF, `--bounds`, PE and aarch64, with one parity summary line (61,352 ok, 25
+  accepted), warning-free;
+- coverage is 191 of 191 public functions;
+- surface parity, the ledgers (426 of 426; 12 upstream rows open), the audit, the fuzz harness under
+  `--poison --bounds` and the probes pass.

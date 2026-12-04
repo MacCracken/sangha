@@ -1,6 +1,6 @@
 # Getting started with sangha (Cyrius)
 
-sangha 2.0.0 is a Cyrius library: one bundle, `dist/sangha.cyr`, holding every module. This guide shows how to depend
+sangha 2.0.1 is a Cyrius library: one bundle, `dist/sangha.cyr`, holding every module. This guide shows how to depend
 on it, and the few shapes every function comes in. Coming from the Rust crate 1.1.0? The
 [migration guide](migration-2.0.md) maps the API, and the [API map](api-map.md) lists it item by item.
 
@@ -11,7 +11,7 @@ Declare sangha in your `cyrius.cyml`, pinned by tag. `cyrius deps` fetches it wi
 ```toml
 [deps.sangha]
 git = "https://github.com/MacCracken/sangha.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/sangha.cyr"]
 ```
 
