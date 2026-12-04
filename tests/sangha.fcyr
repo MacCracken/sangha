@@ -1,7 +1,8 @@
 # sangha.fcyr — the fuzz harness for the JSON readers (M1 part 3b; port plan §6: `fuzz --poison --bounds` on every
-# reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_opinion_from_json` (M2b
-# part 1), game_theory's three readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a),
-# coordination's five (M4b), coalition's four (M5a), trust's three (M5b) and contagion's three (M6), on documents
+# reader of untrusted input): `sng_error_from_json`, the f64 reader, the usize reader, `sng_sir_state_from_json` and
+# `sng_tuckman_stage_from_json` (M2a, added at 2.0.1), `sng_opinion_from_json` (M2b part 1), game_theory's three
+# readers (M2b part 2), `sng_network_from_json` (M3a), collective's three (M4a), coordination's five (M4b),
+# coalition's four (M5a), trust's three (M5b) and contagion's three (M6): all 26 public readers, on documents
 # mutated from valid ones by a seeded xorshift (a byte flipped, dropped, or inserted from JSON's alphabet; a span
 # doubled or cut; the text truncated; two documents spliced; deep nesting).
 #
@@ -25,6 +26,9 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
+include "src/population.cyr"
+include "src/group_data.cyr"
+include "src/group.cyr"
 include "src/opinion.cyr"
 include "src/game_theory.cyr"
 include "src/network.cyr"
@@ -40,7 +44,7 @@ var fz_fail = 0;
 var fz_cases = 0;
 var fz_accepted = 0;
 var fz_digest = 0;
-var fz_seeds: i64[40];
+var fz_seeds: i64[42];
 var fz_nseeds = 0;
 var fz_doc = 0;
 var fz_buf = 0;
@@ -219,6 +223,63 @@ fn fz_opinion(p, n, ef, w) {
 fn fz_same_text(): i64 {
     if (load64(fz_sb + 8) != load64(fz_sb2 + 8)) { return 0; }
     return memeq(load64(fz_sb), load64(fz_sb2), load64(fz_sb + 8));
+}
+
+# population's reader on one document (M2a): SirState has no validation, so a refusal is serde_json's or out of memory
+# and leaves the state untouched; an accepted state holds three finite fields and round-trips, the two texts the same
+# bytes and the two states the same bits.
+fn fz_population(p, n) {
+    var rec[24];
+    var back[24];
+    store64(&rec, 0 - 7);
+    store64(&rec + 8, 0 - 7);
+    store64(&rec + 16, 0 - 7);
+    var c = sng_sir_state_from_json(p, n, &rec);
+    fz_fold(c);
+    if (c != SNG_ERR_NONE && c != SNG_ERR_DESERIALIZE && c != SNG_ERR_OUT_OF_MEMORY) { fz_bad("sir state code", p, n); }
+    if (c != SNG_ERR_NONE) {
+        if (load64(&rec) != 0 - 7 || load64(&rec + 8) != 0 - 7 || load64(&rec + 16) != 0 - 7) {
+            fz_bad("a refused sir state left filled", p, n);
+        }
+        return 0;
+    }
+    fz_accepted = fz_accepted + 1;
+    var s: f64 = load64(&rec);
+    var i: f64 = load64(&rec + 8);
+    var r: f64 = load64(&rec + 16);
+    if (s - s != 0.0 || i - i != 0.0 || r - r != 0.0) { fz_bad("an accepted sir state is not finite", p, n); }
+    store64(fz_sb + 8, 0);
+    store64(fz_sb2 + 8, 0);
+    var w1 = sng_sir_state_to_json(&rec, fz_sb);
+    var r1 = sng_sir_state_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+    var w2 = sng_sir_state_to_json(&back, fz_sb2);
+    if (w1 != 0 || r1 != 0 || w2 != 0 || fz_same_text() != 1 || memeq(&back, &rec, 24) != 1) {
+        fz_bad("sir state round trip", p, n);
+    }
+    fz_fold(load64(&rec) ^ load64(&rec + 8) ^ load64(&rec + 16));
+    return 0;
+}
+
+# group's reader on one document (M2a): a refusal is serde_json's or out of memory and leaves the stage untouched; an
+# accepted stage is one of the five and round-trips.
+fn fz_group(p, n) {
+    var stage = 0 - 7;
+    var c = sng_tuckman_stage_from_json(p, n, &stage);
+    fz_fold(c);
+    if (c != SNG_ERR_NONE && c != SNG_ERR_DESERIALIZE && c != SNG_ERR_OUT_OF_MEMORY) { fz_bad("stage code", p, n); }
+    if (c != SNG_ERR_NONE) {
+        if (stage != 0 - 7) { fz_bad("a refused stage left filled", p, n); }
+        return 0;
+    }
+    fz_accepted = fz_accepted + 1;
+    if (stage < 0 || stage >= SNG_TUCKMAN_STAGE_COUNT) { fz_bad("an accepted stage is no stage", p, n); }
+    var back = 0 - 7;
+    store64(fz_sb + 8, 0);
+    var w1 = sng_tuckman_stage_to_json(stage, fz_sb);
+    var r1 = sng_tuckman_stage_from_json(load64(fz_sb), load64(fz_sb + 8), &back);
+    if (w1 != 0 || r1 != 0 || back != stage) { fz_bad("stage round trip", p, n); }
+    fz_fold(stage);
+    return 0;
 }
 
 # game_theory's readers on one document (M2b part 2): Strategy, PayoffMatrix and NashEquilibrium. A refusal of an
@@ -785,6 +846,8 @@ fn fz_pass(seed, count) {
         var n = fz_mutate(s, strlen(s));
         fz_error(fz_doc, n);
         fz_numbers(fz_doc, n);
+        fz_population(fz_doc, n);
+        fz_group(fz_doc, n);
         fz_game(fz_doc, n);
         fz_network(fz_doc, n);
         fz_collective(fz_doc, n);
@@ -803,6 +866,8 @@ fn fz_pass(seed, count) {
 fn fuzz_main(data, len) {
     fz_error(data, len);
     fz_numbers(data, len);
+    fz_population(data, len);
+    fz_group(data, len);
     fz_game(data, len);
     fz_network(data, len);
     fz_collective(data, len);
@@ -859,7 +924,11 @@ fn main() {
     fz_seeds[35] = "{\"valence\":0.7,\"susceptibility\":0.3} {\"s\":0.9,\"i\":0.1}";
     fz_seeds[36] = " [0.25, 1e0] [1, 0] ";
     fz_seeds[37] = "{\"mimicry_rate\":0.5,\"feedback_strength\":-0.0,\"x\":[{}]}";
-    fz_nseeds = 38;
+    fz_seeds[38] = "{\"s\":0.99,\"i\":0.01,\"r\":-0.0,\"x\":[]}";
+    fz_seeds[39] = " [0.5, 1e0, 0] ";
+    fz_seeds[40] = "\"Performing\"";
+    fz_seeds[41] = " {\"Norming\":null} ";
+    fz_nseeds = 42;
     fuzz_main(fz_seeds[0], strlen(fz_seeds[0]));
     fz_pass(42, 20000);
     var c1 = fz_cases;

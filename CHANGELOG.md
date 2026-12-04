@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **The fuzz harness covers every public JSON reader** (`tests/sangha.fcyr`). It now also mutates documents for
+  `sng_sir_state_from_json` and `sng_tuckman_stage_from_json`, ported at M2a before the harness reached the models,
+  from four new seeds: each pass, 96 states and 28 stages are accepted and round-trip to the same bytes and bits. A
+  refusal must be serde_json's or out of memory and leave the value untouched; each reader, planted to fill its output
+  on refusal, fails the run. No library change.
+
 ## [2.0.1] - 2026-12-03 — the P(-1) pass
 
 The P(-1) pass after the port (CLAUDE.md). Four independent reviews read `src/` against 1.1.0, serde and serde_json: a

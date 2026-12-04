@@ -77,9 +77,8 @@ Every one of 1.1.0's 197 public items has its Cyrius names ([`api-map.md`](../gu
   `tests/pool.tcyr` (62), `tests/adjacency.tcyr` (160), `tests/sort.tcyr` (25) and `tests/sangha.tcyr` (2:
   `src/lib.rs`'s doc test through the bundle) hold 7,695 checks; `tests/parity.tcyr` replays the golden corpus. All 426
   of 1.1.0's tests are ported (`docs/development/rust-test-ledger.md`). Coverage: 191 of 191 public functions.
-- **Fuzzing:** `tests/sangha.fcyr` mutates documents for 24 of the 26 public JSON readers, under `--poison --bounds`
-  in the gates. Not yet in it: `sng_sir_state_from_json` and `sng_tuckman_stage_from_json` (M2a, ported before the
-  harness reached the models).
+- **Fuzzing:** `tests/sangha.fcyr` mutates documents for all 26 public JSON readers, under `--poison --bounds` in
+  the gates: 20,000 a pass from 42 seeds, two passes, the same counts and digest, the heap and pool unmoved.
 - **Benchmarks:** 67 in `tests/sangha.bcyr`: the 39 Rust twins, at 1.3–16× Rust's time (the 2.0.1 column of
   [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md)), and 28 Cyrius-only (the `Lcg`, `mean`, `clamp01`,
   the correctly rounded shims beside the stdlib's `f64_exp` and `f64_ln`, JSON writes and reads, a pool claim, the sort
@@ -138,4 +137,3 @@ no stand-in in `src/`.
 
 - `rust-old/` stays until the maintainer deletes it (CLAUDE.md), after the architecture overview and the bench
   baseline are carried over (the roadmap's 2.0.x).
-- The fuzz harness lacks the `SirState` and `TuckmanStage` readers (above).
