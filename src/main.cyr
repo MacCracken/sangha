@@ -3,7 +3,8 @@
 
 # Stdlib auto-included via cyrius.cyml
 
-# Entry point of the scaffold binary: prints a readiness line. The library modules arrive from M1.
+# Entry point of the binary `cyrius build src/main.cyr build/sangha` makes (the gates' build step): a readiness
+# line. The library itself is the [lib] bundle, dist/sangha.cyr, which consumers include.
 fn main() {
     alloc_init();
     println("sangha ready");

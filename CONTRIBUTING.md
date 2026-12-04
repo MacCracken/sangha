@@ -1,8 +1,8 @@
 # Contributing to Sangha
 
-Thank you for considering a contribution! sangha is mid-port from Rust to Cyrius. The Cyrius library (2.0.0) is built
-in `src/` against the frozen Rust 1.1.0 crate in `rust-old/`, its functional spec. Never edit `rust-old/`: the Rust
-1.x contribution guide is `rust-old/CONTRIBUTING.md`, kept for the record.
+Thank you for considering a contribution! sangha 2.0.0 is a Cyrius library, the port of the Rust crate 1.1.0, which
+stays frozen in `rust-old/` as its functional spec. Never edit `rust-old/`: the Rust 1.x contribution guide is
+`rust-old/CONTRIBUTING.md`, kept for the record.
 
 ## Development Workflow
 
@@ -15,8 +15,9 @@ in `src/` against the frozen Rust 1.1.0 crate in `rust-old/`, its functional spe
 ## Prerequisites
 
 - The Cyrius toolchain at the version pinned in `cyrius.cyml` (`[package].cyrius`)
-- Python 3 with MPFR (`libmpfr.so.6`), for the reference tooling in `scripts/oracle/` (from M0 step 5). No Rust
-  toolchain is needed (ADR-004)
+- Python 3 with MPFR (`libmpfr.so.6`), for the reference tooling in `scripts/oracle/`. No Rust toolchain is needed
+  (ADR-004)
+- wine and qemu-aarch64, for the gates' PE and aarch64 runs
 
 ## Cleanliness check
 
@@ -27,26 +28,29 @@ cyrius test                 # warning-free, not just passing
 cyrius test --bounds
 cyrius bench
 cyrius audit                # fmt, lint, docs, tests, bench — check its exit status, never pipe it through tail
-python3 -I -B scripts/oracle/gen.py --check .   # golden rows and generated data current (from M0 step 5)
+python3 -I -B scripts/oracle/gen.py --check .   # golden rows and generated data current
 python3 -I -B scripts/oracle/validate.py .       # every golden row against a second, independent model
+bash scripts/gates.sh                           # all of it, on x86_64 ELF, PE and aarch64, with the docs' code
 ```
 
 Every change to the port is checked against the golden rows, whose values are accurate (ADR-004: the algorithm in
 binary64 with correctly rounded primitives; see the [port plan](docs/development/sangha-port-plan.md), §5).
 
-## Porting a Module
+## Changing a Module
 
-Modules port in the order of the [port plan](docs/development/sangha-port-plan.md) (§6), one milestone part at a time:
+The port is complete; changes follow the same rules it did, and the [roadmap](docs/development/roadmap.md) lists the
+planned ones:
 
-1. Create `src/<module>.cyr` and add it to the `[lib]` module list in `cyrius.cyml` in dependency order (no `src/`
+1. A new module is `src/<module>.cyr`, added to the `[lib]` module list in `cyrius.cyml` in dependency order (no `src/`
    file includes another). Domain modules use only the foundation layer, never each other (ADR-001, ADR-008).
 2. Generated constants come from `rust-old/`'s source text (`scripts/oracle/gen.py`, checked by `validate.py`).
    Never type them by hand.
 3. Public names carry the `sng_` / `SNG_` / `Sng` prefix, private helpers `_sng_` (ADR-004, P6).
-4. Add golden parity rows (`tests/golden/<module>.tsv`), single-step and trajectory rows for stateful code, the
-   module's Rust tests as `.tcyr` tests (with `# rust <file>: <test>` markers), and a `.bcyr` twin for every Rust
-   benchmark.
-5. Any deliberate difference from sangha 1.1.0's behaviour gets an ADR-005 row.
+4. Every function has golden parity rows (`tests/golden/<module>.tsv`) from both models, single-step and trajectory
+   rows for stateful code, `.tcyr` tests, and a `.bcyr` benchmark. A function's change regenerates its rows
+   (`gen.py --write`) and must keep both models agreeing.
+5. Any deliberate difference from sangha 1.1.0's behaviour gets an ADR-005 row, and the
+   [migration guide](docs/guides/migration-2.0.md) and the API map (`scripts/surface_parity.py . --write`) follow it.
 
 ## Code Style
 

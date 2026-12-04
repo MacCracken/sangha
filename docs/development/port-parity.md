@@ -2641,3 +2641,44 @@ program and the network walk, and the guide's three.
 - the twenty test files pass on four targets, with one parity summary line on all four (61,346 ok, 25 accepted);
 - coverage is 191 of 191 public functions;
 - surface parity (the API map current), the ledgers (426 of 426), the audit, the fuzz harness and the probes pass.
+
+## 39. M7 part 3: the release, completing the port (2026-12-03)
+
+- **`VERSION` is 2.0.0.** `cyrius.cyml` reads it (`${file:VERSION}`) and the bundle's header carries it.
+- **The CHANGELOG's [Unreleased] section is [2.0.0] - 2026-12-03.** It opens with a summary (every module, item, test,
+  benchmark and the example; the corpus bit for bit on three targets) and a Breaking section. Breaking states what a
+  Rust consumer must change, links the migration guide and ADR-005, and lists the behaviour that differs on purpose.
+  An empty [Unreleased] heads the file.
+- **`SECURITY.md`:**
+  - 2.0.x is supported, and 1.x gets no further releases;
+  - "What the Cyrius records can't check": a pointer field edited to an invalid address is the caller's
+    responsibility (M5's review), a step's buffer inside a list's entries can only give a wrong result (M6's review);
+  - threads: no threaded test yet.
+- **`CONTRIBUTING.md`** describes the finished port: changes follow the port's rules (golden rows from both models,
+  ADR-005 rows, the migration guide and the API map kept current), the gates run everything, and wine and qemu are
+  prerequisites.
+- **`src/main.cyr`'s** stale scaffold comment is corrected.
+
+**The port, complete.** Against the plan's exit criteria (§6, M7):
+
+| Criterion | Result |
+|---|---|
+| The rust-test ledger | 426 of 426 (411 unit, 14 integration, 1 doc) |
+| Surface parity | 14 of 14 modules; every one of 1.1.0's 197 public items has its Cyrius names (`docs/guides/api-map.md`) |
+| Benchmarks | 39 of 39 Rust twins measured (`docs/benchmarks-rust-v-cyrius.md`), 1.3–15× Rust's time |
+| The example | `docs/examples/basic.cyr`, byte-identical to gen.py's `basic.expected` |
+| The migration guide | `docs/guides/migration-2.0.md`, bhava's calls item by item |
+| README and getting-started | rewritten for 2.0.0, their code built and run in the gates |
+| `VERSION` and the CHANGELOG | 2.0.0, with the [2.0.0] section |
+| The full corpus | 61,371 rows; 61,346 ok and 25 accepted (ADR-005 rows 5 and 14), bit for bit on x86_64 ELF, `--bounds`, PE and aarch64 |
+
+Tagging 2.0.0, and deleting `rust-old/` once satisfied, are the maintainer's. The roadmap holds the post-port releases:
+2.1.x for the accuracy findings recorded along the way.
+
+**The release gates:** all steps exit 0 in 383 s, at load 3–4, on the first run, with no SKIP:
+- the reference side current (gen, validate, the vendored printers and primitives, the accuracy report);
+- the bundle current at v2.0.0, the example identical, the six doc snippets run;
+- the twenty test files pass on x86_64 ELF, `--bounds`, PE and aarch64, with one parity summary line (61,346 ok, 25
+  accepted);
+- coverage is 191 of 191 public functions;
+- surface parity, the ledgers (426 of 426), the audit, the fuzz harness under `--poison --bounds` and the probes pass.

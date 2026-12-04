@@ -5,11 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2.0.0, the Cyrius port
+## [Unreleased]
 
-sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the last Rust release. It stays frozen in
-`rust-old/` as the functional spec and on crates.io for Rust consumers. Plan of record:
-[`docs/development/sangha-port-plan.md`](docs/development/sangha-port-plan.md).
+## [2.0.0] - 2026-12-03 — the Cyrius port
+
+sangha 2.0.0 is the Cyrius port of the Rust crate 1.1.0. It has a counterpart for:
+- every module;
+- every public item, 197 of them (the [API map](docs/guides/api-map.md));
+- every Rust test, 426 of 426;
+- every benchmark, 39 twins;
+- the example.
+
+Each function computes 1.1.0's expression in its operation order. A golden corpus of 61,371 rows pins every value. Two
+independent Python models write and check those rows on MPFR, and the port reproduces every one bit for bit on x86_64
+ELF, aarch64 and Windows PE. No Rust runs anywhere.
+
+Rust 1.1.0 is the last Rust release. It stays frozen in `rust-old/` as the functional spec and on crates.io for Rust
+consumers. Plan of record: [`docs/development/sangha-port-plan.md`](docs/development/sangha-port-plan.md).
+
+### Breaking
+
+- **The library is Cyrius.** Rust consumers stay on 1.1.0; Cyrius consumers include `dist/sangha.cyr`. Migration:
+  [`docs/guides/migration-2.0.md`](docs/guides/migration-2.0.md) explains the rules, and
+  [ADR-005](docs/adr/005-port-api-divergences.md) lists every deliberate difference, row by row.
+  - The names are `sng_*`, `SNG_*` and `Sng<Type>`, a method `sng_<type>_<m>`.
+  - Results are the value-form `Result` with `SNG_ERR_*` codes, and the message is in an optional `SngError` record.
+  - A vector goes into a caller buffer, or is a record with `_drop`.
+  - A slice is a pointer and a count, and an index is a usize's bits.
+- **Behaviour that differs on purpose:**
+  - an allocation failure is `SNG_ERR_OUT_OF_MEMORY`, where 1.1.0 panicked;
+  - transcendentals are correctly rounded, the same bits on every target (ADR-006), so a class-C function can differ
+    from a given Rust build's libm by an ulp;
+  - the trimmed mean's order and the sign of a zero from `max`/`min` are definite;
+  - a JSON document holding a usize of 2⁶³ or more is refused;
+  - the JSON reader also refuses a few malformed documents serde_json skips inside an unknown member;
+  - an output that is its own input is refused;
+  - `Debug` text is not carried.
 
 ### Added
 
@@ -542,6 +573,8 @@ sangha is being ported to Cyrius; the port ships as 2.0.0. Rust 1.1.0 is the las
     the API's shapes, accuracy and speed.
   - `scripts/doc_snippets.py` builds and runs every Cyrius block in the README and the guides, which must be whole
     programs, warning-free, exiting 0. It is a gate.
+- M7 part 3, the release: `VERSION` 2.0.0 (the bundle's header with it), this section, `SECURITY.md`'s supported
+  versions and its record-editing note, `CONTRIBUTING.md` for the finished port, and the release gates.
 
 ### Changed
 

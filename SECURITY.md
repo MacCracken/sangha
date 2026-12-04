@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 2.x (Cyrius, in progress) | Yes, from its release |
-| 1.x (Rust, frozen in `rust-old/`) | Yes, security fixes only until 2.0.0 |
+| 2.0.x (Cyrius) | Yes |
+| 1.x (Rust, frozen in `rust-old/`, on crates.io) | No: 1.1.0 is the last Rust release |
 | < 1.0   | No        |
 
 ## Reporting a Vulnerability
@@ -50,6 +50,13 @@ Sangha follows these security-relevant design principles:
   `cyrius deps --locked` against the committed `cyrius.lock`, and `cyrius fuzz` on every reader of untrusted input.
 - **Checked arithmetic**: Floating-point validation via `validate_finite`, `validate_positive`, `validate_non_negative` helpers. No silent NaN propagation.
 - **Serde safety**: Every type with invariants validates them during deserialization, so malformed or hostile JSON is rejected at the boundary. Public fields can still be edited after construction; such types also expose `validate()`, and every algorithm re-checks the structure it indexes, so an inconsistent value yields an error rather than a panic.
+- **What the Cyrius records can't check.** A record's counts and values are checked like Rust's fields, but a pointer
+  field (a game's `values`, an adjacency's `table`) edited to an invalid address is not detected. Neither Rust's safe
+  code nor sangha's constructors can make one, so it is the caller's responsibility (M5's review). An output buffer
+  overlapping a step's input is refused. One laid inside an adjacency list's entries can only give a wrong result,
+  never a crash (ADR-008).
+- **Threads.** Functions keep no results between calls, and the per-call scratch pool claims its slots atomically
+  (ADR-008). sangha's suite has no threaded test yet, so calls from several threads are untested.
 
 ## Disclosure
 

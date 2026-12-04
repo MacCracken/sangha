@@ -5,8 +5,9 @@
 
 ## Version
 
-**1.1.0** in `VERSION` until the port's release milestone (M7) sets 2.0.0. The Rust crate stays at **1.1.0**, frozen in
-`rust-old/` as the functional spec (tag `1.1.0`, `24976de`, published to crates.io).
+**2.0.0** in `VERSION` (M7, 2026-12-03): the Cyrius port, released when the maintainer tags it. The Rust crate stays at
+**1.1.0**, frozen in `rust-old/` as the functional spec (tag `1.1.0`, `24976de`, published to crates.io), its last
+release.
 
 ## Toolchain
 
@@ -74,7 +75,9 @@ all"); ADR-004 records them.
 | M6's milestone-end review | ✅ an independent read of contagion.cyr against 1.1.0 found no behaviour difference and one hazard: a step's buffer laid over the adjacency's table overwrote a list record and the next row read a wild pointer. The steps now refuse it (one range test; the lists' entries left untested, the walk costing +8–12 %: ADR-008 amended), with tests; three doc comments corrected. The four twins together at load 3.8, within 2 % of their parts' readings |
 | M7 part 1 — the doc test and the example | ✅ `tests/sangha.tcyr`: `src/lib.rs`'s doc test, through `dist/sangha.cyr` (the ledger counts doc tests: 426 of 426). `docs/examples/basic.cyr`: `examples/basic.rs` in Cyrius through the bundle, Rust's `{:.p}` exact and `{:?}` with its ".0"; `docs/examples/basic.expected` written by gen.py from its models (each modelled line pinned to `basic.rs`), the gates comparing it byte for byte |
 | M7 part 2 — the user documentation | ✅ `docs/guides/migration-2.0.md` (the rules row by row after ADR-005, what changed on purpose, bhava's calls item by item with its Hatfield wrapper), `docs/guides/api-map.md` (all 197 public items of 1.1.0 beside their Cyrius names, written and gated by `scripts/surface_parity.py`), `README.md` and `docs/guides/getting-started.md` for 2.0.0; `scripts/doc_snippets.py` builds and runs every Cyrius block in them (a gate) |
-| M7 part 3 | ⏳ next: `VERSION` 2.0.0, the CHANGELOG's 2.0.0 section, SECURITY.md's supported versions, the release gates |
+| M7 part 3 — the release | ✅ `VERSION` 2.0.0 (the bundle's header with it); the CHANGELOG's [2.0.0] section with its Breaking notes and the migration guide; `SECURITY.md`'s supported versions (2.0.x; 1.x no further releases) and its notes on what records can't check and on threads; `CONTRIBUTING.md` for the finished port; the release gates |
+| **M7 — Release 2.0.0** | ✅ **done 2026-12-03**: the doc test and the gated example, the migration guide and the API map, README and getting-started, `VERSION` 2.0.0. **The port is complete**: 14 modules, 197 public items, 426 of 426 Rust tests, 39 of 39 twins, 61,371 golden rows bit for bit on x86_64 ELF, aarch64 and PE |
+| After the port | the maintainer tags 2.0.0 and, when satisfied, deletes `rust-old/` (CLAUDE.md); the post-port releases (2.1.x: the accuracy findings) are in the [roadmap](roadmap.md) |
 
 ## Source
 
