@@ -91,7 +91,7 @@ fn sng_social_loafing(group_size, individual_effort: f64, loss_factor: f64, err:
     # computed.
     var l: f64 = 0.0;
     if (group_size < _SNG_LN_N_LEN) {
-        l = load64(&_SNG_LN_N + group_size * 8);
+        l = load64(_SNG_LN_N + group_size * 8);
     } else {
         var n: f64 = f64_from(group_size);
         l = _sng_ln(n);

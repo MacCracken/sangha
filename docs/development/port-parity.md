@@ -2726,3 +2726,61 @@ with its numbers.
 - coverage is 191 of 191 public functions;
 - surface parity, the ledgers (426 of 426; 12 upstream rows open), the audit, the fuzz harness under
   `--poison --bounds` and the probes pass.
+
+## 41. 2.0.2: bhava's re-pin (2026-12-09)
+
+A patch for bhava's Cyrius port, which pins sangha under its `sociology` feature. Every measurement below compares the
+2.0.1 tree (`git archive HEAD` of the commit after the 2.0.1 tag, whose library is the tag's) with the 2.0.2 tree,
+each built on cyrius 6.7.18. The scratch harnesses are not committed.
+- **Re-vendored through pramana 2.0.2** (`1b34d37`). `scripts/vendor_crmath.py` gathers the data file's consts with
+  its vars and copies each table's line byte for byte, renamed only. The copy is 44 functions and 1 constant, with 4
+  tables and 28 scalars. The functions' diff from 2.0.1's copy is the 49 table reads without `&`, the NaN branches
+  (`x + x`, pow's signaling-NaN test before its two rules) and comments. `crmath_tables.py` reads the literals and
+  recomputes all 32 items from MPFR. A tampered byte, a dropped byte and a broken escape each fail it.
+- **The three lookup tables** are `const` string literals, written by gen.py and read back by validate.py, every
+  word recomputed from MPFR. No golden file changed (`gen.py --write` rewrote only the three data files).
+- **The library, bit for bit.** The parity replay with a digest of every result word of every handled row (its kind,
+  f64 bits, integers, text bytes), one per module: all 18 modules' digests are 2.0.1's on x86_64 ELF, PE and aarch64.
+  At both versions the `math` digest differs between x86 and aarch64 (a NaN result's default sign), and agrees
+  between x86_64 ELF and PE. The replay is unchanged, 61,352 ok and 25 accepted.
+- **The table functions at every size.** `sng_conformity_threshold`, `sng_social_loafing` and `sng_jury_theorem` for
+  n = −2 … 1,100 with four argument sets each (13,236 calls), the result tag and value hashed: 2.0.1's hash on all
+  three targets. The tests compare every table word with the shims (`tests/group.tcyr`, `tests/influence.tcyr`) or
+  the running sum (`tests/collective.tcyr`).
+- **The primitives.** A seeded probe calls the 15 vendored entry points (exp, expm1, ln and log1p, each with `_fast`
+  and `_acc`, and pow's three) and the four shims on 2·10⁵ raw patterns, 2·10⁵ moderate values and a 24-value
+  special list (all pairs for pow): 7,202,088 calls a target. Over every call whose inputs hold no signaling NaN, the
+  hash is 2.0.1's on x86_64 ELF, PE and aarch64. 2.0.1 returned 1,245 signaling NaNs and 2.0.2 none. Over every call,
+  the hash is the same on ELF and PE and differs on aarch64, where pow keeps the signaling operand of a quiet and a
+  signaling NaN (kimiya 2.0.2's `x + y`, as glibc). 2.0.1 agreed on all three.
+- **Unreachable through the API.** Every caller of a primitive validates its arguments first (`trust_decay`,
+  `repeated_game_discount`, `jury_theorem`, `social_loafing`, `conformity_threshold`), and its arguments are then
+  finite or integers, so no public function hands a primitive a NaN. The corpus's 2,039 signaling-NaN tokens are all
+  in the `sort` rows.
+- **Static data** (`size -A`). A program that includes only `dist/sangha.cyr`, with its stdlib leaves:
+
+  | Build | 2.0.1 `.bss` | 2.0.2 `.bss` | `.rodata` | `.text` |
+  |---|---|---|---|---|
+  | x86_64 ELF | 67,800 B | 9,656 B | +58,119 B | +672 B |
+  | aarch64 | 67,640 B | 9,528 B | +58,119 B | +704 B |
+
+  The seven tables' 58,112 B move from `.bss` to `.rodata` (each literal adds its terminating byte). A program that
+  also includes kimiya 2.0.2's `src/mathx_data.cyr` and pramana 2.0.2's `src/crmath_data.cyr` resolves sangha's four
+  kimiya tables to kimiya's and pramana's addresses.
+- **Speed.** A focused A/B, the two bundles alternated ten times on one pinned core (load 7–11), medians in ns a call:
+  `conformity_threshold(5)` 14.2 → 14.4, `social_loafing(10)` 16.7 → 17.0, `jury_theorem(101)` 3,235 → 3,187, `exp`
+  47.1 → 47.1, `ln` 57.8 → 57.4. No change. Three interleaved rounds of the full suite were dominated by the host:
+  untouched network benchmarks moved by up to 52% between the trees.
+- **The upstream ledger.** ganita 1.3.0 and bayan 1.11.2 resolved L1's and L7's requests and archived them, and
+  `upstream_ledger.py --check` failed on the old paths. It now reports an archived original as resolved upstream.
+  Both rows stay open until the toolchain pin carries ganita 1.3.0 and bayan 1.11.2 (6.7.18 carries 1.2.15 and
+  1.11.1).
+- **Docs.** The migration guide's bhava section maps 2.1.0's calls, with the staging an in-place contagion step needs
+  and the borrowed-game Shapley path (a new code block, built and run by `doc_snippets.py`). bhava is recorded as a
+  Cyrius consumer. The adjacency clear and reserve, the pool's read-out and release, and a Shapley `_into` are on the
+  roadmap's 2.2, since 2.0.x makes no API change.
+
+**The gates:** all steps exit 0 in 451 s, with no SKIP: the reference side current (gen, validate, both vendored
+copies, the 32 crmath items, `cr_verify.py --quick` on three targets, the accuracy report); the bundle current at
+v2.0.2; seven doc snippets run; the twenty test files on x86_64 ELF, `--bounds`, PE and aarch64 with one parity summary
+line, warning-free; coverage 191 of 191; the fuzz harness, the audit, the probes, surface parity and the ledgers.

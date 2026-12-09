@@ -5704,28 +5704,31 @@ def gen_collective_data():
         "# Word k is the bits of 1.1.0's `ln_fact[k]`: Σ ln i over i = 1 … k, summed from +0 in order with correctly",
         "# rounded ln (P11), so the table and 1.1.0's loop give the same bits. `sng_jury_theorem` reads it for a jury of",
         "# up to _SNG_JURY_LN_FACT_LEN − 1 and runs the loop past that.",
-        "",
-        f"var _SNG_JURY_LN_FACT: i64[{JURY_TABLE}] = {{",
-    ]
-    for k in range(0, JURY_TABLE, 4):
-        chunk = [f"0x{w:016X}" for w in words[k:k + 4]]
-        last = k + 4 >= JURY_TABLE
-        out.append("    " + ", ".join(chunk) + ("" if last else ","))
-    out += ["};", "", "# The table's length: log-factorials 0 … 1024.", f"const _SNG_JURY_LN_FACT_LEN = {JURY_TABLE};",
-            ""]
+        "#",
+    ] + TABLE_FORM + table_literal("_SNG_JURY_LN_FACT", words) + [
+        "", "# The table's length: log-factorials 0 … 1024.", f"const _SNG_JURY_LN_FACT_LEN = {JURY_TABLE};", ""]
     return "\n".join(out)
 
 
 SMALL_N_TABLE = 1025    # n = 0 … 1024: every group of up to 1,024 reads its value (2.0.1's performance review)
 
 
-def table_words(name, words):
-    """A generated i64 table's lines: `var name: i64[len] = { … };`, four words a line, in hex."""
-    out = [f"var {name}: i64[{len(words)}] = {{"]
-    for k in range(0, len(words), 4):
-        chunk = [f"0x{w:016X}" for w in words[k:k + 4]]
-        out.append("    " + ", ".join(chunk) + ("" if k + 4 >= len(words) else ","))
-    return out + ["};"]
+# 2.0.2: each table is a `const` string literal in kimiya 2.0.2's form (its scripts/oracle/mathx_tables.py `_table`).
+TABLE_FORM = [
+    "# The table is a `const` string literal (2.0.2), not a `var` array: a const has no storage, so its bytes are",
+    "# read-only, and the compiler counts no string literal as static data. Its little-endian 64-bit words, every",
+    "# byte a `\\xHH` escape, on one line (`#skip-lint` exempts it from the 120-column limit); word n is",
+    "# `load64(NAME + 8·n)`, read without `&`, which cyrius refuses on a const.",
+]
+
+
+def table_literal(name, words):
+    """A generated i64 table's lines (2.0.2): its byte count, then `const name = "\\xHH…";   #skip-lint`, the words
+    little-endian, every byte escaped with kimiya's hex case, on one line."""
+    assert all(0 <= w < 1 << 64 for w in words)
+    data = b"".join(struct.pack("<Q", w) for w in words)
+    return [f"# {len(data):,} bytes: {len(words):,} little-endian 64-bit words, word n = load64({name} + 8·n).",
+            f"const {name} = \"" + "".join(f"\\x{b:02X}" for b in data) + "\";   #skip-lint"]
 
 
 def gen_influence_data():
@@ -5741,8 +5744,8 @@ def gen_influence_data():
         "# Word n is the bits of exp(−0.5 · n), correctly rounded: −0.5 · n is exact, and a correctly rounded value is",
         "# unique, so the word is the bits `_sng_exp` gives. `sng_conformity_threshold` reads it for a group of up to",
         "# _SNG_EXP_HALF_N_LEN − 1 and calls `_sng_exp` past that.",
-        "",
-    ] + table_words("_SNG_EXP_HALF_N", words) + [
+        "#",
+    ] + TABLE_FORM + table_literal("_SNG_EXP_HALF_N", words) + [
         "", "# The table's length: n = 0 … 1024.", f"const _SNG_EXP_HALF_N_LEN = {SMALL_N_TABLE};", ""]
     return "\n".join(out)
 
@@ -5760,8 +5763,8 @@ def gen_group_data():
         "# Word n is the bits of ln n, correctly rounded (−inf for n = 0, which no caller reads): a correctly rounded",
         "# value is unique, so the word is the bits `_sng_ln` gives. `sng_social_loafing` reads it for a group of",
         "# up to _SNG_LN_N_LEN − 1 and calls `_sng_ln` past that.",
-        "",
-    ] + table_words("_SNG_LN_N", words) + [
+        "#",
+    ] + TABLE_FORM + table_literal("_SNG_LN_N", words) + [
         "", "# The table's length: n = 0 … 1024.", f"const _SNG_LN_N_LEN = {SMALL_N_TABLE};", ""]
     return "\n".join(out)
 

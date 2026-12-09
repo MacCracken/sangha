@@ -831,13 +831,13 @@ fn test_jury_table() {
     test_group("jury_table");
     var acc: f64 = 0.0;
     var same = 1;
-    if (_SNG_JURY_LN_FACT[0] != 0) { same = 0; }
+    if (load64(_SNG_JURY_LN_FACT) != 0) { same = 0; }
     var i = 1;
     while (i < _SNG_JURY_LN_FACT_LEN) {
         var fi: f64 = f64_from(i);
         var li: f64 = _sng_ln(fi);
         acc = acc + li;
-        if (_SNG_JURY_LN_FACT[i] != load64(&acc)) { same = 0; }
+        if (load64(_SNG_JURY_LN_FACT + i * 8) != load64(&acc)) { same = 0; }
         i = i + 1;
     }
     assert(same == 1, "every word is the running sum");

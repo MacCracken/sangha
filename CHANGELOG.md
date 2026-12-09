@@ -7,13 +7,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-09 — bhava's re-pin
+
+A patch for bhava's Cyrius port, which pins sangha under its `sociology` feature and re-pins this release. sangha
+re-vendors pramana 2.0.2's copy of kimiya 2.0.2's correctly rounded set, and its own three lookup tables become `const`
+string literals as kimiya's are. A program that includes sangha holds 58,144 B less static data. No public function
+changes. Every public function gives 2.0.1's bits, and no golden row changes: the replay is 61,352 ok and 25 accepted
+on x86_64 ELF, `--bounds`, PE and aarch64, and a digest of every result word of every row, by module, is 2.0.1's on
+each target. The measurements are in [`port-parity.md`](docs/development/port-parity.md) §41 and ADR-006's amendment.
+
+### Changed
+
+- **Re-vendored through pramana 2.0.2** (`src/crmath.cyr`, `src/crmath_data.cyr`; ledger L1; ADR-006 amended).
+  `scripts/vendor_crmath.py` copies from pramana's tag 2.0.2 (`1b34d37`), whose tables are kimiya 2.0.2's: each a
+  `const NAME = "\xHH…";   #skip-lint` line, little-endian 64-bit words, word i at `load64(NAME + 8·i)`.
+  - The script gathers the data file's `const` items with its `var`s, copies each line byte for byte with only its
+    name renamed (`_PMN_KM_` → `_SNG_KM_` keeps the length), and skips a `#skip-lint` line in its 120-column check.
+    The copy is 44 functions and 1 constant, with 4 tables and 28 scalars.
+  - The vendored functions' 49 table reads, the six of `_sng_log1p_td` among them, come back from the tag without
+    `&`. No read of a table in sangha's own code takes `&` now; cyrius refuses `&` on a const.
+  - `scripts/oracle/crmath_tables.py` reads each table from its literal's bytes and still recomputes all 32 items
+    from MPFR. It refuses an item it cannot parse. A tampered byte, a dropped byte and a broken escape each fail it.
+  - Shared bytes: in a program that also includes kimiya 2.0.2's `src/mathx_data.cyr` and pramana 2.0.2's
+    `src/crmath_data.cyr`, sangha's four tables resolve to kimiya's and pramana's addresses. The compiler stores
+    identical literals once, so sangha's copy adds nothing beside another copy of kimiya 2.0.2's tables.
+- **The three lookup tables are `const` string literals** (`src/influence_data.cyr`, `src/group_data.cyr`,
+  `src/collective_data.cyr`). `_SNG_EXP_HALF_N`, `_SNG_LN_N` and `_SNG_JURY_LN_FACT` (1,025 words each, 8,200 B) were
+  `var` arrays: writable globals, counted as static data and kept by dead-code elimination, read or not.
+  - gen.py writes each in kimiya 2.0.2's form: one line, every byte an uppercase `\xHH` escape, little-endian words,
+    under a byte-count comment. validate.py reads every word back from the bytes and recomputes it through its own
+    MPFR binding. The words are unchanged.
+  - The reads in `sng_conformity_threshold`, `sng_social_loafing` and `sng_jury_theorem` drop their `&`, and so do the
+    three table tests.
+- **Static data.** The `.bss` of a program that includes only `dist/sangha.cyr` with its stdlib leaves (`size -A`):
+  | Build | 2.0.1 | 2.0.2 |
+  |---|---|---|
+  | x86_64 ELF | 67,800 B | 9,656 B |
+  | aarch64 | 67,640 B | 9,528 B |
+
+  The seven tables' 58,112 B move to `.rodata`, which cycc 6.7.18's `large static data` advisory (past 131,072 B)
+  does not count. `.text` grows 672 B on x86_64 ELF. For bhava, whose core plus sociology measured 115,160 B, this
+  takes about 58 KB off that build.
+- **The upstream ledger accepts an archived original** (`scripts/upstream_ledger.py`; port plan §8). ganita 1.3.0
+  resolved L1's request and bayan 1.11.2 resolved L7's. Both repos moved the issues to `archived/`, and the gate
+  failed on the old paths. An archived original is now reported as resolved upstream, not failed. Both rows stay open:
+  the cyrius 6.7.18 stdlib carries ganita 1.2.15 and bayan 1.11.1, so each stand-in converts at the toolchain update.
+
+### Fixed
+
+- **A signaling NaN argument to a vendored primitive gives a quiet NaN** (`src/crmath.cyr`, from kimiya 2.0.2 and
+  pramana 2.0.2). Each NaN branch of exp, expm1, ln, log1p and pow returns `x + x`, or `x + y` for pow: the NaN
+  quieted, its sign and payload kept, as glibc gives it. `pow(sNaN, ±0)` and `pow(+1, sNaN)` are a quiet NaN, not 1.
+  `pow(qNaN, +0)` and `pow(+1, qNaN)` are still 1.
+  - It can't reach sangha's API. Every public function validates its arguments before it calls a primitive (the
+    trust decay, the discount, the jury, loafing and conformity), so no public function passes it a NaN. The golden
+    corpus's 2,039 signaling-NaN tokens are all in the `sort` rows, which call no primitive. No row and no test
+    expected a signaling NaN back, and no workaround existed to retire.
+  - A seeded probe of the 15 entry points and the four shims (7,202,088 calls a target, raw patterns, moderate
+    values and a 24-value special list, pairs for pow) returned 1,245 signaling NaNs at 2.0.1 and none at 2.0.2. Over
+    every call whose inputs hold no signaling NaN, the results are 2.0.1's bit for bit on x86_64 ELF, PE and aarch64.
+  - Inherited from kimiya 2.0.2: pow with one quiet and one signaling NaN operand keeps the first operand on x86 and
+    the signaling one on aarch64, as glibc's pow does, so those inputs alone give different NaN bits on the two
+    targets. No sangha function can reach them.
+
 ### Added
 
+- **The migration guide maps bhava 2.1.0's calls** (`docs/guides/migration-2.0.md`). bhava 2.1.0's bridge makes 14
+  sangha calls plus `add_edge`. It no longer calls `emotional_convergence`, which the guide mapped for 2.0.0. It also
+  names `DUNBAR_LAYERS`, the three `AggregationMethod` members and the `valence` and `values` fields. The section now
+  covers:
+  - the trimmed mean's ascending sum (ADR-005 row 9), and that 2.1.0 ran sangha 1.1.0's `exp` and `ln` on the `libm`
+    crate;
+  - a step's output never overlapping its input: `sng_hatfield_contagion_step` and `sng_mood_propagation` refuse an
+    `out` over their states, moods or adjacency on purpose, since every output reads its neighbours' inputs, so a
+    caller stepping in place stages its input first, as bhava does;
+  - Shapley values with no copy: a caller-filled `SngCoalitionGame`, checked by `sng_coalition_game_validate` and
+    never dropped, which `sng_shapley_value` reads in place. A new code block shows it, built and run by the gates.
+- **bhava is a Cyrius consumer** (`docs/development/state.md`): it pins 2.0.1 under `sociology` and re-pins 2.0.2.
+- **Roadmap, 2.2:** `sng_adjacency_clear` and `sng_adjacency_reserve`, a public read-out and release of the scratch
+  pool, and `sng_shapley_value_into`, from bhava's sibling survey. Each is a new public function, so none is in 2.0.x,
+  which makes no API change.
 - **The fuzz harness covers every public JSON reader** (`tests/sangha.fcyr`). It now also mutates documents for
   `sng_sir_state_from_json` and `sng_tuckman_stage_from_json`, ported at M2a before the harness reached the models,
   from four new seeds: each pass, 96 states and 28 stages are accepted and round-trip to the same bytes and bits. A
   refusal must be serde_json's or out of memory and leave the value untouched; each reader, planted to fill its output
   on refusal, fails the run. No library change.
+
+### Performance
+
+- No change. A focused A/B of the code this release touches, the 2.0.1 and 2.0.2 bundles alternated ten times on one
+  pinned core of a shared host (load 7–11). Medians in ns a call, 2.0.1 → 2.0.2: `conformity_threshold(5)` 14.2 →
+  14.4, `social_loafing(10)` 16.7 → 17.0, `jury_theorem(101)` 3,235 → 3,187, `exp` 47.1 → 47.1, `ln` 57.8 → 57.4. The
+  minimums move by under 2% either way. The full suite, three interleaved rounds, was dominated by the host: untouched
+  network benchmarks moved by up to 52% between the trees.
+
+### For bhava, re-pinning 2.0.2
+
+- Move the pin to 2.0.2 and run `cyrius deps`. No sangha name, signature or value bhava calls changes.
+- The static data of the sociology build falls by 58,144 B: about 57 KB for core plus sociology on x86_64 ELF, against
+  115,160 B measured on 2.0.1. sangha's four kimiya tables then share their bytes with bhava's own copy of kimiya
+  2.0.2's tables, once that copy is literals too. A copy at kimiya 2.0.1 would not share, since its tables are `var`
+  arrays.
+- Nothing to retire: sangha had no signaling-NaN workaround, and its primitives can't be handed a NaN through the
+  public API.
+- The migration guide's bhava section is now 2.1.0's. bhava keeps its own staging for an in-place contagion step, the
+  ADR row for the ascending trimmed-mean sum, and its note that 2.1.0's sociology ran on the `libm` crate.
 
 ## [2.0.1] - 2026-12-03 — the P(-1) pass
 

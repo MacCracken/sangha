@@ -4,7 +4,7 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
-> **Cyrius 2.0.1.** The Cyrius library in `src/` is the port of the Rust crate **1.1.0**. 1.1.0 is frozen in
+> **Cyrius 2.0.2.** The Cyrius library in `src/` is the port of the Rust crate **1.1.0**. 1.1.0 is frozen in
 > [`rust-old/`](rust-old/) as the port's functional spec and stays on [crates.io](https://crates.io/crates/sangha) for
 > Rust consumers.
 >
@@ -34,8 +34,9 @@ Every value type has serde_json's JSON both ways, and the types that validate ch
 
 ## Consumers
 
-[bhava](https://github.com/MacCracken/bhava) uses sangha today for the social context of emotion, through the Rust
-crate 1.1.0. The [migration guide](docs/guides/migration-2.0.md) maps its calls one by one. sangha is also meant for
+[bhava](https://github.com/MacCracken/bhava) uses sangha for the social context of emotion. Its Cyrius port pins
+the Cyrius library under its `sociology` feature; the Rust bhava on crates.io uses the Rust crate 1.1.0. The
+[migration guide](docs/guides/migration-2.0.md) maps bhava 2.1.0's calls one by one. sangha is also meant for
 kiran and joshua (NPC social behaviour, faction dynamics), agnosai (multi-agent coordination) and bodh (group
 decision-making).
 

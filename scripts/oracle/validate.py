@@ -3191,19 +3191,32 @@ def check_module(name, consts):
     return bad + (len(errs) if bad == 0 else 0), len(rows), errs
 
 
+def table_literal_words(text, name):
+    """(words, bytes held, bytes its comment declares) of `const name = "\\xHH…";   #skip-lint` (2.0.2, kimiya
+    2.0.2's form): every byte an uppercase `\\xHH` escape, little-endian 64-bit words, under its `# N bytes: …`
+    comment line; or None when the table is not in that form."""
+    m = re.search(r"^# ([\d,]+) bytes: [\d,]+ little-endian 64-bit words, word n = load64\(" + name + r" \+ 8·n\)\.\n"
+                  r"const " + name + r' = "((?:\\x[0-9A-F]{2})*)";   #skip-lint$', text, re.M)
+    if m is None:
+        return None
+    data = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-F]{2})", m.group(2)))
+    words = [int.from_bytes(data[k:k + 8], "little") for k in range(0, len(data) - 7, 8)]
+    return words, len(data), int(m.group(1).replace(",", ""))
+
+
 def check_collective_data():
     """src/collective_data.cyr's log-factorials, recomputed: word k must be the bits of 1.1.0's `ln_fact[k]`, the
     running sum of MPFR's ln i from +0 (itertools.accumulate), for every k the table holds."""
     text = (ROOT / "src" / "collective_data.cyr").read_text()
-    m = re.search(r"var _SNG_JURY_LN_FACT: i64\[(\d+)\] = \{([^}]*)\};", text)
+    m = table_literal_words(text, "_SNG_JURY_LN_FACT")
     n = re.search(r"const _SNG_JURY_LN_FACT_LEN = (\d+);", text)
     if m is None or n is None:
-        return ["src/collective_data.cyr: no _SNG_JURY_LN_FACT table or length"]
-    words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]{16})", m.group(2))]
-    size = int(m.group(1))
+        return ["src/collective_data.cyr: no _SNG_JURY_LN_FACT table literal or length"]
+    words, nbytes, said = m
+    size = int(n.group(1))
     errs = []
-    if len(words) != size or int(n.group(1)) != size or size < 2:
-        errs.append(f"src/collective_data.cyr: {len(words)} words for a table of {size}, length {n.group(1)}")
+    if nbytes != 8 * size or said != nbytes or size < 2:
+        errs.append(f"src/collective_data.cyr: {nbytes} bytes ({said} declared) for a length of {size}")
     want = list(itertools.accumulate((MP.log(float(i)) for i in range(1, size)), initial=0.0))
     for k, (w, x) in enumerate(zip(words, want)):
         if w != to_bits(x) % TWO64:
@@ -3212,18 +3225,18 @@ def check_collective_data():
 
 
 def check_table_file(path, name, f):
-    """A generated table, recomputed: `var name: i64[len]` in src/<path> must hold f(n)'s bits for n = 0 … len − 1,
-    with `const name_LEN = len`."""
+    """A generated table, recomputed: the `const name = "\\xHH…"` literal in src/<path> must hold f(n)'s bits for
+    n = 0 … len − 1, with `const name_LEN = len`."""
     text = (ROOT / "src" / path).read_text()
-    m = re.search(r"var " + name + r": i64\[(\d+)\] = \{([^}]*)\};", text)
+    m = table_literal_words(text, name)
     n = re.search(r"const " + name + r"_LEN = (\d+);", text)
     if m is None or n is None:
-        return [f"src/{path}: no {name} table or length"]
-    words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]{16})", m.group(2))]
-    size = int(m.group(1))
+        return [f"src/{path}: no {name} table literal or length"]
+    words, nbytes, said = m
+    size = int(n.group(1))
     errs = []
-    if len(words) != size or int(n.group(1)) != size or size < 2:
-        errs.append(f"src/{path}: {len(words)} words for a table of {size}, length {n.group(1)}")
+    if nbytes != 8 * size or said != nbytes or size < 2:
+        errs.append(f"src/{path}: {nbytes} bytes ({said} declared) for a length of {size}")
     for k, w in enumerate(words):
         want = to_bits(f(k)) % TWO64
         if w != want:

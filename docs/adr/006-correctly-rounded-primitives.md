@@ -92,6 +92,26 @@ a precomputed form is adopted only when it measures a clear win.
 - **The shims stay functions.** `#inline` on `_sng_exp`, `_sng_ln` and the others measured no change (exp 45.4 →
   45.2 ns), so the forwarding call costs nothing worth removing.
 
+**Amended 2026-12-09 (2.0.2): pramana 2.0.2, and every table a `const` string literal.**
+- **The source moves to pramana's tag 2.0.2** (`1b34d37`), its copy of kimiya 2.0.2. kimiya writes each table as a
+  `const` string literal on one line, `const NAME = "\xHH…";   #skip-lint`: its little-endian 64-bit words, word i at
+  `load64(NAME + 8·i)`, read without `&` (cyrius 6.7.18 refuses `&` on a const). The scalars stay `var`s. kimiya also
+  quiets a signaling NaN in every NaN branch (`x + x`, or `x + y` for pow). `scripts/vendor_crmath.py` gathers the data
+  file's consts with its vars, copies each line byte for byte with only its name renamed, and skips a `#skip-lint`
+  line in its 120-column check, as lint does. The copy is still 44 functions and 1 constant, with 32 data items: 4
+  tables and 28 scalars. `scripts/oracle/crmath_tables.py` reads a table from its literal's bytes.
+- **sangha's own three tables take the same form.** gen.py writes `_SNG_JURY_LN_FACT`, `_SNG_LN_N` and
+  `_SNG_EXP_HALF_N` as literals, validate.py reads each word from the bytes, and the three reads drop their `&`.
+- **Why.** A `var` table is a writable global. The compiler counts it as static data, and dead-code elimination keeps
+  every global, so each consumer's build paid for all seven tables (58,112 B), read or not. cycc prints `warning: large
+  static data` past 131,072 B, which bhava's builds approach. A const has no storage: its bytes go to `.rodata`, which
+  the advisory doesn't count, and they are read-only. The compiler stores identical literals once, so sangha's copies
+  of kimiya's four tables share their bytes with every other copy of kimiya 2.0.2's tables in a program. A program
+  that includes only `dist/sangha.cyr` holds 9,656 B of `.bss` on x86_64 ELF, against 67,800 B at 2.0.1.
+- **The bits.** Every public function gives 2.0.1's bits: every result word of the golden corpus, digested by module,
+  is 2.0.1's on x86_64 ELF, PE and aarch64. The vendored primitives now quiet a signaling NaN, but no public function
+  can pass a NaN to one, since every caller validates its arguments first.
+
 ## Consequences
 
 **Positive**:

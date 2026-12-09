@@ -742,7 +742,7 @@ fn sng_jury_theorem(p: f64, jury_size, err: *SngError = 0): Result {
     # 1.1.0's log-factorials: src/collective_data.cyr's table, the same bits, for a jury it holds (M4's review);
     # past it, `try_reserve_exact(n.saturating_add(1))` of f64s from the pool, refused when (n + 1) · 8 passes
     # isize::MAX (always for a usize of 2⁶³ or more, negative here) or when the pool can't have them, then 1.1.0's loop.
-    var fact = &_SNG_JURY_LN_FACT;
+    var fact = _SNG_JURY_LN_FACT;
     var slot = 0 - 1;
     if (n < 0 || n >= _SNG_JURY_LN_FACT_LEN) {
         fact = 0;

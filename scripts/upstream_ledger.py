@@ -16,7 +16,10 @@ checks:
    is always marked;
 3. every request has its draft in docs/development/issues/ (`<issue>.addendum.md` for an addendum, `<issue>.md` for a
    new issue), and an addendum's original exists upstream, at `../<repo>/docs/development/issues/<issue>.md`. Where
-   that sibling isn't checked out, as on CI, the original is reported as unverified, not failed;
+   that sibling isn't checked out, as on CI, the original is reported as unverified, not failed. An original the
+   repo has moved to its `archived/` or `archive/` folder is resolved upstream: it is reported as such, not failed,
+   and its row stays open until the toolchain pin carries the fix (2.0.2: ganita 1.3.0 and bayan 1.11.2 resolved
+   L1's and L7's requests, while cyrius 6.7.18's stdlib carries ganita 1.2.15 and bayan 1.11.1);
 4. no row is listed twice, and a closed row has no notes left in src/.
 """
 
@@ -72,6 +75,7 @@ def main():
     rows, fails = ledger()
     found = notes()
     unverified = []
+    resolved = []
     for path, n, rid, line in found:
         row = rows.get(rid)
         if row is None:
@@ -93,18 +97,28 @@ def main():
                 sibling = REPOS / repo
                 if not (sibling / ".git").exists():
                     unverified.append(f"{rid}: {repo}:{issue} (../{repo} not checked out)")
-                elif not (sibling / "docs" / "development" / "issues" / f"{issue}.md").exists():
-                    fails.append(f"{rid}: {repo} has no issue {issue}.md to add to")
+                else:
+                    where = sibling / "docs" / "development" / "issues"
+                    moved = [d for d in ("archived", "archive") if (where / d / f"{issue}.md").exists()]
+                    if (where / f"{issue}.md").exists():
+                        pass
+                    elif moved:
+                        resolved.append(f"{rid}: {repo}:{moved[0]}/{issue}.md (the row stays open until the "
+                                        "toolchain pin carries the fix)")
+                    else:
+                        fails.append(f"{rid}: {repo} has no issue {issue}.md to add to")
     states = {}
     for row in rows.values():
         states[row["status"]] = states.get(row["status"], 0) + 1
     for u in unverified:
         print(f"UNVERIFIED  {u}")
+    for r in resolved:
+        print(f"RESOLVED UPSTREAM  {r}")
     for f in fails:
         print(f"LEDGER  {f}")
     summary = ", ".join(f"{k} {v}" for k, v in sorted(states.items()))
     print(f"upstream ledger: {len(rows)} rows ({summary}); {len(found)} UPSTREAM note(s) in src/; "
-          f"{len(unverified)} unverified; {len(fails)} problem(s)")
+          f"{len(unverified)} unverified; {len(resolved)} resolved upstream; {len(fails)} problem(s)")
     return 1 if (fails and check) else 0
 
 

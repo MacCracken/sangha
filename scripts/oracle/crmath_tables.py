@@ -10,7 +10,9 @@ the same subset (exp, expm1, ln and pow; log1p reads only ln's tables). Every va
 (scripts/oracle/mpfr.py's library) or from exact rationals (Python's Fraction), split into doubles, each the nearest
 double to what the previous ones leave. It then checks:
 
-1. every item of src/crmath_data.cyr equals its recomputed value, bit for bit, and has the recomputed length;
+1. every item of src/crmath_data.cyr equals its recomputed value, bit for bit, and has the recomputed length. Since
+   2.0.2 each table is a `const` string literal (its little-endian 64-bit words, every byte a `\\xHH` escape) and
+   each scalar a `var`; both are read;
 2. the items are exactly the `_SNG_KM_CR_*` names src/crmath.cyr reads in code: none missing, none unread, none
    that this script cannot recompute.
 
@@ -375,16 +377,27 @@ def expected():
 
 
 def vendored(text):
-    """{name without the prefix: [bit patterns]} for every `var` of the data file, and the names in file order."""
+    """{name without the prefix: [bit patterns]} for every item of the data file, and the names in file order: each
+    scalar a `var` (`0x…`), each table (2.0.2, pramana 2.0.2's copy of kimiya 2.0.2's form) a `const` string literal
+    on one line, `const NAME = "\\xHH…";   #skip-lint`, every byte an uppercase escape, little-endian 64-bit words."""
     out, order = {}, []
+    found = []
     for m in re.finditer(r"^var " + PREFIX + r"(\w+)(?:: i64\[(\d+)\])? = (\{.*?\};|0x[0-9A-Fa-f]+;)", text,
                          re.M | re.S):
         words = [int(w, 16) for w in re.findall(r"0x[0-9A-Fa-f]+", m.group(3))]
         if m.group(2) is not None and int(m.group(2)) != len(words):
             words.append(None)   # a declared length the initialiser doesn't fill: never equal to the recomputed list
-        out[m.group(1)] = words
-        order.append(m.group(1))
-    declared = re.findall(r"^var (\w+)", text, re.M)
+        found.append((m.start(), m.group(1), words))
+    for m in re.finditer(r"^const " + PREFIX + r'(\w+) = "((?:\\x[0-9A-F]{2})*)";   #skip-lint$', text, re.M):
+        data = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-F]{2})", m.group(2)))
+        words = [int.from_bytes(data[k:k + 8], "little") for k in range(0, len(data) - 7, 8)]
+        if len(data) % 8:
+            words.append(None)   # a partial word: never equal to the recomputed list
+        found.append((m.start(), m.group(1), words))
+    for _, name, words in sorted(found):
+        out[name] = words
+        order.append(name)
+    declared = re.findall(r"^(?:var|const) (\w+)", text, re.M)
     stray = [d for d in declared if not d.startswith(PREFIX)]
     return out, order, stray
 
@@ -409,6 +422,10 @@ def main():
         fails.append(f"items without the {PREFIX} prefix: {stray}")
     if len(order) != len(set(order)):
         fails.append("an item is declared twice")
+    unparsed = sorted(set(re.findall(r"^(?:var|const) " + PREFIX + r"(\w+)", data.read_text(encoding="utf-8"),
+                                     re.M)) - set(got))
+    if unparsed:
+        fails.append(f"items not in a form this script reads: {unparsed}")
     for name in sorted(set(got) | set(want) | used):
         g, w = got.get(name), want.get(name)
         if name not in used:

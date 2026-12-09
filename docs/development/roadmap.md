@@ -26,10 +26,19 @@ longer crash, the JSON arena and the bump allocator stay within their limits, an
 `winner` reads as None, as serde reads it. Nine performance changes, each giving the same bits as before. The
 CHANGELOG has the list and the numbers.
 
+## v2.0.2 — bhava's re-pin (2026-12-09)
+
+A patch for bhava's Cyrius port, which pins sangha under its `sociology` feature. pramana 2.0.2's copy of kimiya
+2.0.2's correctly rounded set is re-vendored, and sangha's three lookup tables are `const` string literals, as
+kimiya's are: a program that includes sangha holds 58,144 B less static data. The migration guide maps bhava 2.1.0's
+calls. No API change, and every public function's result is 2.0.1's bit for bit. The CHANGELOG has the numbers.
+
 ## 2.0.x — upkeep
 
 - **Retire `rust-old/`** (the maintainer), after carrying over the architecture overview and the bench baseline.
-- **bhava's move to 2.0.** The [migration guide](../guides/migration-2.0.md) maps its 20 calls.
+- **bhava's move to 2.0.** bhava's Cyrius port pins 2.0.x (2.0.1, re-pinning 2.0.2). The
+  [migration guide](../guides/migration-2.0.md) maps 2.1.0's calls, the staging an in-place step needs, and a
+  Shapley path with no copy.
 - **The upstream conversions.** The port plan's §8 ledger has 12 open rows (L1–L12). Each stand-in converts when its
   library ships the fix, and its parity rows are re-run.
 - **Performance, the same bits:**
@@ -190,6 +199,20 @@ function accepts or returns, so each needs its own ADR-005 row and golden rows.
 
 Additive: new functions and types, golden rows from both models for each. In rough priority order, from 1.x's
 roadmap and the external research (2026-12-03).
+- **Consumer conveniences** (bhava's sibling survey, 2026-12-08). Each is a new public function, so 2.2, not 2.0.x,
+  which makes no API change. None changes a value.
+  - `sng_adjacency_clear(a)`, every list emptied and its block kept, and `sng_adjacency_reserve(a, node, extra)`, the
+    private `_sng_adj_reserve` with the node check. A caller whose topology changes between steps could then rebuild
+    an adjacency with no allocation. bhava measured 1,000 nodes × 10 entries: a new build 362–367 µs, reserved first
+    235–240 µs, cleared and refilled 154–155 µs. A test must show the heap unmoved across a clear and a rebuild.
+    Today a caller keeps its `SngAdjacency`, as the migration guide says.
+  - A public read-out of the scratch pool (`_sng_scratch_bytes`, `_sng_scratch_claimed`, `_sng_alloc_live_blocks`),
+    and `sng_scratch_release()` to free its idle slots. Each of the eight slots grows to the larger of twice its size
+    and the claim (a claim up to 1 MiB), so up to about 2 MiB a slot and 16 MiB in all, and is never freed. A
+    long-running consumer's leak test can't measure it through a public name today.
+  - `sng_shapley_value_into(game, out, cap)`, the n values into the caller's buffer. The borrowed game is already
+    documented (the migration guide): a caller-filled `SngCoalitionGame` checked by `sng_coalition_game_validate`,
+    with no copy.
 - **Networks:**
   - `betweenness_centrality_all`: Brandes already computes every node's in the pass the single-node function runs;
   - Erdős–Rényi in O(n + m) (Batagelj & Brandes, PRE 71, 2005);

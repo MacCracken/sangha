@@ -143,29 +143,93 @@ refused. A JSON document holding a usize of 2⁶³ or more is refused as serde_j
 
 ## bhava: the sociology feature, call by call
 
-bhava's `sociology` module calls sangha at twenty places, through the items below. Each maps as shown; the fallbacks
-bhava applies on an error stay bhava's.
+bhava 2.1.0 (tagged 2026-12-04) is the version bhava's Cyrius port follows. The bodies of its `src/sociology.rs` call
+sangha at fourteen paths and one method, `add_edge`. They also name `DUNBAR_LAYERS`, three `AggregationMethod` members
+and two fields, `valence` and `values`. Each maps as shown below. The fallbacks bhava applies on an error (its input,
+0.0, 1.0, an equal split) stay bhava's.
 
-| bhava calls (Rust 1.1.0) | Cyrius 2.0.0 |
+| bhava 2.1.0 calls (Rust sangha 1.1.0) | Cyrius 2.0.x |
 |---|---|
-| `EmotionalState::new(v, s)` | `sng_emotional_state_new(&st, v, s)`, or fill an `SngEmotionalState` array directly and let the step validate it |
-| `HatfieldConfig::new(r, f)` | `sng_hatfield_config_new(&cfg, r, f)` |
-| `hatfield_contagion_step(&states, adjacency, &cfg, dt)` | `sng_hatfield_contagion_step(states, n, adj, &cfg, dt, out, cap)`: Ok(n), the new states in `out` |
-| `emotional_convergence(&states, epsilon)` | `sng_emotional_convergence(states, n, epsilon)`: Ok(1) or Ok(0) |
-| `mood_propagation(moods, adjacency, decay, dt)` | `sng_mood_propagation(moods, n, adj, decay, dt, out, cap)` |
-| `contagion_threshold(adjacency)` | `sng_contagion_threshold(adj)` |
-| `SocialNetwork::new(n)`, `add_edge(i, j, w)` | `sng_network_new(&net, n)`, `sng_network_add_edge(&net, i, j, w)`, then `sng_network_drop(&net)` |
-| `clustering_coefficient(&network, node)` | `sng_clustering_coefficient(&net, node)` |
-| `DUNBAR_LAYERS` | `SNG_DUNBAR_LAYERS`, `SNG_DUNBAR_LAYERS_LEN` entries |
-| `conformity_threshold(c, p, size)` | `sng_conformity_threshold(c, p, size)`: Ok(1) or Ok(0) |
-| `social_proof_weight(adopters, population)` | `sng_social_proof_weight(adopters, population)` |
-| `social_loafing(size, effort, loss)` | `sng_social_loafing(size, effort, loss)` |
-| `groupthink_risk(c, i, b)` | `sng_groupthink_risk(c, i, b)` |
-| `wisdom_of_crowds(estimates, AggregationMethod::Median)` | `sng_wisdom_of_crowds(estimates, n, SNG_AGGREGATION_METHOD_MEDIAN)` |
-| `CoalitionGame::new(n, values)`, `shapley_value(&game)` | `sng_coalition_game_new(&g, n, values, count)`, `sng_shapley_value(&g, &sv)`; `sv.values`, `sv.count`, then both `_drop`s |
+| `contagion::EmotionalState::new(v, 0.8)` | `sng_emotional_state_new(&st, v, 0.8)`, or fill the `SngEmotionalState` records directly and let the step check each one |
+| `contagion::HatfieldConfig::new(r, f)` | `sng_hatfield_config_new(&cfg, r, f)` |
+| `contagion::hatfield_contagion_step(&states, adjacency, &cfg, dt)`, then each result's `valence` | `sng_hatfield_contagion_step(states, n, adj, &cfg, dt, out, cap)`: Ok(n), the new states in `out`; agent i's valence is the f64 at `out + 16·i` (`SngEmotionalState.valence`) |
+| `contagion::mood_propagation(moods, adjacency, decay, dt)` | `sng_mood_propagation(moods, n, adj, decay, dt, out, cap)`: Ok(n) |
+| `contagion::contagion_threshold(adjacency)` | `sng_contagion_threshold(adj)` |
+| `network::SocialNetwork::new(n)`, `network.add_edge(a, b, w)` | `sng_network_new(&net, n)`, `sng_network_add_edge(&net, a, b, w)`, then `sng_network_drop(&net)` |
+| `network::clustering_coefficient(&network, node)` | `sng_clustering_coefficient(&net, node)` |
+| `network::DUNBAR_LAYERS`, its `.iter()` and `.len()` | `SNG_DUNBAR_LAYERS`, `SNG_DUNBAR_LAYERS_LEN` entries |
+| `influence::conformity_threshold(c, p, size)` | `sng_conformity_threshold(c, p, size)`: Ok(1) or Ok(0) |
+| `influence::social_proof_weight(adopters, population)` | `sng_social_proof_weight(adopters, population)` |
+| `group::social_loafing(size, effort, loss)` | `sng_social_loafing(size, effort, loss)` |
+| `group::groupthink_risk(c, i, b)` | `sng_groupthink_risk(c, i, b)` |
+| `collective::AggregationMethod::{Mean, Median, TrimmedMean}` | `SNG_AGGREGATION_METHOD_MEAN`, `SNG_AGGREGATION_METHOD_MEDIAN`, `SNG_AGGREGATION_METHOD_TRIMMED_MEAN` |
+| `collective::wisdom_of_crowds(estimates, method)` | `sng_wisdom_of_crowds(estimates, n, method)` |
+| `coalition::CoalitionGame::new(n, values.to_vec())`, `coalition::shapley_value(&game)`, then `.values` | `sng_coalition_game_new(&g, n, values, count)`, `sng_shapley_value(&g, &sv)`; `sv.values`, `sv.count`, then both `_drop`s. Or the borrowed game below, with no copy |
 
-bhava's adjacency, a `&[Vec<(usize, f64)>]` it builds per call, becomes an `SngAdjacency` it builds once and keeps.
-The Hatfield wrapper, for example:
+What changed since the guide first mapped bhava 2.0.0:
+- **`emotional_convergence` is not called.** 2.1.0 computes convergence itself: it returns false for a non-finite
+  value or an epsilon that is not finite and positive, and it does not clamp. It names sangha's function only in a doc
+  comment. `sng_emotional_convergence(states, n, epsilon)` is still there for other callers.
+- **The trimmed mean's order.** sangha 2.0 sums the kept estimates in ascending order (ADR-005 row 9). 1.1.0 summed
+  them in the order `select_nth_unstable_by` left. With ten or more estimates the last bits can differ from 2.1.0's.
+  The mean and the median are 1.1.0's bit for bit.
+- **The transcendentals.** bhava 2.1.0 builds sangha with `default-features = false`, so sangha 1.1.0's `exp` and `ln`
+  were the `libm` crate's there. sangha 2.0 rounds them correctly (ADR-006). `conformity_threshold` (exp) and
+  `social_loafing` (ln) can differ from 2.1.0's by an ulp. A conformity decision can flip only where the pressure
+  term is within an ulp of the conviction.
+
+**The adjacency.** 2.1.0 takes a `&[Vec<(usize, f64)>]` on every call. In Cyrius it is an `SngAdjacency`. Building one
+allocates a list per node, which costs more than a step, so build it once and keep it. 2.1.0's own benchmark does
+the same (its adjacency is built outside the timed loop).
+
+**A step's output never overlaps its input.** `sng_hatfield_contagion_step` and `sng_mood_propagation` refuse an `out`
+that overlaps their states or moods, or the adjacency's table, with ComputationError. They refuse it before anything is
+written (ADR-008). This is deliberate. Every agent's new value reads its neighbours' old ones, so a step written in
+place would read values it had already overwritten. 1.1.0 returned a new `Vec`, so the question never came up. To
+update an array in place, copy it to a scratch buffer and step from the copy into the array. bhava stages its input
+this way on its side.
+
+**Shapley values without a copy.** `sng_coalition_game_new` copies the 2ⁿ values, as 2.1.0's `values.to_vec()` does.
+A caller that already holds them can fill an `SngCoalitionGame` itself:
+- set `player_count`, `values` (a pointer to its own f64s, `values[mask]` = v(S)) and `count` (2ⁿ);
+- `sng_coalition_game_validate(&g)` runs 1.1.0's constructor checks without copying: at most 20 players, 2ⁿ values,
+  each one finite;
+- `sng_shapley_value(&g, &sv)` reads the values in place. It runs only the O(1) shape check, so validate first;
+- never `sng_coalition_game_drop` such a game, since the values are the caller's. The result `sv` is sangha's: drop
+  it.
+
+```cyrius
+include "dist/sangha.cyr"
+
+fn main(): i64 {
+    alloc_init();
+    # A two-player game the caller holds: v({}) = 0, v({0}) = v({1}) = 1, v({0, 1}) = 3.
+    var values[32];
+    var one: f64 = 1.0;
+    var three: f64 = 3.0;
+    store64(&values, 0);
+    store64(&values + 8, load64(&one));
+    store64(&values + 16, load64(&one));
+    store64(&values + 24, load64(&three));
+    var g: SngCoalitionGame;
+    g.player_count = 2;
+    g.values = &values;
+    g.count = 4;
+    if (sng_coalition_game_validate(&g) != SNG_ERR_NONE) { return 1; }
+    var sv: SngShapleyValues;
+    if (sng_shapley_value(&g, &sv) != SNG_ERR_NONE) { return 1; }
+    var phi: f64 = load64(sv.values);          # each player's value is 1.5
+    fmt_float(load64(&phi), 3);
+    print("\n", 1);
+    sng_shapley_values_drop(&sv);              # the result is sangha's; the game's values are not
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);
+```
+
+The Hatfield wrapper, with the adjacency built once and the result in a separate buffer:
 
 ```cyrius
 include "dist/sangha.cyr"

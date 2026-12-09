@@ -219,7 +219,7 @@ fn test_ln_table() {
     while (n < _SNG_LN_N_LEN) {
         var x: f64 = f64_from(n);
         var l: f64 = _sng_ln(x);
-        if (load64(&l) != load64(&_SNG_LN_N + n * 8)) { bad = bad + 1; }
+        if (load64(&l) != load64(_SNG_LN_N + n * 8)) { bad = bad + 1; }
         n = n + 1;
     }
     assert_eq(bad, 0, "ln n for n = 1 … 1024");

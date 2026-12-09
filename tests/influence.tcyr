@@ -217,7 +217,7 @@ fn test_exp_table() {
         var h: f64 = -0.5;
         var a: f64 = h * xn;
         var e: f64 = _sng_exp(a);
-        if (load64(&e) != load64(&_SNG_EXP_HALF_N + n * 8)) { bad = bad + 1; }
+        if (load64(&e) != load64(_SNG_EXP_HALF_N + n * 8)) { bad = bad + 1; }
         n = n + 1;
     }
     assert_eq(bad, 0, "e^(−0.5·n) for n = 0 … 1024");
