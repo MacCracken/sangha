@@ -60,6 +60,16 @@ subnormals and `±∞` survive, and `?` propagates the code. A fallible pair (ro
 one declared return `(i64, f64, f64)`: the code, then the two values. Constructors fill caller storage and return a
 code (row 4); no struct ever travels in a `Result`.
 
+**Amended 2026-12-24 (2.0.3): row 14 is narrower, and row 10 is sangha's own rule.**
+- Of row 14's three, a repeated key is no longer a difference. bayan 1.11 takes an option to keep a repeated member, so
+  a document that repeats a key in an ignored member, or repeats an unknown key, reads as it does in Rust. A key that
+  names a field twice still refuses, in both. Two rows of the corpus moved from accepted to matching. The nesting
+  limit and the lone surrogate escape remain. A string that is not UTF-8 inside an ignored member still reads, as in
+  Rust, though bayan now refuses one anywhere (ADR-007's 2.0.3 amendment).
+- Row 10 was also the port's answer to a stdlib `f64_max` that dropped a NaN only as its first operand. cyrius 6.7.21
+  fixed that. Of ±0 the stdlib returns the second operand, one of the two answers Rust allows, so the row stands and
+  sangha keeps `_sng_max`, `_sng_min` and `_sng_clamp` for it.
+
 Not differences, so no rows: `#[inline]`, `#[must_use]` (which becomes `#must_use`), `#[non_exhaustive]` (which
 becomes append-only enum values), `Clone`/`Copy`, the `no_std` machinery and the libm shim.
 

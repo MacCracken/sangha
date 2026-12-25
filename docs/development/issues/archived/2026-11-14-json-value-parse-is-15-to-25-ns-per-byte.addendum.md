@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to bayan/docs/development/issues/2026-11-14-json-value-parse-is-15-to-25-ns-per-byte.md -->
 
+> **Closed in bayan 1.11.2 (2026-12-24, sangha 2.0.3, cyrius 6.7.24, whose bayan is 1.11.7).** The issue's own case, a
+> long string, is 8.8 times faster by bayan's measurement. The number-dense documents below gained less. Built with
+> each toolchain and run alternating on one core of a loaded machine (min of 400 passes; the table below was taken on
+> a quiet one): the network 465 → 296 µs, the integers 406 → 250 µs, the floats 482 → 279 µs, the empty arrays
+> 279 → 179 µs. The tree takes 8 to 40 arena bytes a byte of text, where it took 28 to 66.
+
 ## Also seen: sangha (2026-12-03, bayan as vendored by cyrius 6.7.18): 175–285 ns a value in number-dense documents
 
 sangha's M3a ports `SocialNetwork`, whose JSON is mostly numbers:

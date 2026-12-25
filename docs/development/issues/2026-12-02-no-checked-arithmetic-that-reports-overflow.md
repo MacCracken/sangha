@@ -6,6 +6,8 @@
 **Reporter:** sangha 2.0.0 port.
 **Severity:** **Low.** Every port writes the same few lines itself, and a mistake in them is an unchecked size.
 **Affects:** `lib/overflow.cyr` (6.7.18).
+**2026-12-24, cyrius 6.7.24:** still open. `lib/overflow.cyr` has the wrapping, the saturating and the exiting forms,
+and none that reports the overflow. sangha's `_sng_sz_add` / `_sng_sz_mul` (ledger row L5) wait for one.
 
 ## Summary
 

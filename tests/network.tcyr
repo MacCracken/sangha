@@ -5,13 +5,10 @@
 # heap growth.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/sort.cyr"
 include "src/adjacency.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/network.cyr"
@@ -351,13 +348,13 @@ fn test_usize_bits() {
     want = tn_f(0x3800000000000000);                       # 2 / (2^64 · 2^64) = 2^-127
     assert(d == want, "2·1 / (2^64 · 2^64)");
     net.node_count = 3;
-    var x: f64 = _sng_usize_f64(0 - 1);
+    var x: f64 = f64_from_u64(0 - 1);
     want = tn_f(0x43F0000000000000);                       # 2^64
     assert(x == want, "usize::MAX as f64 is 2^64");
-    x = _sng_usize_f64(0 - 9223372036854775807 - 1);
+    x = f64_from_u64(0 - 9223372036854775807 - 1);
     want = tn_f(0x43E0000000000000);                       # 2^63
     assert(x == want, "2^63");
-    x = _sng_usize_f64(0 - 9223372036854774783);           # 2^64 − 2^63 + 1025: 2^63 + 1025, ties up at 2^63 + 2048
+    x = f64_from_u64(0 - 9223372036854774783);           # 2^64 − 2^63 + 1025: 2^63 + 1025, ties up at 2^63 + 2048
     want = tn_f(0x43E0000000000001);
     assert(x == want, "2^63 + 1025 rounds up");
     sng_network_drop(&net);
@@ -607,6 +604,10 @@ fn test_refused_allocations() {
     var text = load64(sb);
     var n = load64(sb + 8);
     var back: SngSocialNetwork;
+    # One read first, so that a pool slot already holds the tree and only the network's own blocks are left to refuse:
+    # its table and its 5 lists.
+    assert_eq(sng_network_from_json(text, n, &back), SNG_ERR_NONE, "a read");
+    sng_network_drop(&back);
     k = 0;
     var refused = 0;
     var tries = 0;
@@ -624,7 +625,7 @@ fn test_refused_allocations() {
         k = k + 1;
         tries = tries + 1;
     }
-    assert(clean == 1 && refused > 5, "a read refused at each allocation, then granted");
+    assert(clean == 1 && refused == 6, "a read refused at each of its 6 allocations, then granted");
     assert_eq(sng_network_eq(&back, &net), 1, "read back equal");
     assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
     sng_network_drop(&back);
@@ -1000,11 +1001,13 @@ fn test_generator_refused_allocations() {
     var e: SngError;
     var which = 0;
     while (which < 2) {
+        var takes = atomic_load(&_sng_alloc_count);
         if (which == 0) {
             assert_eq(sng_watts_strogatz_with_seed(&want, 50, 6, 0.5, 9), SNG_ERR_NONE, "ws");
         } else {
             assert_eq(sng_barabasi_albert_with_seed(&want, 50, 3, 9), SNG_ERR_NONE, "ba");
         }
+        takes = atomic_load(&_sng_alloc_count) - takes;
         var clean = 1;
         var refused = 0;
         var k = 0;
@@ -1030,7 +1033,8 @@ fn test_generator_refused_allocations() {
             }
             k = k + 1;
         }
-        assert(clean == 1 && done == 1 && refused > 50, "every allocation refused cleanly, then granted");
+        assert(clean == 1 && done == 1 && refused == takes, "every allocation refused cleanly, then granted");
+        assert(takes > 10, "the lists that outgrew their first room among them");
         assert_eq(sng_network_eq(&got, &want), 1, "the same network");
         sng_network_drop(&got);
         sng_network_drop(&want);
@@ -1042,6 +1046,32 @@ fn test_generator_refused_allocations() {
     _sng_alloc_fail_after(0 - 1);
     assert(tn_msg(&e, "computation error: cannot allocate 50 elements") == 1, "try_new's message");
     assert_eq(_sng_alloc_live_blocks(), live2, "nothing kept");
+    # A lattice's lists all have their room in the table's block.
+    _sng_alloc_fail_after(1);
+    assert_eq(sng_watts_strogatz_with_seed(&got, 50, 6, 0.0, 9, &e), SNG_ERR_NONE, "a lattice");
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(_sng_alloc_live_blocks(), live2 + 1, "in one block");
+    sng_network_drop(&got);
+    # Past `_SNG_ADJ_ONE_BLOCK_MAX` they take a block each: the table, a middle one and the last refused.
+    var at = 0;
+    while (at < 3) {
+        _sng_alloc_fail_after(at * 1500);
+        var wr = sng_watts_strogatz_with_seed(&got, 3000, 6, 0.0, 9, &e);
+        _sng_alloc_fail_after(0 - 1);
+        if (at == 0) {
+            assert_eq(wr, SNG_ERR_COMPUTATION_ERROR, "a large network's table refused");
+        } else {
+            assert_eq(wr, SNG_ERR_OUT_OF_MEMORY, "one of its lists refused");
+        }
+        assert(got.node_count == 0 && _sng_alloc_live_blocks() == live2, "out empty, nothing kept");
+        at = at + 1;
+    }
+    _sng_alloc_fail_after(3001);
+    assert_eq(sng_watts_strogatz_with_seed(&got, 3000, 6, 0.0, 9, &e), SNG_ERR_NONE, "3,001 blocks in all");
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(_sng_alloc_live_blocks(), live2 + 3001, "a table and a block a list");
+    sng_network_drop(&got);
+    assert_eq(_sng_alloc_live_blocks(), live2, "given back");
     return 0;
 }
 
@@ -1522,6 +1552,8 @@ fn test_u128_to_f64() {
     test_group("u128_to_f64");
     var x: f64 = _sng_u128_f64(0, 3);
     assert(x == tn_f(0x4008000000000000), "3");
+    x = _sng_u128_f64(0, 0x8000000000000401);
+    assert_eq(load64(&x), 0x43E0000000000001, "2^63 + 1025 rounds up, unsigned");
     x = _sng_u128_f64(1, 0);
     assert(x == tn_f(0x43F0000000000000), "2^64");
     x = _sng_u128_f64(1, 0x800);

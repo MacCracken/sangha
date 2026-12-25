@@ -4,16 +4,18 @@ version = "${file:VERSION}"
 description = "Sociology engine for social networks, game theory, and group dynamics (Cyrius port of sangha 1.1.0)"
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
 output = "build/sangha"
 
 # Every stdlib module the code uses must be listed: an unlisted one resolves silently from the toolchain.
-# The scaffold's list plus what M0's probes settled (math, freelist, result, bayan); M1 trims it to the library's own.
+# ganita has the correctly rounded transcendentals (ADR-006), bayan the JSON tree and the number printers (ADR-007),
+# freelist and atomic the memory layer's blocks and slots (ADR-008).
 [deps]
-stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math", "freelist", "result", "bayan", "atomic"]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "math", "ganita", "freelist", "result",
+    "bayan", "atomic"]
 
 [test]
 stdlib = ["assert", "bench", "overflow"]
@@ -23,13 +25,10 @@ stdlib = ["assert", "bench", "overflow"]
 [lib]
 modules = [
     "src/constants.cyr",
-    "src/fmtf.cyr",
     "src/error.cyr",
     "src/pool.cyr",
     "src/sort.cyr",
     "src/adjacency.cyr",
-    "src/crmath_data.cyr",
-    "src/crmath.cyr",
     "src/math.cyr",
     "src/json.cyr",
     "src/population.cyr",

@@ -6,8 +6,6 @@
 # assertions, plus the port's checks of the Rust semantics the helpers carry.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 
 # The f64 with these bits.
@@ -240,8 +238,8 @@ fn test_lcg_uniform_spans_unit_interval() {
     return 0;
 }
 
-# The port's own: Rust's NaN and signed-zero rules, where the stdlib's f64_max / f64_min differ (probe 1, ADR-005 row
-# 10), and the other helpers' edges.
+# The port's own: Rust's rule for a NaN, which the stdlib's f64_max / f64_min share since cyrius 6.7.21; ADR-005 row
+# 10's rule for ±0, where those return the second operand (probe 1); and the other helpers' edges.
 fn test_rust_semantics_helpers() {
     test_group("rust_semantics_helpers");
     var nan: f64 = tm_f(0x7FF8000000000000);

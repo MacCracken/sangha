@@ -6,6 +6,9 @@
 **Reporter:** sangha 2.0.0 port.
 **Severity:** **Low.** Few libraries need it; the hand-written conversion is 40 lines with ties at every scale.
 **Affects:** the `u128` type and the f64 builtins (6.7.18).
+**2026-12-24, cyrius 6.7.24:** half closed. `lib/math.cyr` has `f64_from_u64` (6.7.21), Rust's `u as f64`, and sangha
+uses it since 2.0.3. Nothing converts a `u128`: sangha's `_sng_u128_add` / `_sng_u128_f64` (ledger row L6) wait for
+an `f64_from_u128`.
 
 ## Summary
 

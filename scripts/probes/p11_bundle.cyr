@@ -8,7 +8,6 @@
 # scripts/probes/p11_names.py is the other half: no name collides with the stdlib or any sibling bundle.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 
 # Print a C string.
 fn p11_s(t) {
@@ -21,13 +20,11 @@ fn main() {
     alloc_init();
     var bad = 0;
     if (SNG_DUNBAR_LAYERS_LEN != 4 || SNG_DUNBAR_LAYERS[3] != 150) { bad = bad + 1; }
-    var sb = str_builder_new();
     var tol: f64 = _SNG_POWER_ITERATION_TOL;
-    _sng_fmt_f64_display(sb, tol);
-    var s = str_builder_build(sb);
-    if (str_len(s) != 12 || memeq(str_data(s), "0.0000000001", 12) != 1) { bad = bad + 1; }
+    var fb[336];
+    if (bayan_f64_to_display(load64(&tol), &fb) != 12 || memeq(&fb, "0.0000000001", 12) != 1) { bad = bad + 1; }
     if (bad == 0) {
-        p11_s("p11: src/constants.cyr and src/fmtf.cyr linked with the manifest's stdlib, values as generated\n");
+        p11_s("p11: src/constants.cyr linked with the manifest's stdlib, values as generated\n");
     } else {
         p11_s("p11: FAILED\n");
     }

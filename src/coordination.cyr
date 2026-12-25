@@ -140,7 +140,7 @@ fn sng_public_goods_game_from_json(text, n, out: *SngPublicGoodsGame, err: *SngE
     var m[8];
     var en[8];
     var e = _sng_json_open(&doc, text, end);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 3, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &m); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &en); }
@@ -177,7 +177,7 @@ fn sng_public_goods_outcome_new(out: *SngPublicGoodsOutcome, payoffs, count, tot
     if (count > 0) {
         p = _sng_alloc(_sng_sz_mul(count, 8));
         if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-        _sng_copy_words(p, payoffs, count);
+        memcpy(p, payoffs, count * 8);
     }
     out.payoffs = p;
     out.count = count;
@@ -279,7 +279,7 @@ fn sng_public_goods_outcome_from_json(text, n, out: *SngPublicGoodsOutcome, err:
     var slots[16];
     var tot[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     var pv = load64(&slots);
     if (e == SNG_ERR_NONE && bayan_json_v_tag(pv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }
     var count = 0;
@@ -419,7 +419,7 @@ fn sng_auction_result_from_json(text, n, out: *SngAuctionResult, err: *SngError 
     var w[8];
     var pr[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &w); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &pr); }
     _sng_json_close(&doc);
@@ -480,7 +480,7 @@ fn sng_public_goods_round(game: *SngPublicGoodsGame, contributions, n, out: *Sng
         total = total + x;
         q = q + 8;
     }
-    var nf: f64 = _sng_usize_f64(game.player_count);
+    var nf: f64 = f64_from_u64(game.player_count);
     var pool: f64 = multiplier * total;
     var share: f64 = pool / nf;
     if (!(share - share == 0.0)) { return _sng_finite_result(share, "public share", err); }
@@ -526,7 +526,7 @@ fn _sng_coord_fill(value: f64, n, out, cap, err: *SngError = 0): Result {
 fn sng_free_rider_equilibrium(game: *SngPublicGoodsGame, out, cap, err: *SngError = 0): Result {
     var c = sng_public_goods_game_validate(game, err);
     if (c != SNG_ERR_NONE) { return Err(c); }
-    var nf: f64 = _sng_usize_f64(game.player_count);
+    var nf: f64 = f64_from_u64(game.player_count);
     var mpcr: f64 = game.multiplier / nf;
     var each: f64 = 0.0;
     if (mpcr >= 1.0) { each = game.endowment; }
@@ -697,7 +697,7 @@ fn sng_tragedy_of_commons_from_json(text, n, out: *SngTragedyOfCommons, err: *Sn
     var kv[8];
     var cv[8];
     var e = _sng_json_open(&doc, text, end);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 3, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &kv); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &cv); }
@@ -788,7 +788,7 @@ fn sng_tragedy_of_commons_round(game: *SngTragedyOfCommons, extractions, n, out,
 fn sng_commons_nash_equilibrium(game: *SngTragedyOfCommons, out, cap, err: *SngError = 0): Result {
     var c = sng_tragedy_of_commons_validate(game, err);
     if (c != SNG_ERR_NONE) { return Err(c); }
-    var nf: f64 = _sng_usize_f64(game.player_count);
+    var nf: f64 = f64_from_u64(game.player_count);
     var den: f64 = nf + 1.0;
     var span: f64 = game.resource_capacity - game.extraction_cost;
     var each: f64 = span / den;
@@ -803,7 +803,7 @@ fn sng_commons_nash_equilibrium(game: *SngTragedyOfCommons, out, cap, err: *SngE
 fn sng_commons_social_optimum(game: *SngTragedyOfCommons, out, cap, err: *SngError = 0): Result {
     var c = sng_tragedy_of_commons_validate(game, err);
     if (c != SNG_ERR_NONE) { return Err(c); }
-    var nf: f64 = _sng_usize_f64(game.player_count);
+    var nf: f64 = f64_from_u64(game.player_count);
     var den: f64 = 2.0 * nf;
     var span: f64 = game.resource_capacity - game.extraction_cost;
     var each: f64 = span / den;
@@ -833,7 +833,7 @@ fn sng_repeated_game_discount(payoff: f64, rounds, discount_factor: f64, err: *S
         }
         return Err(_sng_fail_text(err, SNG_ERR_COMPUTATION_ERROR, "rounds must be > 0"));
     }
-    var rf: f64 = _sng_usize_f64(rounds);
+    var rf: f64 = f64_from_u64(rounds);
     var v: f64 = 0.0;
     if (delta == 1.0) {
         v = payoff * rf;

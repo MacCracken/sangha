@@ -17,9 +17,11 @@ Declare sangha in your `cyrius.cyml`, pinned by tag, and include its bundle:
 ```toml
 [deps.sangha]
 git = "https://github.com/MacCracken/sangha.git"
-tag = "2.0.1"
+tag = "2.0.3"
 modules = ["dist/sangha.cyr"]
 ```
+
+2.0.3 needs cyrius 6.7.24's stdlib, so pin that toolchain with it (`cyrius = "6.7.24"`), then run `cyrius deps`.
 
 ```cyrius
 include "dist/sangha.cyr"
@@ -137,8 +139,8 @@ refused. A JSON document holding a usize of 2⁶³ or more is refused as serde_j
 - **Strategies** for the iterated prisoner's dilemma are a function pointer and a context:
   `fn(opponent_last, ctx): i64`, returning `SNG_STRATEGY_COOPERATE` or `SNG_STRATEGY_DEFECT` (row 7).
 - **JSON** is serde_json 1.0.154's text, byte for byte (ADR-007). The validating types check after reading, as
-  1.1.0's `Deserialize` impls do. The reader also refuses a few malformed documents serde_json skips inside an unknown
-  member (row 14).
+  1.1.0's `Deserialize` impls do. The reader also refuses two things that serde_json skips inside an unknown member:
+  nesting past 128 levels, and a lone surrogate escape (row 14).
 - **`Debug`** is not carried; JSON is the stable text form (row 13).
 
 ## bhava: the sociology feature, call by call

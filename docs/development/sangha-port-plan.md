@@ -14,7 +14,9 @@
 > - The Rust → Cyrius mapping (§1.2, §7) comes from the Cyrius 6.7.18 guide, the stdlib source and vidya's examples.
 >   Probes against the installed toolchain checked it on 2026-12-02. It does not come from sibling ports.
 >
-> ▶ **On Cyrius 6.7.18.**
+> ▶ **The port was planned and done on Cyrius 6.7.18**, and §0–§7 describe it as it was. sangha is on 6.7.24 since
+> 2.0.3, which replaced the vendored primitives (P4), the vendored fmtf and the JSON pre-pass (P7) with ganita's and
+> bayan's own (§8).
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted P1–P13** (§0.2) the same day ("Accept all"), and
 > ADR 004 records them. **M0 is done** (2026-12-02), in parts:
@@ -42,7 +44,7 @@
 > (a step's buffer refused over the adjacency's table) is done. **M7 part 1** (the doc test and the gated example) is
 > done the same day, and **part 2** (the migration guide, the API map, README and getting-started, their code a gate).
 > **M7 is done** the same day (`VERSION` 2.0.0, the CHANGELOG's 2.0.0 section, the release gates): **the port is
-> complete**. Next: the maintainer's tag, then the roadmap's post-port releases.
+> complete**. The releases since are the last rows of §10's table, and the roadmap has what comes next.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -636,29 +638,31 @@ Nothing observable is dropped beyond §3.3 row 13.
 A ledger, as pramana keeps one (§10 there, ADR 008). Each stand-in carries an `UPSTREAM(Ln)` note in the source once it
 lands in `src/` (from M1), and converts when the library ships, with its parity rows re-run.
 `scripts/upstream_ledger.py --check` joins the gates at M1, with the first note. The drafts are in
-[`issues/`](issues/README.md) (M0 step 10, 2026-12-02); none is filed yet, as the maintainer files them.
+[`issues/`](issues/README.md) (M0 step 10, 2026-12-02), a closed row's in its `archived/`. sangha's were not filed: the
+maintainer files them. Every one that is closed was fixed upstream from a sibling's report of the same gap.
+
+A row closes when the toolchain pin carries the fix its request cell names. Ten closed in 2.0.3 (2026-12-24, cyrius
+6.7.24, with ganita 1.5.1 and bayan 1.11.7); L5 and L6 are open.
 
 | # | Status | Stand-in | Gap | Upstream request | Converts to | Parity rows to re-run |
 |---|---|---|---|---|---|---|
-| L1 | open | `src/crmath.cyr` and `src/crmath_data.cyr` (M1 part 2b, vendored from pramana 2.0.1; from pramana 2.0.2 since sangha 2.0.2) | no shared correctly rounded `exp`, `ln`, `expm1`, `log1p`, `pow` | ganita: addendum to `2026-11-09-correctly-rounded-exp-sin-cos-hypot` (resolved in ganita 1.3.0 as an opt-in tier, and archived) | ganita's tier | `math` class C, every class-C module row |
-| L2 | open | `src/math.cyr`'s `_sng_min` / `_sng_max` / `_sng_clamp` (M1 part 2a; probe 1) | `f64_min`/`f64_max` drop NaN only as the first operand; ±0 returns the second | cyrius: addendum to `2026-11-11-f64-min-max-drop-nan-only-as-first-operand` | a stdlib maximumNumber with IEEE 754-2019 zeros | `math` max/min/clamp |
-| L3 | open | `src/sort.cyr` (M1 part 4; probe 4) | no slice sort or select by total order (`vec_sort_by` takes a vec, `vec_select_nth` aborts) | cyrius: addendum to `2026-11-11-no-stable-sort` | a stdlib slice sort with a key | inequality, collective (median, trimmed mean), network (clustering) |
-| L4 | open | `src/adjacency.cyr`'s per-node arrays (M1 part 4), `src/pool.cyr`'s counted freelist wrapper and pool, `src/json.cyr`'s document-size guard (M1 part 3b; ADR-008; probes 2, 3) | `vec` verbs abort (`vec_push_a` past `VEC_CAP_MAX` too, which a long JSON array reaches through bayan); no `vec_free`; growth keeps the old buffer | cyrius: addendum to `2026-11-11-vec-keeps-outgrown-buffer-and-aborts` | `vec` | network, trust, contagion soaks |
+| L1 | closed | `src/crmath.cyr` and `src/crmath_data.cyr`, vendored from pramana; removed in 2.0.3 | no shared correctly rounded `exp`, `ln`, `expm1`, `log1p`, `pow` | ganita: addendum to `2026-11-09-correctly-rounded-exp-sin-cos-hypot`, fixed in ganita 1.3.0 | converted: `ganita_f64_{exp,ln,expm1,log1p,pow}_cr`, behind `_sng_exp` … `_sng_powi` | `math` class C, every class-C module row |
+| L2 | closed | `src/math.cyr`'s `_sng_min` / `_sng_max` / `_sng_clamp`, kept as sangha's own rule (ADR-005 row 10) | `f64_min`/`f64_max` dropped NaN only as the first operand; of ±0 they return the second, which Rust allows | cyrius: addendum to `2026-11-11-f64-min-max-drop-nan-only-as-first-operand`, fixed in cyrius 6.7.21 | nothing to convert: the stdlib's now agree with Rust, and sangha's fix the zero's sign as well | `math` max/min/clamp |
+| L3 | closed | `src/sort.cyr`, kept on its merits (ADR-008's 2.0.3 amendment) | no slice sort or select by total order | cyrius: addendum to `2026-11-11-no-stable-sort`, fixed in cyrius 6.7.21 | nothing to convert: `f64_sort_stable` needs n words of scratch, and is slower from 80 elements up | inequality, collective (median, trimmed mean), network (clustering) |
+| L4 | closed | `src/json.cyr`'s document-size guard, removed in 2.0.3; `src/adjacency.cyr`'s lists and `src/pool.cyr`'s counted freelist and pool, kept as sangha's design (ADR-008) | `vec` verbs aborted (`vec_push_a` past `VEC_CAP_MAX` too, which a long JSON array or object reaches through bayan); no `vec_free`; growth kept the old buffer | cyrius: addendum to `2026-11-11-vec-keeps-outgrown-buffer-and-aborts`, fixed in cyrius 6.7.21 | converted: bayan refuses such an array or object itself, as out of memory | network, trust, contagion soaks |
 | L5 | open | `src/pool.cyr`'s `_sng_sz_add` / `_sng_sz_mul` (M1 part 3b; probe 3) | `+?` `-?` `*?` exit the process; nothing reports overflow | cyrius: new, `2026-12-02-no-checked-arithmetic-that-reports-overflow` | the stdlib's checked forms | the allocation-failure tests |
-| L6 | open | `src/math.cyr`'s `_sng_usize_f64` (M3a), `_sng_u128_add` and `_sng_u128_f64` (M3c part 1; probe 5) | no u128 → f64 (nor u64 ≥ 2⁶³) | cyrius: new, `2026-12-02-no-u128-to-f64-conversion` | `f64_from_u128` | network `average_path_length` |
-| L7 | open | `src/json.cyr`'s pre-pass, `_sng_json_lift` (M1 part 3b; probe 7; pramana's L11, cut down) | bayan reads integer `-0` as +0, refuses integers of magnitude ≥ 2⁶³, and accepts a raw control byte in a string | bayan: addendum to `2026-11-09-json-integer-above-i64-max-refuses-the-document` (resolved in bayan 1.11.2, 2026-12-07, and archived) | bayan's tree | every JSON read row |
-| L8 | open | CLAUDE.md's rule (bind a struct call to a local before a field store) | the field-store miscompile (probe 9) | cyrius: addendum to `2026-11-09-field-store-of-struct-call-copies-a-field-argument` | the fix | the step functions' rows |
-| L9 | open | M0 step 1's backup-and-restore (done) | `cyrius port` overwrites docs, including `docs/adr/README.md` | cyrius: addendum to `2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench` | — (one-time) | — |
-| L10 | open | `src/json.cyr`'s `_sng_json_w_reserve` (M1 part 3a) | `str_builder_putc` (under fmtf's printer) and `str_builder_add_json_str` end the process on a failed grow and have no non-aborting form; a grow never frees the outgrown buffer | cyrius: addendum to `2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer` | `str_builder_putc_a`, `str_builder_add_json_str_a` | every `json` write row |
-| L11 | open | `src/json.cyr`'s `_sng_json_big_exp` (M1 part 3b; pramana's L16) | the stdlib's number parser under bayan drops exponent digits past six significant ones: `0.` + 999,700 zeros + `1e1000000` (exactly 1e299) reads as 0.0 | cyrius: addendum to `2026-11-17-f64-parse-drops-exponent-digits-past-six` | a parser that takes any exponent | `json::read_f64`, every JSON read row |
-| L12 | open | `src/pool.cyr`'s `_sng_copy_words` (M2b part 1, in inequality's module until M4a brought its third user; pramana's L15) | `memcpy` moves one byte per iteration: 8,000 B take 27.8 µs, against 3.5 µs a word at a time | cyrius: addendum to `2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies` | `memcpy` | `gini_coefficient`, `lorenz_curve` |
+| L6 | open | `src/math.cyr`'s `_sng_u128_add` and `_sng_u128_f64` (M3c part 1; probe 5); its `_sng_usize_f64` (M3a) went in 2.0.3 | no u128 → f64 (a u64 ≥ 2⁶³ converts by `f64_from_u64` since cyrius 6.7.21) | cyrius: new, `2026-12-02-no-u128-to-f64-conversion` | `f64_from_u128` | network `average_path_length` |
+| L7 | closed | `src/json.cyr`'s pre-pass, `_sng_json_lift`; removed in 2.0.3 | bayan read integer `-0` as +0, refused integers of magnitude ≥ 2⁶³, and accepted a raw control byte in a string | bayan: addendum to `2026-11-09-json-integer-above-i64-max-refuses-the-document`, fixed in bayan 1.11.2 | converted: bayan's tree, with its `JTAG_UINT` | every JSON read row |
+| L8 | closed | CLAUDE.md's rule (bind a struct call to a local before a field store), no longer needed | the field-store miscompile (probe 9) | cyrius: addendum to `2026-11-09-field-store-of-struct-call-copies-a-field-argument`, fixed in cyrius 6.7.19 | the fix; probe 9 gates it | the step functions' rows |
+| L9 | closed | M0 step 1's backup-and-restore (done) | `cyrius port` overwrote docs, including `docs/adr/README.md` | cyrius: addendum to `2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench`, fixed in cyrius 6.7.20 | nothing to convert (one-time) | — |
+| L10 | closed | `src/json.cyr`'s `_sng_json_w_reserve`, which wrote the builder's fields itself; now the stdlib's own grow, through the builder's own Allocator | `str_builder_putc` and `str_builder_add_json_str` ended the process on a failed grow and had no non-aborting form; a grow never freed the outgrown buffer | cyrius: addendum to `2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer`, fixed in cyrius 6.7.21 | converted: the `_a` forms | every `json` write row |
+| L11 | closed | `src/json.cyr`'s `_sng_json_big_exp`; removed in 2.0.3 | the stdlib's number parser under bayan dropped exponent digits past six significant ones: `0.` + 999,700 zeros + `1e1000000` (exactly 1e299) read as 0.0 | cyrius: addendum to `2026-11-17-f64-parse-drops-exponent-digits-past-six`, fixed in cyrius 6.7.20 | converted: the stdlib's parser | `json::read_f64`, every JSON read row |
+| L12 | closed | `src/pool.cyr`'s `_sng_copy_words` and `_sng_move_words`; removed in 2.0.3 | `memcpy` moved one byte per iteration: 8,000 B took 27.8 µs, against 3.5 µs a word at a time | cyrius: addendum to `2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies`, fixed in cyrius 6.7.19 | converted: `memcpy` and `memmove` | `gini_coefficient`, `lorenz_curve` |
 
 Not in the ledger, since sangha has no stand-in for them:
 - exponent literals: the constants are generated positionally (§4 step 6);
 - `#derive` shapes: the codecs are hand-written by decision (ADR-007);
 - a scoped allocator: the pool and freelist cover it (ADR-008).
-
-Vendored-source `--check`s report SKIP where the sibling checkouts are absent, as in CI (pramana's roadmap).
 
 2026-12-09 (2.0.2): two requests were resolved upstream after 2.0.1 and moved to their repos' `archived/` folders:
 L1's in ganita 1.3.0 and L7's in bayan 1.11.2. `scripts/upstream_ledger.py` now reports an archived original as
@@ -666,14 +670,21 @@ resolved upstream, where it failed before. Both rows stay open: the cyrius 6.7.1
 carries ganita 1.2.15 and bayan 1.11.1, so each stand-in converts at the toolchain update that moves the pin, with
 its parity rows re-run then.
 
+2026-12-24 (2.0.3): that update came with cyrius 6.7.24. Every request sangha shared with a sibling is fixed in it, so
+ten rows closed, each with its parity rows re-run on three targets ([`port-parity.md`](port-parity.md) §42).
+`scripts/upstream_ledger.py` now holds each closed row's release against the pin, refuses an open row whose fix the
+pin carries, and checks that the `issues/` index links every draft where it is. L5 and L6 are sangha's own two
+requests, new when they were drafted, and still open: the checked operators of `lib/overflow.cyr` wrap, saturate or
+exit, and no function converts a u128 to f64.
+
 ---
 
 ## 9. After 2.0.0
 
 The [roadmap](roadmap.md) holds the post-port work, replanned at 2.0.1 (2026-12-03) into three lines.
 - **2.0.x** changes no API and no value: 2.0.1, the P(-1) pass (done); retiring `rust-old/`, after carrying over the
-  architecture overview and the bench baseline; bhava's move to 2.0; the upstream conversions (§8); performance and
-  docs.
+  architecture overview and the bench baseline; bhava's move to 2.0 (done, at 2.0.2); the upstream conversions (§8:
+  ten of twelve done, in 2.0.3); performance and docs.
 - **2.1** takes the accuracy report's findings and 1.1.0's "Known model limitations", each as its own decision. It
   needs an ADR first: for the functions it changes, the exact answer replaces 1.1.0's operation order as the reference
   (ADR-004, P11), and the seeded generators stay bit-identical (P10). The model decisions: distrust propagation
@@ -701,3 +712,4 @@ The [roadmap](roadmap.md) holds the post-port work, replanned at 2.0.1 (2026-12-
 | M7 Release 2.0.0 | ✅ **done 2026-12-03. Part 3**: `VERSION` 2.0.0, the CHANGELOG's [2.0.0] section (Breaking, with the migration guide), SECURITY.md and CONTRIBUTING.md for the release, the release gates. The port is complete. **Part 2 done 2026-12-03**: `docs/guides/migration-2.0.md` (bhava's calls item by item), `docs/guides/api-map.md` (197 items, generated and gated), README and getting-started for 2.0.0, every code block built and run by `scripts/doc_snippets.py` in the gates. **Part 1 done 2026-12-03**: the doc test in `tests/sangha.tcyr` through `dist/sangha.cyr`; `docs/examples/basic.cyr` with `basic.expected` written by gen.py and compared byte for byte by the gates. Next: part 3 | every module's rows, 61,371 | 426 of 426 (411 unit, 14 integration, 1 doc) | 39 of 39 twins | |
 | 2.0.1 P(-1) pass | ✅ **done 2026-12-03**, after the port: the repairs (part 1), nine performance changes with the same bits (part 2), the roadmap replanned and the release (part 3); [`port-parity.md`](port-parity.md) §40 | 61,377 (six VoteResult rows added, one changed) | 426 of 426 | 39 of 39 twins, 1.3–16× Rust | gates green in 465 s on four targets |
 | 2.0.2 bhava's re-pin | ✅ **prepared 2026-12-09** for the maintainer to tag: pramana 2.0.2 re-vendored (kimiya 2.0.2's tables as `const` literals, a signaling NaN quieted), sangha's three lookup tables as `const` literals (`.bss` 67,800 → 9,656 B on x86_64 ELF), the migration guide's bhava section at 2.1.0's calls; [`port-parity.md`](port-parity.md) §41 | 61,377, unchanged; every module's digest of every result word 2.0.1's on three targets | 426 of 426 | 39 of 39 twins, no change | gates green in 451 s on four targets |
+| 2.0.3 cyrius 6.7.24 | ✅ **prepared 2026-12-24** for the maintainer to tag: the pin from 6.7.18 to 6.7.24 (ganita 1.5.1, bayan 1.11.7); ten of §8's twelve rows closed, their stand-ins removed (the vendored primitives, the JSON pre-pass, the word copies) or kept on their merits, and the vendored printer replaced by bayan's; a repeated unknown key reads (ADR-005 row 14); a writer grows a builder through its own Allocator; a generated network's first list blocks beside its table; [`port-parity.md`](port-parity.md) §42 | 61,377, unchanged; two rows from accepted to ok (61,354 and 23) | 426 of 426 | 39 of 39 twins; all 67 rows faster than 2.0.2's, the median at 0.70 of its time | gates green in 950 s on four targets |

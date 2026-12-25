@@ -4,7 +4,6 @@
 # quicksort quadratic, at 10^5 elements. And (M4a part 2) the sort of a window of ranks, against the reference.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/sort.cyr"
 

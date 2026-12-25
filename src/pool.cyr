@@ -25,8 +25,6 @@
 # UPSTREAM(L5): cyrius: new, 2026-12-02-no-checked-arithmetic-that-reports-overflow (drafted in docs/development/
 #   issues/). `_sng_sz_add` and `_sng_sz_mul` stand in for checked forms that report overflow; convert once the stdlib
 #   has them, and re-run the allocation-failure tests.
-# UPSTREAM(L4): cyrius: addendum to 2026-11-11-vec-keeps-outgrown-buffer-and-aborts (drafted). The counted allocator
-#   and the pool stand in for a `vec` that frees what it outgrows and reports a failed grow.
 
 # ── checked sizes ───────────────────────────────────────────────────────────────────────
 
@@ -47,35 +45,6 @@ fn _sng_sz_mul(a, b): i64 {
     if (a == 0 || b == 0) { return 0; }
     if (a > 9223372036854775807 / b) { return 0 - 1; }
     return a * b;
-}
-
-# Copies n words from src to dst (inequality's sorted copies, collective's ballots and scores; M3's
-# third user moved it here from src/inequality.cyr).
-#
-# UPSTREAM(L12): cyrius: addendum to 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies (drafted). `memcpy`
-#   moves a byte per iteration, 7.9× slower than this loop on 1,000 doubles; convert once it moves words.
-fn _sng_copy_words(dst, src, n): i64 {
-    var k = 0;
-    while (k < n) {
-        store64(dst + k * 8, load64(src + k * 8));
-        k = k + 1;
-    }
-    return 0;
-}
-
-# `_sng_copy_words` for ranges that may overlap (2.0.1): when dst lies inside src past its start, the words go last
-# first, so each is read before it is overwritten, at any offset; otherwise first to last, which an overlap with dst
-# below src also survives. memmove's rule, a word at a time.
-fn _sng_move_words(dst, src, n): i64 {
-    if (dst > src && dst < src + n * 8) {
-        var k = n - 1;
-        while (k >= 0) {
-            store64(dst + k * 8, load64(src + k * 8));
-            k = k - 1;
-        }
-        return 0;
-    }
-    return _sng_copy_words(dst, src, n);
 }
 
 # 1 when the bytes [a, a + an) and [b, b + bn) overlap (both lengths positive), else 0. A function that writes a

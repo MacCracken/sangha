@@ -6,7 +6,6 @@
 # the record's detail text (`_sng_error_detail`); the Display text, prefix included, is `sng_error_message`'s.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 
 var _te_buf[1100];

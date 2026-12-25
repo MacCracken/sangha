@@ -45,7 +45,8 @@ Sangha follows these security-relevant design principles:
 - **Input validation at boundaries**: Every public function validates parameters before computation. NaN, infinity, negative values, and out-of-bounds indices are rejected.
 - **No I/O**: Pure computation library with no file, network, or system access.
 - **Minimal dependencies**: Rust 1.1.0 depends on `serde`, `thiserror` and `libm` only. The Cyrius port depends on the
-  Cyrius stdlib alone, plus vendored, sha256-pinned copies of sibling routines (ADR-006, ADR-007).
+  Cyrius stdlib alone, at the version its `cyrius.cyml` pins and with the hashes in `cyrius.lock`. It carries no
+  vendored copy of a sibling's code since 2.0.3 (ADR-006, ADR-007).
 - **Supply chain**: Rust 1.x used `cargo-audit` and `cargo-deny`. The Cyrius port uses `cyrius audit`,
   `cyrius deps --locked` against the committed `cyrius.lock`, and `cyrius fuzz` on every reader of untrusted input.
 - **Checked arithmetic**: Floating-point validation via `validate_finite`, `validate_positive`, `validate_non_negative` helpers. No silent NaN propagation.
@@ -58,18 +59,18 @@ Sangha follows these security-relevant design principles:
 - **Buffers and their inputs.** A buffer overlapping a contagion step's input, or laid over a network's table of
   lists, is refused. `lorenz_curve` and `tragedy_of_commons_round` give the same result for any overlap (2.0.1). One
   laid inside an adjacency list's entries can only give a wrong result, never a crash (ADR-008).
-- **Untrusted JSON.** Every `sng_*_from_json` refuses a document nested past 128 containers on its own count, whatever
-  bayan's writable `_JP_MAX_DEPTH` is set to (2.0.1). A reader builds the document's whole tree before it reads it, in
-  up to about 66 bytes of memory a byte of text, even when it then refuses the document (ADR-007's 2.0.1 amendment).
-  Bound the length of a document you did not write before you read it.
+- **Untrusted JSON.** Every `sng_*_from_json` refuses a document nested past 128 containers, a limit it gives bayan with
+  each parse, whatever bayan's writable `_JP_MAX_DEPTH` is set to (2.0.1). A reader builds the document's whole tree
+  before it reads it, in up to about 40 bytes of memory a byte of text, even when it then refuses the document
+  (ADR-007's 2.0.3 amendment). Bound the length of a document you did not write before you read it.
 - **Untrusted networks.** `sng_trust_propagation` runs one layer a hop until a layer changes nothing. On some valid
   networks that never happens, so it runs all `max_hops` layers, as 1.1.0 does (38 ns a layer on 3 agents). Bound
   `max_hops` for a network you did not build.
 - **Process-wide state.** sangha's mutable globals are tables and counters any code in the process can write: the
   prisoner's dilemma payoffs, which `sng_prisoners_dilemma` and the iterated game read, `SNG_DUNBAR_LAYERS`, which
   consumers read, and the pool's counters. In-process code is trusted. `_sng_*` names are internal: `_sng_alloc_fail_after`, the suite's allocation-failure hook, is in
-  the bundle and fails a later allocation in any thread. The stdlib's `VEC_CAP_MAX`, which bayan reads at every push,
-  must not be lowered while another thread reads JSON.
+  the bundle and fails a later allocation in any thread. The stdlib's `VEC_CAP_MAX` is a writable global too: a
+  document's array of more elements, or its object of more members, is refused as out of memory.
 - **Threads.** Functions keep no results between calls, and the per-call scratch pool claims its slots atomically
   (ADR-008). sangha's suite has no threaded test yet, so calls from several threads are untested.
 

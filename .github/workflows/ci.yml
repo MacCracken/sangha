@@ -28,8 +28,10 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Downloaded whole before it runs: a cut connection then fails the step instead of running half a script.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Resolve dependencies
@@ -59,13 +61,12 @@ jobs:
         run: cyrius distlib --check
 
       - name: Parity and upstream bookkeeping (no Rust is run; rust-old/ is read as text)
-        # The upstream ledger reports the sibling repositories' issues as unverified here, and vendor_crmath.py SKIP
-        # (CI checks out sangha alone; scripts/gates.sh runs both against the siblings).
+        # The upstream ledger reports the sibling repositories' issues as unverified here (CI checks out sangha alone;
+        # scripts/gates.sh runs it beside the siblings).
         run: |
           python3 -I -B scripts/surface_parity.py .
           python3 -I -B scripts/rust_test_ledger.py . --check
           python3 -I -B scripts/upstream_ledger.py --check
-          python3 -I -B scripts/vendor_crmath.py --check
 
   reference:
     # The golden corpus against its accurate models (ADR-004): Python and MPFR, no Rust toolchain. rust-old/ is read
@@ -87,7 +88,7 @@ jobs:
       - name: Every golden row against an independent model
         run: python3 -I -B scripts/oracle/validate.py .
 
-      - name: The vendored tables of the correctly rounded primitives, recomputed from MPFR
+      - name: The tables of ganita's correctly rounded primitives, recomputed from MPFR
         run: python3 -I -B scripts/oracle/crmath_tables.py
 
       - name: The accuracy report is current (every float row against its exact answer; distances are not gated)

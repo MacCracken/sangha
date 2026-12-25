@@ -6,16 +6,13 @@
 #
 # Reads the reference's build/probes/p7_docs.tsv: each document's value as serde's derive walks it (the leaves) and
 # serde_json's bytes for it. For every document:
-# - writes it from the leaves, through the pieces the port's codecs (ADR-007) are made of: `_sng_fmt_f64_json` (the
-#   vendored fmtf: zmij's shortest digits, `null` for NaN and ±inf), the stdlib's JSON string escaper
-#   (`str_builder_add_json_str`), integers, `null`, unit variants as strings, and object and array punctuation. The
-#   bytes must be serde_json's;
-# - parses serde_json's bytes with bayan, after the pre-pass below, and walks the tree against the leaves: every key in
-#   order, every f64 bit for bit (a non-finite one as `null`), every integer, string and variant.
+# - writes it from the leaves, through the pieces the port's codecs (ADR-007) are made of: `bayan_f64_to_json_serde`
+#   (zmij's shortest digits, `null` for NaN and ±inf), the stdlib's JSON string escaper (`str_builder_add_json_str`),
+#   integers, `null`, unit variants as strings, and object and array punctuation. The bytes must be serde_json's;
+# - parses serde_json's bytes with bayan and walks the tree against the leaves: every key in order, every f64 bit for
+#   bit (a non-finite one as `null`), every integer, string and variant.
 # Then parses each number text of build/probes/p7_floats.tsv alone and prints its bits, against Python's correctly
 # rounded `float`. Lines starting "= " are compared with the reference; "p7: " lines explain a difference.
-
-include "src/fmtf.cyr"
 
 # Print a C string.
 fn p7_s(t) {
@@ -190,9 +187,8 @@ fn p7_write(sb, p, n) {
             _p7_after_key = 1;
         } elif (c == 102) {
             p7_value_prefix(sb);
-            var x: f64 = 0.0;
-            store64(&x, p7_hexword(_p7_ts + 2));
-            _sng_fmt_f64_json(sb, x);
+            var nb[32];
+            str_builder_add(sb, str_new(&nb, bayan_f64_to_json_serde(p7_hexword(_p7_ts + 2), &nb)));
         } elif (c == 117) {
             p7_value_prefix(sb);
             str_builder_add_int(sb, p7_decval(_p7_ts + 2, _p7_tl - 2));
@@ -214,97 +210,6 @@ fn p7_write(sb, p, n) {
         }
     }
     return 0;
-}
-
-# ── the pre-pass (pramana's L11 stand-in, cut to what sangha's readers need) ──
-# bayan's tree reads the integer `-0` as +0 and refuses an integer at or above 2^63; serde_json reads `-0` as -0.0
-# into an f64 and a large integer as its correctly rounded double. Before parsing, every integer token (no `.`, `e`
-# or `E`) that is `-0` or has a magnitude of 2^63 or more gets `.0` appended, so bayan reads it as a float. A usize
-# reader then refuses it, as ADR-005 row 5 refuses any count of 2^63 or more. Strings are copied untouched.
-
-# 1 when the n digits at p (no leading zero) are at most 9223372036854775807's.
-fn p7_fits_i64(p, n) {
-    if (n < 19) { return 1; }
-    if (n > 19) { return 0; }
-    var bound = "9223372036854775807";
-    var k = 0;
-    while (k < 19) {
-        var a = load8(p + k);
-        var b = load8(bound + k);
-        if (a < b) { return 1; }
-        if (a > b) { return 0; }
-        k = k + 1;
-    }
-    return 1;
-}
-
-# Rewrites src[0, n) into dst (room for 2n + 32 bytes); returns the new length.
-fn p7_lift(src, n, dst) {
-    var i = 0;
-    var o = 0;
-    var in_str = 0;
-    while (i < n) {
-        var c = load8(src + i);
-        if (in_str == 1) {
-            store8(dst + o, c);
-            o = o + 1;
-            i = i + 1;
-            if (c == 92 && i < n) {
-                store8(dst + o, load8(src + i));
-                o = o + 1;
-                i = i + 1;
-            } elif (c == 34) {
-                in_str = 0;
-            }
-        } elif (c == 34) {
-            in_str = 1;
-            store8(dst + o, c);
-            o = o + 1;
-            i = i + 1;
-        } elif (c == 45 || (c >= 48 && c <= 57)) {
-            var s = i;
-            var is_int = 1;
-            while (i < n) {
-                var d = load8(src + i);
-                if (d == 46 || d == 101 || d == 69) { is_int = 0; }
-                if ((d >= 48 && d <= 57) || d == 45 || d == 43 || d == 46 || d == 101 || d == 69) {
-                    i = i + 1;
-                } else {
-                    break;
-                }
-            }
-            var k = s;
-            while (k < i) {
-                store8(dst + o, load8(src + k));
-                o = o + 1;
-                k = k + 1;
-            }
-            if (is_int == 1) {
-                var ds = s;
-                if (load8(src + s) == 45) { ds = s + 1; }
-                var neg_zero = 0;
-                if (ds == s + 1 && i - ds == 1 && load8(src + ds) == 48) { neg_zero = 1; }
-                if (neg_zero == 1 || p7_fits_i64(src + ds, i - ds) == 0) {
-                    store8(dst + o, 46);
-                    store8(dst + o + 1, 48);
-                    o = o + 2;
-                }
-            }
-        } else {
-            store8(dst + o, c);
-            o = o + 1;
-            i = i + 1;
-        }
-    }
-    return o;
-}
-
-var _p7_lbuf = 0;
-
-# bayan's tree of src[0, n) after the pre-pass.
-fn p7_parse(src, n) {
-    var m = p7_lift(src, n, _p7_lbuf);
-    return bayan_json_v_parse_buf(_p7_lbuf, m);
 }
 
 # ── the reader check ──
@@ -507,11 +412,17 @@ fn p7_floats() {
     return 0;
 }
 
+# bayan's tree of src[0, n). As sangha's readers, it takes a number past f64's range as ±inf, which each value's own
+# reader then refuses: by default bayan refuses the whole text, and the reference's `float` reads 1e1000000 as inf.
+fn p7_parse(src, n) {
+    var ps[_JP_STATE_SIZE];
+    return bayan_json_v_parse_opts_a(default_alloc(), &ps, src, n, JSON_OPT_KEEP_OUT_OF_RANGE, 128);
+}
+
 # Everything; the done line marks a complete run.
 fn main() {
     alloc_init();
     _p7_sbuf = alloc(4096);
-    _p7_lbuf = alloc(65536);
     if (p7_docs() != 0) { return 1; }
     if (p7_floats() != 0) { return 1; }
     p7_s("p7_json: done");

@@ -2,11 +2,8 @@
 # then the port's own: 1.1.0's messages, the slice refusals (ADR-005 row 5) and the Opinion reader's order (row 15).
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/opinion.cyr"

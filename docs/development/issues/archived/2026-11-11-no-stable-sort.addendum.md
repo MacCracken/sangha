@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-11-no-stable-sort.md -->
 
+> **Closed in cyrius 6.7.21; no longer an upstream row since sangha 2.0.3 (2026-12-24, cyrius 6.7.24).** `lib/sort.cyr`
+> has the slice sort by total order this asked for, `f64_sort_stable(ptr, n, tmp)`, and `vec_try_select_nth` selects
+> without aborting. sangha keeps `src/sort.cyr`, now on its merits: at M1 part 4 it became an introsort on inline keys,
+> which needs no scratch where `f64_sort_stable` takes n words, sorts a window, selects on a slice, and is faster from
+> 80 elements up (ADR-008's 2.0.3 amendment has the numbers).
+
 ## Also needed: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha needs a sort and select on a raw f64 slice by `f64::total_cmp`, and an integer slice sort. That covers Gini and

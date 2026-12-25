@@ -40,7 +40,8 @@ P1–P13 in its §0.2 are accepted as written. In short:
   row 1).
 - **Initialization**: `cyrius port` on Cyrius 6.7.18, then the repairs in the plan's §4 step 2.
 - **ADR-001 carries over.** Domain modules still never use each other. In place of "only `error.rs`", they share a
-  foundation layer: `error`, `math`, `crmath`, `json`, `adjacency`, `pool`, `sort` and `constants`.
+  foundation layer: `error`, `math`, `crmath`, `json`, `adjacency`, `pool`, `sort` and `constants`. (`crmath` left it
+  in 2.0.3: its functions are ganita's, which `math` calls. ADR-006.)
 
 ## Consequences
 

@@ -333,3 +333,30 @@ A root-byte check would catch the wrong-type document, but not the same array hi
 not added. The arena's growth now stops at its stated limit (128 bytes a byte plus 64 KiB): 2.0.0 doubled the last
 claim past it, by up to 64 KiB. A caller reading untrusted JSON bounds the document's length (SECURITY.md). A reader
 that builds only the value it reads is on the roadmap.
+
+## Amendment, 2026-12-24 (2.0.3): bayan's printer, no pre-pass, and a builder's own Allocator
+
+cyrius 6.7.24 carries bayan 1.11.7, which closes every gap this ADR worked around. No golden row moved, but for the two
+of ADR-005 row 14 that now read.
+
+- **The printer.** bayan 1.11.2 writes the shortest digits: `bayan_f64_to_json_serde` is serde_json's form and
+  `bayan_f64_to_display` Rust's Display. The vendored `src/fmtf.cyr` and `scripts/vendor_fmtf.py` are gone. The
+  alternative this ADR rejected, "bayan's printer: not shortest", was right about the printer of its day.
+  `_sng_json_f64_int` keeps 2.0.1's path for whole numbers.
+- **The reader has no pre-pass** (ledger rows L7, L11). bayan reads `-0` as −0.0, an integer from 2⁶³ to 2⁶⁴ − 1 as
+  itself (`JTAG_UINT`), any other integer past an i64 as the nearest f64, and any exponent; it refuses a raw control
+  byte; and it takes the nesting limit as an argument, so no global can raise it (the 2.0.1 review's finding).
+  Two options leave to the reader what serde_json judges only where it reads a value:
+  `JSON_OPT_KEEP_DUPLICATES` and `JSON_OPT_KEEP_OUT_OF_RANGE`.
+- **A string that is not UTF-8.** bayan 1.11.7 refuses one anywhere, and has no option to keep it. serde_json refuses it
+  only where it reads a string or a key; inside an ignored member it is skipped. So a document that bayan refuses at a
+  byte that is not ASCII is parsed again from a copy in which such bytes are marked (`_sng_json_mark`), and the reader
+  refuses a marked string when it reads one. Such a document costs a second parse, and no other pays anything.
+- **The document-size guard is gone** (ledger row L4). An array of more than `VEC_CAP_MAX` elements, or an object of
+  more members, no longer ends the process: bayan answers "out of memory", and so does the reader.
+- **What a document costs.** bayan's tree takes less: up to 40 bytes of arena a byte of text (arrays nested one in the
+  other), 37 for the array of empty arrays that took 66, 8 to 17 for a weighted network. The arena starts at 24 bytes
+  a byte as before (the network reader's at 40, where it was 48), and its limit is 64 bytes a byte, where it was 128.
+- **The writers** use the stdlib's non-aborting forms (ledger row L10). They grow the caller's builder through the
+  Allocator it was made with. Until 2.0.3 they grew it through the default allocator whatever made it, so a builder on
+  an arena or a freelist left it at its first growth, and the outgrown buffer was never given back.

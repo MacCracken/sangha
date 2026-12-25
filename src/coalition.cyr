@@ -98,7 +98,7 @@ fn sng_coalition_game_new(out: *SngCoalitionGame, player_count, values, count, e
     if (c != SNG_ERR_NONE) { return c; }
     var p = _sng_alloc(_sng_sz_mul(count, 8));
     if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-    _sng_copy_words(p, values, count);
+    memcpy(p, values, count * 8);
     out.player_count = player_count;
     out.values = p;
     out.count = count;
@@ -166,7 +166,7 @@ fn sng_coalition_game_clone(out: *SngCoalitionGame, g: *SngCoalitionGame, err: *
     if (g.count > 0) {
         p = _sng_alloc(_sng_sz_mul(g.count, 8));
         if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-        _sng_copy_words(p, g.values, g.count);
+        memcpy(p, g.values, g.count * 8);
     }
     out.player_count = g.player_count;
     out.values = p;
@@ -259,7 +259,7 @@ fn sng_coalition_game_from_json(text, n, out: *SngCoalitionGame, err: *SngError 
     var slots[16];
     var pc[8];
     var e = _sng_json_open(&doc, text, end);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &pc); }
     var p = 0;
     var count = 0;
@@ -296,7 +296,7 @@ fn sng_shapley_values_new(out: *SngShapleyValues, values, count, err: *SngError 
     if (count > 0) {
         p = _sng_alloc(_sng_sz_mul(count, 8));
         if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-        _sng_copy_words(p, values, count);
+        memcpy(p, values, count * 8);
     }
     out.values = p;
     out.count = count;
@@ -368,7 +368,7 @@ fn sng_shapley_values_from_json(text, n, out: *SngShapleyValues, err: *SngError 
     var doc[_SNG_JSON_DOC_SIZE];
     var slots[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 1, &slots); }
     var p = 0;
     var count = 0;
     if (e == SNG_ERR_NONE) { e, p, count = _sng_json_f64_vec(load64(&slots)); }
@@ -439,6 +439,34 @@ fn sng_stability_status_from_json(text, n, out, err: *SngError = 0): i64 {
 
 # ── the analyses ───────────────────────────────────────────────────────────────────────
 
+# One player's Shapley value: the sum, over every coalition s of the others (a subset of the mask `others`, from the
+# empty one up), of weight[|s|] · (v(s and the player) − v(s)), the player being the mask `bit`. A function of its own
+# so that its loop's variables, s above all, stay in registers (2.0.3).
+#must_use
+fn _sng_shapley_sum(v, others, bit, weight): f64 {
+    var acc: f64 = 0.0;
+    var s = 0;
+    var going = 1;
+    while (going == 1) {
+        var with: f64 = load64(v + (s | bit) * 8);
+        var without: f64 = load64(v + s * 8);
+        var marginal: f64 = with - without;
+        # |s|: `_sng_popcount` inline, the call being a seventh of the loop.
+        var x = s - ((s >> 1) & 0x5555555555555555);
+        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+        var ws: f64 = load64(weight + ((x * 0x0101010101010101) >> 56) * 8);
+        var term: f64 = ws * marginal;
+        acc = acc + term;
+        if (s == others) {
+            going = 0;
+        } else {
+            s = (s - others) & others;
+        }
+    }
+    return acc;
+}
+
 # `shapley_value(game)`: each player's Shapley value, `φᵢ = Σ_{S ⊆ N∖{i}} |S|!(n − |S| − 1)!/n! · (v(S ∪ {i}) −
 # v(S))`, by 1.1.0's recurrence (the file header). Fills out (drop it) with player_count values, none for no players.
 # SNG_ERR_NONE, or (out empty) the game's shape check (a null game too), SNG_ERR_OUT_OF_MEMORY, or
@@ -475,27 +503,7 @@ fn sng_shapley_value(game: *SngCoalitionGame, out: *SngShapleyValues, err: *SngE
     var i = 0;
     while (i < n) {
         var bit = 1 << i;
-        var others = full ^ bit;
-        var acc: f64 = 0.0;
-        var s = 0;
-        var going = 1;
-        while (going == 1) {
-            var with: f64 = load64(v + (s | bit) * 8);
-            var without: f64 = load64(v + s * 8);
-            var marginal: f64 = with - without;
-            # |S|: `_sng_popcount` inline, the call being a seventh of the loop.
-            var x = s - ((s >> 1) & 0x5555555555555555);
-            x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
-            x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
-            var ws: f64 = load64(&weight + ((x * 0x0101010101010101) >> 56) * 8);
-            var term: f64 = ws * marginal;
-            acc = acc + term;
-            if (s == others) {
-                going = 0;
-            } else {
-                s = (s - others) & others;
-            }
-        }
+        var acc: f64 = _sng_shapley_sum(v, full ^ bit, bit, &weight);
         store64(phi + i * 8, load64(&acc));
         i = i + 1;
     }
@@ -721,7 +729,7 @@ fn sng_coalition_structure_new(out: *SngCoalitionStructure, members, lens, n, er
         start = start + load64(lens + k * 8);
         k = k + 1;
     }
-    if (total > 0) { _sng_copy_words(p + 2 * n * 8, members, total); }
+    if (total > 0) { memcpy(p + 2 * n * 8, members, total * 8); }
     out.block = p;
     out.count = n;
     out.total = total;
@@ -796,7 +804,7 @@ fn sng_coalition_structure_clone(out: *SngCoalitionStructure, s: *SngCoalitionSt
     var ok[8];
     var p = _sng_cs_block(s.count, s.total, &ok);
     if (load64(&ok) == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-    if (p != 0) { _sng_copy_words(p, s.block, 2 * s.count + s.total); }
+    if (p != 0) { memcpy(p, s.block, (2 * s.count + s.total) * 8); }
     out.block = p;
     out.count = s.count;
     out.total = s.total;
@@ -849,7 +857,7 @@ fn sng_coalition_structure_from_json(text, n, out: *SngCoalitionStructure, err: 
     var doc[_SNG_JSON_DOC_SIZE];
     var slots[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 1, &slots); }
     var lv = load64(&slots);
     if (e == SNG_ERR_NONE && bayan_json_v_tag(lv) != JTAG_ARR) { e = SNG_ERR_DESERIALIZE; }
     var count = 0;
@@ -931,10 +939,10 @@ fn sng_merge_coalitions(s: *SngCoalitionStructure, i, j, out: *SngCoalitionStruc
         if (k != hi) {
             var len = _sng_cs_len(s, k);
             var dst = p + (2 * n + start) * 8;
-            if (len > 0) { _sng_copy_words(dst, _sng_cs_at(s, k), len); }
+            if (len > 0) { memcpy(dst, _sng_cs_at(s, k), len * 8); }
             if (k == lo) {
                 var extra = _sng_cs_len(s, hi);
-                if (extra > 0) { _sng_copy_words(dst + len * 8, _sng_cs_at(s, hi), extra); }
+                if (extra > 0) { memcpy(dst + len * 8, _sng_cs_at(s, hi), extra * 8); }
                 len = len + extra;
             }
             store64(p + w * 16, start);
@@ -980,14 +988,14 @@ fn sng_split_coalition(s: *SngCoalitionStructure, coalition_idx, split_point, ou
     while (k < s.count) {
         var len = _sng_cs_len(s, k);
         if (k == coalition_idx) { len = split_point; }
-        if (len > 0) { _sng_copy_words(p + (2 * n + start) * 8, _sng_cs_at(s, k), len); }
+        if (len > 0) { memcpy(p + (2 * n + start) * 8, _sng_cs_at(s, k), len * 8); }
         store64(p + k * 16, start);
         store64(p + k * 16 + 8, len);
         start = start + len;
         k = k + 1;
     }
     var right = whole - split_point;
-    _sng_copy_words(p + (2 * n + start) * 8, _sng_cs_at(s, coalition_idx) + split_point * 8, right);
+    memcpy(p + (2 * n + start) * 8, _sng_cs_at(s, coalition_idx) + split_point * 8, right * 8);
     store64(p + s.count * 16, start);
     store64(p + s.count * 16 + 8, right);
     out.block = p;

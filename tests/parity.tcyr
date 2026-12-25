@@ -27,7 +27,7 @@
 # - `sort` rows (M1 part 4): src/sort.cyr's total-order sort and select of f64s and its integer sort, class A;
 # - `population` rows (M2a part 1): src/population.cyr, class B (the scalar models), T (`sir_trajectory`, every
 #   frame) and A (SirState's new and JSON); a failure is its code and 1.1.0's message. A JSON read that Rust accepts
-#   and bayan refuses for an ignored member's depth, repeated key or lone surrogate is ADR-005 row 14 (accepted);
+#   and bayan refuses for an ignored member's depth or lone surrogate escape is ADR-005 row 14 (accepted);
 # - `influence` and `group` rows (M2a part 2): src/influence.cyr and src/group.cyr, class A (conformity's boolean,
 #   TuckmanStage's JSON), B and C (`social_loafing`, its ln, at 0 ulp);
 # - `opinion` and `inequality` rows (M2b part 1): src/opinion.cyr and src/inequality.cyr, class B (Deffuant, the echo
@@ -41,17 +41,14 @@
 # - `lcg` rows (M1 part 2a): src/math.cyr's SngLcg, every stream and the FNV-1a digests of 10^6 words, class A;
 # - `math` rows (M1 parts 2a, 2b): the IEEE builtins `f64::sqrt` (f64_sqrt) and `f64::abs` (f64_abs), src/math.cyr's
 #   Rust-semantics helpers (`max`, `min`, `clamp`, `total_cmp`, `midpoint`, the -0.0-seeded `sum`), math.rs's own
-#   `clamp01` and `mean`, and its float shims over the vendored correctly rounded primitives (ADR-006): `f64::exp`,
+#   `clamp01` and `mean`, and its float shims over ganita's correctly rounded primitives (ADR-006): `f64::exp`,
 #   `f64::exp_m1`, `f64::ln`, `f64::ln_1p` and `f64::powi` (`powi`'s exponent is an `i:` input), class C at 0 ulp.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/adjacency.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/sort.cyr"
@@ -1024,7 +1021,7 @@ fn _par_game_theory(fp, fl): i64 {
 }
 
 # The deepest nesting of the n bytes at p: containers open at once, counted outside strings (an escaped quote stays
-# inside). The harness's own count, so that a pre-pass refusing too much or too little is seen.
+# inside). The harness's own count, so that a reader refusing too much or too little is seen.
 fn _par_json_depth(p, n): i64 {
     var depth = 0;
     var most = 0;
@@ -1047,22 +1044,19 @@ fn _par_json_depth(p, n): i64 {
     return most;
 }
 
-# 1 when the document at the current row's input 0 is refused for one of the checks serde_json skips in an unknown
-# member (ADR-005 row 14): nesting past 128 (refused by the pre-pass itself from 2.0.1, whatever bayan's writable
-# `_JP_MAX_DEPTH` says), or, by bayan after the pre-pass, a repeated key or a lone surrogate escape.
+# 1 when the document at the current row's input 0 is refused for one of the two things serde_json lets through in an
+# unknown member and bayan refuses anywhere (ADR-005 row 14): nesting past 128, by the harness's own count, or a lone
+# surrogate escape, by bayan's own reason. A repeated key is not one of them: the readers take it since 2.0.3.
 fn _par_bayan_strict(): i64 {
     var n = 0;
     var p = _par_in_bytes(0, &n);
     if (p == 0) { return 0; }
-    var buf = alloc(2 * n + 32);
-    var m = _sng_json_lift(p, n, buf, 2 * n + 32);
-    if (m == 0 - 1 && _par_json_depth(p, n) > 128) { return 1; }
-    if (m < 0) { return 0; }
-    if (bayan_json_v_parse_buf(buf, m) != 0) { return 0; }
-    var why = _json_err_msg;
-    if (why == 0) { return 0; }
+    if (_par_json_depth(p, n) > 128) { return 1; }
+    var ps[_JP_STATE_SIZE];
+    var keep = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;
+    if (bayan_json_v_parse_opts_a(default_alloc(), &ps, p, n, keep, 128) != 0) { return 0; }
+    var why = bayan_json_state_error(&ps);
     var w = strlen(why);
-    if (_par_eq(why, w, "nesting too deep") == 1 || _par_eq(why, w, "duplicate key") == 1) { return 1; }
     if (_par_eq(why, w, "expected low surrogate after high") == 1 || _par_eq(why, w, "invalid low surrogate") == 1) {
         return 1;
     }
@@ -2058,7 +2052,7 @@ fn _par_cs_in(k, s: *SngCoalitionStructure): i64 {
         var len = _par_in(at);
         if (len < 0 || total + len > 4096) { return 0 - 1; }
         store64(_par_cs_lens + c * 8, len);
-        _sng_copy_words(_par_cs_members + total * 8, _par_in_v + (at + 1) * 8, len);
+        memcpy(_par_cs_members + total * 8, _par_in_v + (at + 1) * 8, len * 8);
         total = total + len;
         at = at + 1 + len;
         c = c + 1;

@@ -11,17 +11,14 @@
 # network generators (M3), `mean` and `clamp01` (M1 part 2a), and the correctly rounded shims `exp`, `exp_m1`, `ln`,
 # `ln_1p` and `powi` (M1 part 2b), with the stdlib's f64_exp and f64_ln builtins beside them for scale (within 1 ulp,
 # not correctly rounded, and target-dependent: ADR-006), the JSON writers (M1 part 3a: an f64 in serde_json's form
-# and an error document), the readers (M1 part 3b: the same two read back, each a pre-pass, a pool claim, bayan's
-# parse, the reader and the release), a pool claim, and the total-order sort and select and the adjacency's builds
+# and an error document), the readers (M1 part 3b: the same two read back, each a pool claim, bayan's parse, the reader
+# and the release), a pool claim, and the total-order sort and select and the adjacency's builds
 # (M1 part 4: probe 4's and probe 2's workloads), and a network built through add_edge, written and read as JSON,
 # and its distribution (M3a). 1.1.0 has no benchmark of these.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/sort.cyr"

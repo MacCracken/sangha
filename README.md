@@ -4,7 +4,7 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
-> **Cyrius 2.0.2.** The Cyrius library in `src/` is the port of the Rust crate **1.1.0**. 1.1.0 is frozen in
+> **Cyrius 2.0.3.** The Cyrius library in `src/` is the port of the Rust crate **1.1.0**. 1.1.0 is frozen in
 > [`rust-old/`](rust-old/) as the port's functional spec and stays on [crates.io](https://crates.io/crates/sangha) for
 > Rust consumers.
 >
@@ -86,7 +86,7 @@ and use each kind of function. For Rust 1.1.0, use `sangha = "1"` in `Cargo.toml
 ## Accuracy and speed
 
 - **Accuracy is the reference** (ADR-004). Every function computes 1.1.0's expression in its operation order, and a
-  golden corpus of 61,371 rows holds each value: the function evaluated in binary64 with correctly rounded
+  golden corpus of 61,377 rows holds each value: the function evaluated in binary64 with correctly rounded
   primitives (MPFR). Two independent Python models write and check every row. The port reproduces every row bit for
   bit on x86_64, aarch64 and Windows PE. No Rust runs anywhere.
 - **The same bits everywhere.** Transcendentals are correctly rounded (ADR-006). The seeded generators give 1.1.0's
@@ -96,7 +96,7 @@ and use each kind of function. For Rust 1.1.0, use `sangha = "1"` in `Cargo.toml
   loses accuracy are on the [roadmap](docs/development/roadmap.md).
 - **Speed** against Rust 1.1.0, for all 39 of its benchmarks, is in
   [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md): 1.3–16× Rust's time. The widest gap is the
-  correctly rounded `pow` in the repeated-game discount (about 15×).
+  correctly rounded `pow` in the repeated-game discount (16×).
 
 ## Development
 

@@ -3,12 +3,9 @@
 # (ADR-005 row 5), Lorenz's buffer (row 3) and its sort inside it, and Gini's refused scratch.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/sort.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/inequality.cyr"
 
@@ -526,7 +523,7 @@ fn test_lorenz_overlap() {
     var w = 0;
     while (w + 2 * n + 2 <= words) {
         memset(blk, 0, words * 8);
-        _sng_copy_words(blk + at * 8, &src, n);
+        memcpy(blk + at * 8, &src, n * 8);
         var t, v = sng_lorenz_curve(blk + at * 8, n, blk + w * 8, n + 1);
         if (is_ok(t) == 0 || v != n + 1 || memeq(blk + w * 8, &ref, (2 * n + 2) * 8) == 0) { bad = bad + 1; }
         tried = tried + 1;

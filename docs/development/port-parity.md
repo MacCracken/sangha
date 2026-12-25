@@ -2784,3 +2784,73 @@ each built on cyrius 6.7.18. The scratch harnesses are not committed.
 copies, the 32 crmath items, `cr_verify.py --quick` on three targets, the accuracy report); the bundle current at
 v2.0.2; seven doc snippets run; the twenty test files on x86_64 ELF, `--bounds`, PE and aarch64 with one parity summary
 line, warning-free; coverage 191 of 191; the fuzz harness, the audit, the probes, surface parity and the ledgers.
+
+## 42. 2.0.3: cyrius 6.7.24, and the stand-ins retired (2026-12-24)
+
+A patch that moves the pin from cyrius 6.7.18 to 6.7.24 and retires each stand-in whose gap the new pin closes. "Old" is
+2.0.2's code built with 6.7.18, "new" this tree built with 6.7.24. The scratch harnesses are not committed.
+- **The baseline first.** Every CI step ran on the old tree and exited 0, so nothing below is a repair of a red one.
+- **The upstream ledger.** Ten rows closed, each against the release that the pin carries: ganita 1.3.0 (L1), bayan
+  1.11.2 (L7, and the speed request beside L11), cyrius 6.7.19 (L8, L12), 6.7.20 (L9, L11), 6.7.21 (L2, L3, L4, L10) and
+  6.7.22 (the freelist, L4). Each claim was measured on x86_64 ELF, PE and aarch64 before its stand-in went: `f64_max`
+  and `f64_min` drop a NaN on either side and return the second operand of ±0; `vec_push_a` answers −1 on a refused grow
+  and past `VEC_CAP_MAX`; `vec_try_select_nth` answers instead of ending the process. L5 (checked arithmetic) and L6
+  (u128 → f64) stay open. `upstream_ledger.py` holds a closed row to its release and the pin; twelve of the ways it can
+  fail were provoked on a copy.
+- **The replay.** 61,354 ok, 0 failed, 23 accepted, on x86_64 ELF, `--bounds`, PE and aarch64. The two rows that moved
+  from accepted to ok are the documents of ADR-005 row 14 with a repeated key inside an ignored member. No golden file
+  changed.
+- **ganita's correctly rounded tier.** `cr_verify.py` and `crmath_tables.py` now read `lib/ganita.cyr`. `--quick` finds
+  0 mismatches in 690,449 arguments on each of the three targets, and the 32 data items equal MPFR's. The `math`
+  module's 24,640 rows, among them the shims' 16,835, hold.
+- **The JSON layer.** bayan does what the pre-pass did, with two parse options and the nesting limit passed as an
+  argument. What bayan 1.11.7 refuses and serde_json skips, a string that is not UTF-8 in an ignored member, is read
+  through a marked copy (ADR-007 amended). New tests: every ill-formed UTF-8 shape in a skipped string, in a skipped key
+  and in a string that is read; a repeated unknown key; with `VEC_CAP_MAX` lowered to 16, an array of 16 elements
+  and an object of 16 members, which read, and of 17, which don't; the arena's limit; a builder on a freelist and one on
+  an arena, each written, refused a grow and written again. With the writers' Allocator set back to the default one,
+  both builders' tests fail. With the reader taking only an array's refusal for want of memory, the object's do.
+- **The generators' first blocks** lie beside the network's table in one allocation of up to 256 KB (ADR-008 amended has
+  the measurements), and M3's review, which declined it on the old freelist, is superseded.
+- **The Shapley value.** Built with 6.7.24, 2.0.2's loop ran 1.3 times as long as with 6.7.18 (110 against 80 µs for 10
+  players, the pair alternating). The loop is the same source and its machine code is shorter, but the subset mask no
+  longer has a register: the function has more variables than registers, and the new compiler gives them to others. As a
+  function of its own (`_sng_shapley_sum`) the walk keeps the mask in one, and takes 52–55 µs. The order of the
+  additions is unchanged, and so are the bits (`coalition`'s 1,632 rows, 227 checks).
+- **Mutants.** Each new condition was flipped in turn and its test file run: 45 mutants, of which 41 fail. The other
+  four change nothing a result shows: the arena's first size (it only parses again), a flag that the next open sets
+  anyway, a bound that a valid text never reaches, and one that keeps a read inside the text.
+- **Speed.** The benchmark suite's 67 rows, ten rounds of each binary alternating, the minimum of each, in CPU time
+  because the machine was loaded (58–72 on 16 threads): every row is faster, the new one taking 0.29 to 0.93 of the
+  old one's time, the median row 0.70. The table is in [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md).
+  Most of it is the compiler's: rows whose source did not change (`is_core_stable_10p`, the step functions) take 0.6 to
+  0.8 of their time. The JSON rows gain most from bayan (an error read in 0.29, an f64 written in 0.39).
+- **Size and static data** (`size -A`). One program on both versions, the first of
+  [`getting-started.md`](../guides/getting-started.md), built with each version's own manifest and pin:
+
+  | Build | `.data` | `.bss` | `.rodata` | `.text` | File |
+  |---|---|---|---|---|---|
+  | x86_64 ELF, old | — | 9,672 B | 433,637 B | 1,038,744 B | 1,484,048 B |
+  | x86_64 ELF, new | 57,080 B | 5,800 B | 85,187 B | 862,672 B | 1,006,952 B |
+  | with `CYRIUS_DCE=1`, old | — | 9,672 B | 433,637 B | 51,000 B | 496,912 B |
+  | with `CYRIUS_DCE=1`, new | 112 B | 3,872 B | 533 B | 45,184 B | 50,224 B |
+
+  On aarch64 the static data goes from 9,544 to 62,704 B and the file from 1,688,720 to 1,191,224 B. ganita's eight
+  tables are 53,152 B of the new `.data`, each found there by its bytes: they are `var` arrays, where sangha's copy of
+  the four it reads had been `const` literals since 2.0.2. With `CYRIUS_DCE=1` the new program holds none of them. One
+  that calls ganita's five functions holds the four they read, 33,512 B: `exp`'s (16,384 and 384 B) and `ln`'s (16,384
+  and 360 B).
+- **Probe 10** follows the compiler: 9 diagnostics where 6.7.18 gave 8 (a float tested for truth now warns), and an
+  exponent literal's error says so since 6.7.20.
+- **The tests for the machine.** Probe 3 and the pool's tests asked for 2⁴⁰ bytes as an allocation no machine grants,
+  and the adjacency's for a table of 2⁴⁰ nodes. This one's kernel now grants 2⁴⁰ bytes (`vm.overcommit_memory` is 1), so
+  they ask for 2⁴⁸ bytes and 2⁴⁴ nodes.
+
+**The gates:** all steps exit 0 in one run of 950 s (2026-12-25, load 19 to 32), with no SKIP. An earlier run had failed
+at probe 10, which still expected 6.7.18's message for an exponent literal. Another, under an 8 GB cap on address space,
+counted a warning of wine's own loader, which reserves a range of 8 GB, as sangha's; no test failed in it. The reference
+side is current (gen, validate, the 32 table items, `cr_verify.py --quick` on three targets, the accuracy report); the
+bundle is current at v2.0.3; the example and seven doc snippets run, and the two guides pin this version's tag; the
+twenty test files pass on x86_64 ELF, `--bounds`, PE and aarch64 with one parity summary line, warning-free; coverage is
+191 of 191; and the fuzz harness, the audit, surface parity and the ledgers (426 of 426 tests; 2 upstream rows open)
+pass.

@@ -12,8 +12,8 @@ python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory; every 
 python3 -I -B scripts/oracle/validate.py .        # every golden row against an independent model
 python3 -I -B scripts/oracle/exact.py . --check   # the accuracy report (docs/development/accuracy-report.md)
 python3 -I -B scripts/oracle/mpfr.py              # the MPFR binding's self-checks
-python3 -I -B scripts/oracle/crmath_tables.py     # src/crmath_data.cyr's 32 tables against MPFR
-python3 -I -B scripts/oracle/cr_verify.py --quick # src/crmath.cyr's primitives against MPFR (needs cyrius)
+python3 -I -B scripts/oracle/crmath_tables.py     # ganita's 32 tables and scalars that sangha reads, against MPFR
+python3 -I -B scripts/oracle/cr_verify.py --quick # ganita's five primitives against MPFR (needs cyrius)
 ```
 
 Needs Python 3 (standard library only) and MPFR (`libmpfr.so.6`; `apt install libmpfr6`), called through ctypes.
@@ -38,10 +38,10 @@ Always run with `-I -B`: `-I` keeps the working directory off the import path, a
   definition (exact rationals, or MPFR at 256 bits with its own binding and the widest exponent range), in ulps of the
   exact value. It writes `docs/development/accuracy-report.md`; `--check` fails when that is stale or a float
   function has no model, never on a distance. `--golden DIR` measures another copy and prints (the self-test).
-- **`crmath_tables.py`** — recomputes every table of the vendored correctly rounded primitives
-  (`src/crmath_data.cyr`, ADR-006) from MPFR at 400 bits and exact rationals, with rasayan's generator and its
-  assertions, and compares each word with the vendored copy. The items must be exactly those `src/crmath.cyr` reads.
-  `--data FILE` checks another copy (the self-test).
+- **`crmath_tables.py`** — recomputes every table and scalar that ganita's correctly rounded `exp`, `expm1`, `ln`,
+  `log1p` and `pow` read (`lib/ganita.cyr`, the pinned toolchain's copy; ADR-006) from MPFR at 400 bits and exact
+  rationals, with rasayan's generator and its assertions, and compares each word. It finds what the five read by
+  following their calls, so an item it can't recompute fails. `--data FILE` checks another copy (the self-test).
 - **`cr_verify.py`** — the dense sweep: builds a Cyrius driver on x86_64, aarch64 (qemu) and PE (wine), calls
   `exp`, `expm1`, `ln`, `log1p` and `pow` (each whole, fast path and accurate path) on about 1.3 million seeded
   arguments each, and compares every result with MPFR bit for bit and every target with the first. rasayan's

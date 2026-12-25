@@ -1,9 +1,9 @@
 # math.cyr — sangha 1.1.0's src/math.rs (M1 parts 2a, 2b): the float shims `exp`, `exp_m1`, `ln`, `ln_1p`, `powi`
 # and `sqrt`, Rust's f64 semantics where the stdlib's differ, `clamp01`, `mean` and the seeded `Lcg`. All
-# crate-private, as in 1.1.0 (`pub(crate)`). Needs src/crmath_data.cyr and src/crmath.cyr included first.
+# crate-private, as in 1.1.0 (`pub(crate)`).
 #
 # The shims (ADR-006): 1.1.0 sent each to the platform's `std` intrinsic or to libm, which differ from each other and
-# neither of which rounds correctly. Here each is the correctly rounded function, src/crmath.cyr's `_sng_cr_*`, so its
+# neither of which rounds correctly. Here each is the correctly rounded function, ganita's `ganita_f64_<f>_cr`, so its
 # value is defined independently of any implementation and is the same on every target. `powi(x, n)` is the correctly
 # rounded `pow(x, n)` (ADR-005 row 8), as 1.1.0's libm path computed it. `sqrt` is the builtin `f64_sqrt`, which
 # IEEE 754 already rounds correctly.
@@ -16,38 +16,36 @@
 # - `_sng_total_cmp` is `f64::total_cmp` (the sign-folded bits), as −1, 0 or 1;
 # - `_sng_midpoint` is `f64::midpoint`, with its overflow branch;
 # - `_sng_sum` is `Iterator::sum` for f64: a left fold from −0.0, so an empty or all-−0 sum is −0.0.
-# UPSTREAM(L2): cyrius 2026-11-11-f64-min-max-drop-nan-only-as-first-operand (addendum drafted in
-#   docs/development/issues/). The stdlib's f64_max / f64_min drop a NaN only as the first operand and return the
-#   second of ±0; convert to a stdlib maximumNumber / minimumNumber with IEEE 754-2019 zeros once there is one, and
-#   re-run the `math` max, min and clamp rows.
+# The first two are sangha's own rule, not a gap in the stdlib: its f64_max / f64_min drop a NaN in either position too
+# (since cyrius 6.7.21), but of ±0 they return the second operand, as Rust allows, so f64_max(+0, −0) is −0.
 
 # ── the float shims ──────────────────────────────────────────────────────────────────────
 
 # `exp(x)`: e^x, correctly rounded.
 #must_use
 fn _sng_exp(x: f64): f64 {
-    var r: f64 = _sng_cr_exp(x);
+    var r: f64 = ganita_f64_exp_cr(x);
     return r;
 }
 
 # `exp_m1(x)`: e^x − 1, correctly rounded (accurate for small x; ±0 keeps its sign).
 #must_use
 fn _sng_exp_m1(x: f64): f64 {
-    var r: f64 = _sng_cr_expm1(x);
+    var r: f64 = ganita_f64_expm1_cr(x);
     return r;
 }
 
 # `ln(x)`: the natural logarithm, correctly rounded (−inf at ±0, NaN below 0).
 #must_use
 fn _sng_ln(x: f64): f64 {
-    var r: f64 = _sng_cr_ln(x);
+    var r: f64 = ganita_f64_ln_cr(x);
     return r;
 }
 
 # `ln_1p(x)`: ln(1 + x) without rounding 1 + x, correctly rounded (−inf at −1, NaN below −1; ±0 keeps its sign).
 #must_use
 fn _sng_ln_1p(x: f64): f64 {
-    var r: f64 = _sng_cr_log1p(x);
+    var r: f64 = ganita_f64_log1p_cr(x);
     return r;
 }
 
@@ -55,7 +53,7 @@ fn _sng_ln_1p(x: f64): f64 {
 #must_use
 fn _sng_powi(x: f64, n): f64 {
     var y: f64 = f64_from(n);
-    var r: f64 = _sng_cr_pow(x, y);
+    var r: f64 = ganita_f64_pow_cr(x, y);
     return r;
 }
 
@@ -228,23 +226,11 @@ fn _sng_umax(a, b): i64 {
     return b;
 }
 
+# `n as f64` of a usize is the stdlib's `f64_from_u64` (cyrius 6.7.21).
+#
 # UPSTREAM(L6): cyrius: new, 2026-12-02-no-u128-to-f64-conversion (drafted in docs/development/issues/). The stdlib
-#   converts no u128, nor a u64 of 2⁶³ or more, to f64: `_sng_usize_f64`, `_sng_u128_add` and `_sng_u128_f64` stand in
-#   (probe 5); convert to a stdlib `f64_from_u128` once there is one, and re-run the network rows.
-
-# `n as f64` of a usize, correctly rounded (round to nearest, ties to even). Past 2⁶³ − 1 the word is halved with its
-# low bit kept as a sticky bit (round to odd), converted, then doubled, which is exact.
-#must_use
-#pure
-fn _sng_usize_f64(n): f64 {
-    if (n >= 0) {
-        var x: f64 = f64_from(n);
-        return x;
-    }
-    var h: f64 = f64_from((n >> 1) | (n & 1));
-    var r: f64 = h * 2.0;
-    return r;
-}
+#   converts no u128 to f64: `_sng_u128_add` and `_sng_u128_f64` stand in (probe 5); convert to a stdlib
+#   `f64_from_u128` once there is one, and re-run the network rows.
 
 # The u128 at p (two words: the high at p, the low at p + 8) += x, an unsigned 64-bit word, the carry into the high
 # word unsigned (1.1.0's `u128` path-length sums; probe 5).
@@ -269,7 +255,7 @@ fn _sng_top_bit(w): i64 {
 #must_use
 fn _sng_u128_f64(hi, lo): f64 {
     if (hi == 0) {
-        var x: f64 = _sng_usize_f64(lo);
+        var x: f64 = f64_from_u64(lo);
         return x;
     }
     var top = 64 + _sng_top_bit(hi);

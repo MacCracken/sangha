@@ -7,6 +7,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-24 — cyrius 6.7.24, and the stand-ins gone
+
+sangha moves from cyrius 6.7.18 to 6.7.24, with ganita 1.5.1 and bayan 1.11.7. Those carry the fixes that ten of the
+upstream ledger's twelve rows waited for, so sangha's stand-ins for them go: 2,061 lines of vendored code, the JSON
+pre-pass and the word-by-word copies. No public name or signature changes. Every row of the golden corpus gives the
+value it gave in 2.0.2, but for two documents that 2.0.2 refused and that now read as they do in Rust: the replay is
+61,354 ok and 23 accepted on x86_64 ELF, `--bounds`, PE and aarch64 (2.0.2: 61,352 and 25). The measurements are in
+[`port-parity.md`](docs/development/port-parity.md) §42.
+
+### Changed
+
+- **The toolchain is cyrius 6.7.24** (`cyrius.cyml`, `cyrius.lock`, `lib/`). The bundle needs that stdlib: with 6.7.18's
+  it does not compile (`undefined variable 'JSON_OPT_KEEP_DUPLICATES'`). Its sidecar, `dist/sangha.deps`, names the
+  stdlib modules it calls (`atomic`, `fnptr`, `ganita`, `math` and `string` are new there), and `cyrius deps` brings
+  them.
+- **ganita's correctly rounded functions replace the vendored copy** (ledger L1; ADR-006 amended). `src/crmath.cyr`,
+  `src/crmath_data.cyr` and `scripts/vendor_crmath.py` are gone, and `exp`, `exp_m1`, `ln`, `ln_1p` and `powi` call
+  `ganita_f64_*_cr`. Their 16,835 golden rows hold at 0 ulp. The two checks against MPFR now read ganita's code and
+  tables as the pin carries them (`scripts/oracle/cr_verify.py`, `crmath_tables.py`).
+- **bayan's printer replaces the vendored one** (ADR-007 amended). `src/fmtf.cyr` and `scripts/vendor_fmtf.py` are gone.
+  Every written document and message is byte for byte the same.
+- **The JSON readers have no pre-pass** (ledger L7, L11). bayan now reads `-0`, integers of 2⁶³ or more and exponents of
+  any length as serde_json does, refuses a raw control byte, and takes the nesting limit as an argument.
+- **The stdlib's own functions** where sangha had its own: `memcpy` and `memmove` (L12), `f64_from_u64` (half of L6),
+  and the non-aborting builder forms (L10).
+- **Kept, as sangha's own and no longer as stand-ins:** the sort (L3), faster than the stdlib's new one from 80 elements
+  up and without scratch; the adjacency's lists and the pool (L4); and `max`, `min` and `clamp` (L2), for the sign of
+  a zero (ADR-005 row 10). ADR-008's amendment has the measurements.
+- **The upstream ledger's check** (`scripts/upstream_ledger.py`) holds each closed row against the pin: the row names
+  the release that fixed it, and the pin must carry it. An open row whose fix the pin already carries fails, and so does
+  a draft that the issues index doesn't link. The twelve closed drafts are in `docs/development/issues/archived/`, each
+  under a note on what closed it. Two requests stay open: checked arithmetic that reports an overflow, and u128 → f64.
+- **CI downloads the toolchain installer before it runs it**, with retries, so a broken download can't run in part
+  (`.github/workflows/ci.yml`, `release.yml`).
+- **Static data.** ganita's tables are writable arrays, where sangha 2.0.2's copy of them was `const` literals. The
+  first program of [`getting-started.md`](docs/guides/getting-started.md), built with sangha's own manifest (x86_64 ELF,
+  `size -A`):
+
+  | | 2.0.2 | 2.0.3 |
+  |---|---|---|
+  | `.data` + `.bss` | 9,672 B | 62,880 B |
+  | the file | 1,484,048 B | 1,006,952 B |
+  | `.data` + `.bss`, `CYRIUS_DCE=1` | 9,672 B | 3,984 B |
+  | the file, `CYRIUS_DCE=1` | 496,912 B | 50,224 B |
+
+  ganita's eight tables are 53,152 B of the 62,880, and a program that includes ganita already holds them once. With
+  `CYRIUS_DCE=1` a program keeps only the tables it reads: none here, and 33,512 B when it calls all five functions
+  that sangha uses.
+
+### Fixed
+
+- **A repeated unknown key reads** (`src/json.cyr`; ADR-005 row 14 amended). serde skips an unknown member however often
+  it comes, and whatever repeats inside it. Every reader refused both until now. A field given twice still refuses, as
+  in Rust.
+- **A writer grows a builder through the builder's own Allocator** (every `sng_*_to_json`). It used the default
+  allocator whatever had made the builder, so an arena's or a freelist's builder left its allocator at its first growth,
+  and the outgrown buffer was never given back.
+- **A long document no longer refuses for its length.** A document long enough that one array could have passed the
+  stdlib's `VEC_CAP_MAX` elements (2²⁸) was refused before it was parsed. The bound now applies where it is met: an
+  array of more elements, or an object of more members, is refused as out of memory.
+- **The migration guide pins this release.** Its `[deps.sangha]` block still named 2.0.1 in 2.0.2. The gates' check
+  of the guides (`scripts/doc_snippets.py`) now fails when a guide pins a tag other than `VERSION`.
+- **The LICENSE notice says version 3 only**, as the manifest and the README always did.
+
+### Performance
+
+- Every one of the 67 benchmarks is faster: 0.29 to 0.93 of 2.0.2's time, the median 0.70. Ten rounds of each binary,
+  alternating, the minimum of each in CPU time, on a loaded machine (the whole table is in
+  [`benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md)). 2.0.2 is built with cyrius 6.7.18 and 2.0.3 with
+  6.7.24, so most of the gain is the compiler's. The rest:
+  - **JSON**, from bayan's parser and printer: an error read 4.13 → 1.20 µs, an f64 written 6.38 → 2.46 µs, a network of
+    100 nodes read 781 → 414 µs and written 37.8 → 25.0 µs.
+  - **The generators** put each list's first block beside the network's table, in one allocation of up to 256 KB:
+    `barabasi_albert(100, 3)` 44.4 → 19.6 µs, `watts_strogatz(1000, 10, 0.1)` 604 → 345 µs. The freelist keeps blocks of
+    that size since cyrius 6.7.22, so ADR-008's reason to decline this is gone.
+  - **The Shapley value** 86.5 → 61.9 µs for 10 players. Its subset walk is a function of its own now: as part of the
+    larger one, 6.7.24 kept its subset mask in memory, and it ran 1.3 times as long as in 2.0.2.
+
+### Tests
+
+- 138 more checks (7,695 → 7,833): `json` 99 → 183, `adjacency` 160 → 197, `network` 488 → 503, `population` 60 → 63,
+  and `pool` 62 → 61, whose word copies went with the functions they tested. The new ones cover strings that are not
+  UTF-8 in skipped and in read members, repeated unknown keys, arrays and objects at the stdlib's bound and one past
+  it, the arena's limit, builders on an arena and on a freelist, and every allocation of a generated network refused
+  in turn.
+- `docs/examples/basic.cyr` prints through bayan's printers, since it had used the vendored one's internals. Its output
+  is the same.
+
+### For consumers
+
+- Move your own pin to cyrius 6.7.24 with the sangha tag, then run `cyrius deps`. No call changes.
+- bhava: core plus sociology gains ganita's tables as static data (above), unless it includes ganita already. cycc's
+  `large static data` advisory starts at 131,072 B.
+
 ## [2.0.2] - 2026-12-09 — bhava's re-pin
 
 A patch for bhava's Cyrius port, which pins sangha under its `sociology` feature and re-pins this release. sangha

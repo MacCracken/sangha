@@ -140,6 +140,8 @@ twin with the same inputs in the milestone that ports its function; the Cyrius c
   `repeated_discount_near_one` 9.7 → 4.7× (a discarded `powi` skipped), `average_path_length_50` 4.2 → 2.9×, Gini 5.5
   → 4.0× and `is_core_stable_10p` 6.7 → 5.7×. The Cyrius-only `network/to_json_100` went from 205 to 18.5 µs.
   `repeated_discount` reads 16× here against 15× in 2.0.0's column, its own 2.0.0 code 173 ns in the same run: load.
+- **2.0.3** (2026-12-24, cyrius 6.7.24) has no column beside Rust's: the machine was too loaded for wall-clock times
+  that compare with the ones above. [2.0.3 against 2.0.2](#203-against-202) compares the two versions in CPU time.
 - **Machine:** AMD Ryzen 7 5800H, Linux 7.3, both columns.
 
 | Benchmark | Rust 1.1.0 | Run | Cyrius 2.0.0 | Cyrius 2.0.1 | 2.0.1 / Rust |
@@ -247,3 +249,87 @@ in M3b.
 | `network/to_json_100` | 205 µs | 18.5 µs | the 100-node, k = 4 lattice (400 entries) as serde_json writes it: 3,788 bytes, every weight through fmtf's exact printer in 2.0.0; from 2.0.1 an integral weight is written directly, and the writer stores its bytes straight into the reserved room |
 | `network/from_json_100` | 381 µs | 373 µs | the same document read back and validated: the pre-pass (61 µs), bayan's parse (about 275 µs; a bayan addendum drafted), the network built and validated (about 45 µs). Before the review sized the arena to parse once, 608 µs |
 | `network/degree_distribution_100` | 418 ns | 446 ns | the lattice's distribution into a caller buffer: two passes over the 100 lists |
+
+### 2.0.3 against 2.0.2
+
+2.0.2's code built with cyrius 6.7.18 against 2.0.3's built with 6.7.24 (2026-12-24). The same benchmark file, with a
+tenth of the iterations and the thread's CPU time for its clock, runs from both binaries in turn, ten rounds; each
+figure is the minimum of its ten. The machine was loaded (58–72 on 16 threads), so the figures are about twice the
+columns above and only the ratios are the result. They hold for the pair of versions, not for sangha's own changes
+alone: most rows have the same source, and there the compiler is the difference.
+
+- `json/*` and `network/*_json_100`: bayan 1.11.7 parses and prints, with no pre-pass and no vendored printer.
+- `network/barabasi_albert_100_3` and `network/watts_strogatz_1000_10`: the lists' first blocks lie beside the table
+  (ADR-008's 2.0.3 amendment).
+- `coalition/shapley_value_10p` and `_20p_cyrius`: with 2.0.2's source they took 1.28 and 1.32 of the old time, since
+  6.7.24 keeps other variables than the subset mask in its registers. The walk is a function of its own now.
+
+| Benchmark | 2.0.2 on cyrius 6.7.18 | 2.0.3 on cyrius 6.7.24 | Ratio |
+|---|---|---|---|
+| `math/lcg_next_u64` | 7 ns | 6 ns | 0.86 |
+| `math/lcg_next_f64` | 9 ns | 8 ns | 0.89 |
+| `math/lcg_next_index_1000` | 9 ns | 7 ns | 0.78 |
+| `math/mean_1000` | 3.51 µs | 3.23 µs | 0.92 |
+| `math/clamp01` | 27 ns | 20 ns | 0.74 |
+| `math/exp` | 82 ns | 67 ns | 0.82 |
+| `math/exp_stdlib_f64_exp` | 31 ns | 28 ns | 0.90 |
+| `math/exp_m1` | 98 ns | 73 ns | 0.74 |
+| `math/ln` | 116 ns | 79 ns | 0.68 |
+| `math/ln_stdlib_f64_ln` | 43 ns | 40 ns | 0.93 |
+| `math/ln_1p` | 168 ns | 117 ns | 0.70 |
+| `math/powi` | 228 ns | 150 ns | 0.66 |
+| `json/write_f64` | 6.38 µs | 2.46 µs | 0.39 |
+| `json/error_to_json` | 4.22 µs | 1.78 µs | 0.42 |
+| `json/error_from_json` | 4.13 µs | 1.20 µs | 0.29 |
+| `json/read_f64` | 2.03 µs | 807 ns | 0.40 |
+| `pool/claim_release_4k` | 41 ns | 25 ns | 0.61 |
+| `sort/f64_1e6` | 172 ms | 144 ms | 0.84 |
+| `sort/select_median_1e6` | 28.4 ms | 23.4 ms | 0.82 |
+| `sort/f64_1000` | 112 µs | 85.5 µs | 0.76 |
+| `adjacency/build_ba_1e4_m3` | 6.05 ms | 5.01 ms | 0.83 |
+| `adjacency/build_drop_50` | 18.7 µs | 12.4 µs | 0.66 |
+| `population/sir_step` | 83 ns | 59 ns | 0.71 |
+| `population/logistic_growth` | 37 ns | 28 ns | 0.76 |
+| `influence/conformity_threshold` | 26 ns | 18 ns | 0.69 |
+| `influence/bass_diffusion` | 47 ns | 34 ns | 0.72 |
+| `group/social_loafing` | 34 ns | 21 ns | 0.62 |
+| `opinion/deffuant_interaction` | 45 ns | 28 ns | 0.62 |
+| `opinion/echo_chamber_index_100` | 1.54 µs | 987 ns | 0.64 |
+| `inequality/gini_coefficient_100` | 2.74 µs | 1.75 µs | 0.64 |
+| `inequality/lorenz_curve_1000` | 86.2 µs | 54.4 µs | 0.63 |
+| `game_theory/find_nash_equilibria` | 58 ns | 36 ns | 0.62 |
+| `game_theory/ipd_tft_vs_defect_1000` | 39.4 µs | 27.6 µs | 0.70 |
+| `network/density_100` | 1.82 µs | 1.28 µs | 0.70 |
+| `network/barabasi_albert_100_3` | 44.4 µs | 19.6 µs | 0.44 |
+| `network/watts_strogatz_1000_10` | 604 µs | 345 µs | 0.57 |
+| `network/clustering_coefficient` | 315 ns | 219 ns | 0.70 |
+| `network/average_clustering_ba_500` | 627 µs | 482 µs | 0.77 |
+| `network/shortest_path_100` | 3.20 µs | 2.07 µs | 0.65 |
+| `network/average_path_length_50` | 87.5 µs | 66.9 µs | 0.76 |
+| `network/betweenness_centrality_50` | 315 µs | 247 µs | 0.78 |
+| `network/build_lattice_1000_10` | 942 µs | 545 µs | 0.58 |
+| `network/to_json_100` | 37.8 µs | 25.0 µs | 0.66 |
+| `network/from_json_100` | 781 µs | 414 µs | 0.53 |
+| `network/degree_distribution_100` | 931 ns | 596 ns | 0.64 |
+| `collective/borda_count_50v_5c` | 7.00 µs | 4.64 µs | 0.66 |
+| `collective/condorcet_50v_10c` | 20.7 µs | 15.8 µs | 0.76 |
+| `collective/jury_theorem_101` | 5.44 µs | 4.17 µs | 0.77 |
+| `collective/wisdom_median_1001` | 22.5 µs | 16.2 µs | 0.72 |
+| `collective/wisdom_trimmed_mean_1001` | 65.7 µs | 48.5 µs | 0.74 |
+| `coordination/public_goods_100` | 1.65 µs | 1.21 µs | 0.74 |
+| `coordination/auction_100` | 1.14 µs | 805 ns | 0.71 |
+| `coordination/tragedy_100` | 1.48 µs | 902 ns | 0.61 |
+| `coordination/folk_theorem` | 38 ns | 22 ns | 0.58 |
+| `coordination/repeated_discount` | 289 ns | 183 ns | 0.63 |
+| `coordination/repeated_discount_near_one` | 244 ns | 156 ns | 0.64 |
+| `coalition/shapley_value_10p` | 86.5 µs | 61.9 µs | 0.72 |
+| `coalition/is_core_stable_10p` | 10.8 µs | 6.66 µs | 0.62 |
+| `coalition/shapley_value_20p_cyrius` | 179 ms | 127 ms | 0.71 |
+| `trust/reputation_aggregate_100` | 1.22 µs | 808 ns | 0.66 |
+| `trust/trust_decay` | 113 ns | 81 ns | 0.72 |
+| `trust/propagation_100_chain` | 5.86 µs | 4.40 µs | 0.75 |
+| `trust/propagation_signed_50` | 11.2 µs | 7.58 µs | 0.68 |
+| `contagion/hatfield_100` | 11.4 µs | 8.72 µs | 0.77 |
+| `contagion/sis_step` | 76 ns | 53 ns | 0.70 |
+| `contagion/mood_propagation_100` | 7.85 µs | 5.36 µs | 0.68 |
+| `contagion/contagion_threshold_ws_200` | 1.70 ms | 1.19 ms | 0.70 |

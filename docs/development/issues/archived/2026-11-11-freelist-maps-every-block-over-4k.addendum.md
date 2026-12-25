@@ -1,5 +1,12 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-11-freelist-maps-every-block-over-4k.md -->
 
+> **Closed in cyrius 6.7.22 (2026-12-24, sangha 2.0.3, cyrius 6.7.24).** The freelist keeps a freed block of up to 256 KB
+> for the next request. Built with each toolchain and run alternating on one core of a loaded machine,
+> `fl_alloc(24000)` + `fl_free` takes 71 ns where 6.7.18's took 9.4 µs. The slab that lost here now wins, so sangha
+> took it: a generated network of up to 256 KB has its lists' first blocks beside its table, in one allocation. WS(1000,
+> 10, 0.1) went from 348 to 295 µs and BA(100, 3) from 25.8 to 22.1 µs (min of 1,200 on the same loaded machine;
+> ADR-008's 2.0.3 amendment).
+
 ## Notes from the consumer (sangha M3's milestone-end review, 2026-12-03)
 
 sangha's social networks keep a table of 24 bytes per node and a freelist block per node's adjacency list

@@ -2,31 +2,31 @@
 #
 # **Writing** (M1 part 3a). A type's encoder appends serde_json's compact text to the caller's str_builder, byte for
 # byte (probe 7: 1,040 documents of all 26 serde types):
-# - an f64 in serde_json's form, src/fmtf.cyr's `_sng_fmt_f64_json`: the shortest round-trip digits, positional while
+# - an f64 in serde_json's form, bayan's `bayan_f64_to_json_serde`: the shortest round-trip digits, positional while
 #   the decimal exponent is in −5..=15 with `.0` on an integer, else `d.ddde±k`; `null` for NaN and ±∞;
 # - a usize in decimal;
 # - a String quoted, with serde_json's escapes: `"` and `\`, \b \f \n \r \t named, the other bytes below 0x20 as
-#   \u00xx in lowercase hex, every other byte as it is (the stdlib's `str_builder_add_json_str`, which is exactly
+#   \u00xx in lowercase hex, every other byte as it is (the stdlib's `str_builder_add_json_str_a`, which is exactly
 #   serde_json's escaper);
 # - a struct as `{"field":value,…}` in field order (`_sng_json_w_key`), a sequence, tuple or fixed array as `[a,b]`, a
 #   unit variant as `"Name"`, an externally tagged newtype variant as `{"Name":value}`, and None as `null`.
-# Each piece makes room for its worst case on the builder before it writes, so nothing aborts: a writer returns
-# SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the builder can't grow, and the caller discards the incomplete text. The
-# builder grows through the default allocator, which never frees an outgrown buffer: reuse one cleared builder for
-# repeated writes.
+# Nothing aborts: a writer returns SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY when the builder can't grow. A type's encoder
+# takes the room of its whole document first (`_sng_json_w_reserve`), so the caller's builder gets all of it or nothing.
+# The builder grows through the Allocator it was made with (`_sng_json_w_owner`), and gives back the buffer it outgrows.
 #
 # **Reading** (M1 part 3b). A type's decoder reads a document the way 1.1.0's serde derive did:
-# 1. **The pre-pass** (`_sng_json_lift`) rewrites the text so that bayan's tree reads every number as serde_json does,
-#    and refuses a raw control byte in a string, as serde_json does and bayan doesn't (ledger L7, L11). It also
-#    refuses the 129th nested container (2.0.1): bayan's own rule, kept here because bayan's `_JP_MAX_DEPTH` is a
-#    writable global, and code that raised it would let a deep document overflow the stack in bayan's descent.
-# 2. **The tree.** bayan parses the rewritten text into an arena: a bump allocator over a pool claim (src/pool.cyr).
-#    The claim starts at 24 times the text and doubles while bayan runs out, up to 128 times (a tree is at most 88
-#    times its text: pramana's measurement). Nothing of a document outlives `_sng_json_close`. The whole tree is
-#    built before a reader looks at it, so a document costs up to about 65 bytes of arena per byte of text (an array
-#    of empty arrays) even when its reader refuses it; serde_json, which reads as it parses, can refuse such a
-#    document at its first value. A caller reading untrusted text bounds its length (SECURITY.md).
-# 3. **The readers** take values from the tree with serde's rules for each Rust type:
+# 1. **The tree** (`_sng_json_open`). bayan parses the text into an arena: a bump allocator over a scratch-pool claim,
+#    which starts at 24 times the text and doubles while bayan runs out, up to 64 times. bayan reads every number as
+#    serde_json does (`-0` as −0.0, an integer from 2⁶³ to 2⁶⁴ − 1 as itself, any other integer past an i64 as the
+#    nearest f64, any exponent) and refuses a raw control byte in a string. Two of its options leave to the reader what
+#    serde_json judges only where it reads a value: a repeated key, and a number past f64's range. bayan has none for a
+#    string that is not UTF-8, which it refuses anywhere and serde_json only where it reads one, so such a document is
+#    parsed again from a copy with those bytes marked (`_sng_json_mark`), and a reader refuses the string where it reads
+#    it. Nothing of a document outlives `_sng_json_close`. The whole tree is built before a reader looks at it, so a
+#    document costs up to about 40 bytes of arena per byte of text (arrays nested one in the other) even when its reader
+#    refuses it; serde_json, which reads as it parses, can refuse such a document at its first value. A caller reading
+#    untrusted text bounds its length (SECURITY.md).
+# 2. **The readers** take values from the tree with serde's rules for each Rust type:
 #    - an f64: any JSON number, refusing one past f64's range (serde_json's "number out of range"), correctly rounded
 #      (where serde_json, without `float_roundtrip`, can be an ulp off, the accurate value is the reference: ADR-004);
 #    - a usize: a JSON integer from 0 to 2⁶³ − 1. Rust reads up to 2⁶⁴ − 1; sangha's counts are i64 and refuse the
@@ -38,42 +38,33 @@
 #    - an enum's unit variant (M2a part 2, with `TuckmanStage`): the string `"Name"`, or the one-member object
 #      `{"Name": null}` (`_sng_json_unit_variant`).
 #    One divergence is accepted (ADR-005 row 14): serde_json skips an unknown member's value without bayan's checks,
-#    so a document whose ignored members nest past 128 levels, repeat a key, or hold a lone surrogate escape reads in
-#    Rust and is refused here. No document sangha or 1.1.0 writes has one.
+#    so a document whose ignored members nest past 128 levels or hold a lone surrogate escape reads in Rust and is
+#    refused here. No document sangha or 1.1.0 writes has one.
 # Every serde_json refusal is SNG_ERR_DESERIALIZE; memory that can't be had is SNG_ERR_OUT_OF_MEMORY.
 #
 # **The error codec**: `sng_error_to_json` writes a record as 1.1.0's `SanghaError` serializes:
 # `{"ComputationError":"x must be finite, got NaN"}`, the payload being the record's message (sng_error_message's text
 # without its Display prefix). `sng_error_from_json` reads one back into a record with a counted text in the caller's
 # buffer.
-#
-# UPSTREAM(L10): cyrius: addendum to 2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer (drafted in
-#   docs/development/issues/). `str_builder_putc` and `str_builder_add_json_str` end the process when a grow fails
-#   and have no non-aborting form, and fmtf's printer writes through `putc`; `_sng_json_w_reserve` makes the room
-#   first. Drop the reservations once both forms exist, and re-run the `json` rows.
-# UPSTREAM(L7): bayan: addendum to 2026-11-09-json-integer-above-i64-max-refuses-the-document (drafted). bayan's tree
-#   reads the integer `-0` as +0, refuses an integer of magnitude 2⁶³ or more, and accepts a raw control byte in a
-#   string; `_sng_json_lift` rewrites the first two and refuses the third. Drop it once the tree does what serde_json
-#   does, and re-run the `json` read rows.
-# UPSTREAM(L11): cyrius: addendum to 2026-11-17-f64-parse-drops-exponent-digits-past-six (drafted). The stdlib's
-#   number parser under bayan stops adding exponent digits past six significant ones, so `0.` + 999,700 zeros +
-#   `1e1000000` (exactly 1e299) reads as 0.0; `_sng_json_big_exp` rewrites such a token to the same value with a
-#   small exponent. Drop it once the parser takes any exponent, and re-run the `json` read rows.
-# UPSTREAM(L4): cyrius: addendum to 2026-11-11-vec-keeps-outgrown-buffer-and-aborts (drafted). bayan's arrays grow
-#   through `vec_push_a`, which ends the process past VEC_CAP_MAX; `_sng_json_open` refuses a document long enough to
-#   reach it. Drop the guard once `vec_push_a` reports the failure.
 
 # ── writing ─────────────────────────────────────────────────────────────────────────────────
 
-# serde_json's longest f64 text is 24 bytes (`-2.2250738585072014e-308`); fmtf's printer gets this much room.
+# The room for an f64's text: serde_json's longest is 24 bytes (`-2.2250738585072014e-308`), and bayan's printer asks
+# for a buffer of 32.
 const _SNG_JSON_F64_ROOM = 32;
 
-# STAND-IN (ledger L10): makes room for n more bytes in sb, so that the stdlib writers with no non-aborting form
-# (`str_builder_putc` under fmtf's printer, `str_builder_add_json_str`) never have to grow it. SNG_ERR_NONE, or
-# SNG_ERR_OUT_OF_MEMORY when the room can't be had.
+# The Allocator the builder sb grows through: the one it was made with, which gets back the buffer it outgrows, so a
+# caller's freelist or arena builder stays in its freelist or arena (the default allocator until 2.0.3).
+#must_use
+fn _sng_json_w_owner(sb): i64 {
+    return _sb_owner(sb);
+}
+
+# Makes room for n more bytes in sb, so that what is written into it next can't fail part way: an encoder takes its
+# whole document's room first. SNG_ERR_NONE, or SNG_ERR_OUT_OF_MEMORY, sb as it was, when the room can't be had.
 #must_use
 fn _sng_json_w_reserve(sb, n): i64 {
-    if (_sb_grow_a(default_alloc(), sb, n) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    if (_sb_grow_a(_sng_json_w_owner(sb), sb, n) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
     return SNG_ERR_NONE;
 }
 
@@ -84,7 +75,7 @@ fn _sng_json_w_bytes(sb, p, n): i64 {
     var t[16];
     store64(&t, p);
     store64(&t + 8, n);
-    if (str_builder_add_a(default_alloc(), sb, &t) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    if (str_builder_add_a(_sng_json_w_owner(sb), sb, &t) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
     return SNG_ERR_NONE;
 }
 
@@ -102,9 +93,9 @@ fn _sng_json_w_null(sb): i64 {
 
 # serde_json's text for the f64 with these bits when it is ±0 or an integer of magnitude below 2⁵³, written at out
 # (at most 20 bytes): the integer's digits and `.0`, `-` first for a negative one or −0. Returns the bytes written, or
-# 0 for any other f64, which fmtf's printer writes. Below 2⁵³ an ulp is at most 1, so the rounding interval holds no
-# shorter digit string than the integer's own, and its decimal exponent is at most 15, which serde_json writes
-# positionally: the same bytes as the printer's, without its exact arithmetic (2.0.1).
+# 0 for any other f64. Below 2⁵³ an ulp is at most 1, so the rounding interval holds no shorter digit string than the
+# integer's own, and its decimal exponent is at most 15, which serde_json writes positionally: the same bytes as bayan's
+# printer gives, in half its time or less (2.0.1).
 #must_use
 fn _sng_json_f64_int(bits, out): i64 {
     var mag = bits & 0x7FFFFFFFFFFFFFFF;
@@ -135,20 +126,21 @@ fn _sng_json_f64_int(bits, out): i64 {
     return o + 2;
 }
 
-# Appends x as serde_json writes an f64: its shortest round-trip digits, or `null` for NaN and ±∞. An integral x
-# below 2⁵³ is written directly (`_sng_json_f64_int`), any other by fmtf's printer.
+# Writes the f64 with these bits at out as serde_json writes one, in at most 24 bytes of the _SNG_JSON_F64_ROOM there:
+# its shortest round-trip digits, or `null` for NaN and ±∞. Returns the bytes written.
+#must_use
+fn _sng_json_put_f64(out, bits): i64 {
+    var w = _sng_json_f64_int(bits, out);
+    if (w > 0) { return w; }
+    return bayan_f64_to_json_serde(bits, out);
+}
+
+# Appends x as serde_json writes an f64 (`_sng_json_put_f64`).
 #must_use
 fn _sng_json_w_f64(sb, x: f64): i64 {
-    var e = _sng_json_w_reserve(sb, _SNG_JSON_F64_ROOM);
-    if (e != SNG_ERR_NONE) { return e; }
-    var len = load64(sb + 8);
-    var w = _sng_json_f64_int(load64(&x), load64(sb) + len);
-    if (w > 0) {
-        store64(sb + 8, len + w);
-        return SNG_ERR_NONE;
-    }
-    _sng_fmt_f64_json(sb, x);
-    return SNG_ERR_NONE;
+    var t[_SNG_JSON_F64_ROOM];
+    var n = _sng_json_put_f64(&t, load64(&x));
+    return _sng_json_w_bytes(sb, &t, n);
 }
 
 # Writes a usize in decimal at out (at most 20 bytes): the word's bits, unsigned (−1 is usize::MAX,
@@ -180,11 +172,9 @@ fn _sng_json_put_usize(out, n): i64 {
 # Appends a usize in decimal (`_sng_json_put_usize`).
 #must_use
 fn _sng_json_w_usize(sb, n): i64 {
-    var e = _sng_json_w_reserve(sb, 24);
-    if (e != SNG_ERR_NONE) { return e; }
-    var len = load64(sb + 8);
-    store64(sb + 8, len + _sng_json_put_usize(load64(sb) + len, n));
-    return SNG_ERR_NONE;
+    var t[24];
+    var w = _sng_json_put_usize(&t, n);
+    return _sng_json_w_bytes(sb, &t, w);
 }
 
 # The length of the n bytes at p as serde_json writes them as a string, quotes included.
@@ -206,15 +196,13 @@ fn _sng_json_str_len(p, n): i64 {
     return need;
 }
 
-# Appends the n bytes at p (n ≥ 0) as serde_json writes a String, after reserving its exact length.
+# Appends the n bytes at p (n ≥ 0) as serde_json writes a String: the whole of it, or nothing.
 #must_use
 fn _sng_json_w_str(sb, p, n): i64 {
-    var e = _sng_json_w_reserve(sb, _sng_json_str_len(p, n));
-    if (e != SNG_ERR_NONE) { return e; }
     var t[16];
     store64(&t, p);
     store64(&t + 8, n);
-    str_builder_add_json_str(sb, &t);
+    if (str_builder_add_json_str_a(_sng_json_w_owner(sb), sb, &t) != 0) { return SNG_ERR_OUT_OF_MEMORY; }
     return SNG_ERR_NONE;
 }
 
@@ -249,248 +237,132 @@ fn _sng_json_w_newtype_open(sb, name: cstring): i64 {
     return _sng_json_w_key(sb, name, 1);
 }
 
-# ── reading: the pre-pass ───────────────────────────────────────────────────────────────
+# ── reading: the document ───────────────────────────────────────────────────────────────
 
-# A document's state, in the caller's storage: the root node, the arena and its pool slot (24 bytes), the arena's
-# Allocator (40) and its bump state (32).
-const _SNG_JSON_DOC_SIZE = 96;
+# A document's state, in the caller's storage: the root node (8 bytes), the arena and its pool slot (16), the arena's
+# Allocator (40), its bump state (32), and 1 when the tree is of a marked copy (8; `_sng_json_mark`).
+const _SNG_JSON_DOC_SIZE = 104;
 
-# The arena starts at this many bytes per byte of rewritten text, plus _SNG_JSON_ARENA_PAD, and doubles up to
-# _SNG_JSON_ARENA_LIMIT per byte (plus 64 KiB). Each doubling parses the text again, so a reader whose documents are
-# denser in values starts higher (`_sng_json_open_sized`): a network's need 27 to 66 bytes per byte (M3a's review).
+# The arena starts at this many bytes per byte of text, plus _SNG_JSON_ARENA_PAD, and doubles up to
+# _SNG_JSON_ARENA_LIMIT per byte (plus 64 KiB), which is past any tree's need: the costliest text measured, arrays
+# nested one in the other, takes 40 bytes a byte, a wide array of empty ones 37 (bayan 1.11.7). Each doubling parses the
+# text again, so a reader whose documents can need more than the first claim starts higher (`_sng_json_open_sized`).
 const _SNG_JSON_ARENA_FACTOR = 24;
 const _SNG_JSON_ARENA_PAD = 4096;
-const _SNG_JSON_ARENA_LIMIT = 128;
+const _SNG_JSON_ARENA_LIMIT = 64;
 
-# The deepest nesting a document may have, in containers counting the root: bayan's default `_JP_MAX_DEPTH`, which
-# refuses the 129th (serde_json refuses the 128th it reads, and skips an unknown member's value at any depth: ADR-005
-# row 14). The pre-pass enforces it itself (2.0.1).
+# The deepest nesting a document may have, in containers counting the root: bayan refuses the 129th (serde_json refuses
+# the 128th it reads, and skips an unknown member's value at any depth: ADR-005 row 14). It is bayan's default, named
+# here because that default is a writable global (`_JP_MAX_DEPTH`), and code that raised it would let a deep document
+# overflow the stack in bayan's descent.
 const _SNG_JSON_MAX_DEPTH = 128;
 
-# 1 when the n digits at p (no leading zero) are at most the decimal `bound`'s.
+# 1 when the parse that `ps` records failed for want of memory (bayan's message then starts "out of memory", for an
+# array, an object or any other value), 0 when the text was refused.
 #must_use
-fn _sng_json_digits_le(p, n, bound: cstring): i64 {
-    var bn = strlen(bound);
-    if (n < bn) { return 1; }
-    if (n > bn) { return 0; }
+fn _sng_json_starved(ps): i64 {
+    var m = bayan_json_state_error(ps);
+    if (strlen(m) < 13) { return 0; }
+    return memeq(m, "out of memory", 13);
+}
+
+# The length (1 to 4) of the character at p[i] in p[0, n), or 0 when the bytes there are not UTF-8: no overlong form,
+# no surrogate, nothing past U+10FFFF (Rust's `str::from_utf8`).
+#must_use
+fn _sng_json_utf8_len(p, i, n): i64 {
+    var c = load8(p + i);
+    if (c < 0x80) { return 1; }
+    var k = 0;                                                # the bytes that follow the first
+    var lo = 0x80;                                            # and the second one's range
+    var hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) {
+        k = 1;
+    } elif (c >= 0xE0 && c <= 0xEF) {
+        k = 2;
+        if (c == 0xE0) { lo = 0xA0; }
+        if (c == 0xED) { hi = 0x9F; }
+    } elif (c >= 0xF0 && c <= 0xF4) {
+        k = 3;
+        if (c == 0xF0) { lo = 0x90; }
+        if (c == 0xF4) { hi = 0x8F; }
+    }
+    if (k == 0 || i + k >= n) { return 0; }
+    var j = 1;
+    while (j <= k) {
+        c = load8(p + i + j);
+        if (c < lo || c > hi) { return 0; }
+        lo = 0x80;
+        hi = 0xBF;
+        j = j + 1;
+    }
+    return k + 1;
+}
+
+# Copies text[0, n) to dst, n bytes too, marking what is not UTF-8: each byte of it becomes a DEL (0x7F), which JSON
+# takes inside a string and nowhere else. A DEL of the text's own, raw or as the escape \u007f, becomes a `!`, which
+# JSON takes nowhere else either, so a DEL in the copy's tree always stands for a byte that is not UTF-8. No string so
+# changed matches a member's or a variant's name, before or after: each name is an ASCII identifier. A string that a
+# reader returns whole never holds such a `!`: the one String sangha reads, an error's payload, is alone in its
+# document with the variant's name, so what is not UTF-8 is in one of the two, and either refuses.
+fn _sng_json_mark(dst, text, n): i64 {
+    memcpy(dst, text, n);
     var i = 0;
     while (i < n) {
-        var a = load8(p + i);
-        var b = load8(bound + i);
-        if (a < b) { return 1; }
-        if (a > b) { return 0; }
-        i = i + 1;
+        var c = load8(text + i);
+        var w = _sng_json_utf8_len(text, i, n);
+        if (w == 0) {
+            store8(dst + i, 0x7F);
+            w = 1;
+        } elif (c == 0x7F) {
+            store8(dst + i, 0x21);
+        } elif (c == 0x5C && i + 6 <= n && memeq(text + i, "\\u007", 5) == 1) {
+            if ((load8(text + i + 5) | 0x20) == 0x66) { memcpy(dst + i + 4, "21", 2); }
+        }
+        i = i + w;
     }
-    return 1;
+    return 0;
 }
 
-# STAND-IN (ledger L7, L11) for bayan's gaps against serde_json. Rewrites src[0, n) into dst[0, cap):
-# - the integer `-0` becomes `-0.0`: serde_json reads −0.0 into an f64 (and refuses it for a usize either way);
-# - an integer of magnitude 2⁶³ or more gets `.0`: an f64 reader then takes it correctly rounded, and a usize reader
-#   refuses it, as ADR-005 row 5 requires;
-# - a number whose exponent has 7 or more significant digits becomes the same value with a small exponent
-#   (`_sng_json_big_exp`);
-# - a raw byte below 0x20 in a string refuses the document. UTF-8 is not checked here: serde_json checks a string it
-#   reads, and the String reader checks;
-# - an `[` or `{` outside a string that opens the 129th unclosed container refuses the document (2.0.1): bayan's
-#   rule at its default `_JP_MAX_DEPTH`, counted here so that no setting of that global lets bayan's descent past it.
-# Anything else is copied as it is, for bayan to judge. Returns the new length, −1 for a refusal, or −2 when cap is
-# below 2n + 32: a number grows by at most 2 bytes and is followed by a byte that is no number's, so the text grows to
-# at most 2n + 1.
+# What `_sng_json_tree` answers for a text that bayan refuses at a byte that is not ASCII: no error code.
+const _SNG_JSON_NOT_ASCII = -1;
+
+# Builds the tree of text[0, n) in the document doc, for `_sng_json_open_sized`, from an arena of `factor` bytes a byte:
+# SNG_ERR_NONE, SNG_ERR_DESERIALIZE, SNG_ERR_OUT_OF_MEMORY, or _SNG_JSON_NOT_ASCII for a refusal at a byte from 0x80,
+# unless text is a marked copy already. The tree holds copies: nothing in it points into the text.
 #must_use
-fn _sng_json_lift(src, n, dst, cap): i64 {
-    if (n < 0 || cap < 2 * n + 32) { return 0 - 2; }
-    var i = 0;
-    var o = 0;
-    var depth = 0;
-    while (i < n) {
-        var c = load8(src + i);
-        if (c == 34) {
-            store8(dst + o, c);
-            o = o + 1;
-            i = i + 1;
-            while (i < n) {
-                var s = load8(src + i);
-                if (s < 32) { return 0 - 1; }
-                store8(dst + o, s);
-                o = o + 1;
-                i = i + 1;
-                if (s == 34) { break; }
-                if (s == 92 && i < n) {
-                    var e = load8(src + i);
-                    if (e < 32) { return 0 - 1; }
-                    store8(dst + o, e);
-                    o = o + 1;
-                    i = i + 1;
-                }
-            }
-        } elif (c == 45 || (c >= 48 && c <= 57)) {
-            var st = i;
-            var neg = 0;
-            if (c == 45) {
-                neg = 1;
-                i = i + 1;
-            }
-            var ds = i;
-            while (i < n) {
-                var d = load8(src + i);
-                if (d < 48 || d > 57) { break; }
-                i = i + 1;
-            }
-            var de = i;
-            var other = 0;
-            var sawexp = 0;
-            while (i < n) {
-                var x = load8(src + i);
-                if ((x < 48 || x > 57) && x != 46 && x != 101 && x != 69 && x != 43 && x != 45) { break; }
-                other = 1;
-                if (x == 101 || x == 69) { sawexp = 1; }
-                i = i + 1;
-            }
-            var len = i - st;
-            var nd = de - ds;
-            var plain = 1;                       # a well-formed integer: digits only, no leading zero
-            if (other == 1 || nd == 0) { plain = 0; }
-            if (nd > 1 && load8(src + ds) == 48) { plain = 0; }
-            memcpy(dst + o, src + st, len);
-            var lift = 0;
-            if (plain == 1 && neg == 1 && nd == 1 && load8(src + ds) == 48) { lift = 1; }
-            # Only 19 digits or more can pass 2⁶³ − 1, and only a token with an exponent can need `_sng_json_big_exp`
-            # (it returns −1 for any other): 2.0.1 calls each only then.
-            if (plain == 1 && nd >= 19 && _sng_json_digits_le(src + ds, nd, "9223372036854775807") == 0) { lift = 1; }
-            if (lift == 1) {
-                store8(dst + o + len, 46);
-                store8(dst + o + len + 1, 48);
-                o = o + len + 2;
-            } else {
-                var w = 0 - 1;
-                if (sawexp == 1) { w = _sng_json_big_exp(src + st, len, dst + o); }
-                if (w >= 0) { o = o + w; } else { o = o + len; }
-            }
-        } else {
-            if (c == 91 || c == 123) {
-                depth = depth + 1;
-                if (depth > _SNG_JSON_MAX_DEPTH) { return 0 - 1; }
-            } elif (c == 93 || c == 125) {
-                depth = depth - 1;
-            }
-            store8(dst + o, c);
-            o = o + 1;
-            i = i + 1;
+fn _sng_json_tree(doc, text, n, factor): i64 {
+    var cap = _sng_sz_add(_sng_sz_mul(factor, n), _SNG_JSON_ARENA_PAD);
+    var limit = _sng_sz_add(_sng_sz_mul(_SNG_JSON_ARENA_LIMIT, n), 65536);
+    if (cap > limit) { cap = limit; }
+    var keep = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;
+    var ps[_JP_STATE_SIZE];
+    while (1 == 1) {
+        var ab, asl = _sng_scratch_take(cap);
+        if (ab == 0) { return SNG_ERR_OUT_OF_MEMORY; }
+        _sng_bump_allocator(doc + 24, doc + 64, ab, cap);
+        var v = bayan_json_v_parse_opts_a(doc + 24, &ps, text, n, keep, _SNG_JSON_MAX_DEPTH);
+        if (v != 0) {
+            store64(doc, v);
+            store64(doc + 8, ab);
+            store64(doc + 16, asl);
+            return SNG_ERR_NONE;
         }
+        var refused = _sng_bump_refused(doc + 64);
+        _sng_scratch_give(ab, asl);
+        if (refused == 0) {
+            # Not the arena: the text, or an array or object past the stdlib's own bound on a vec (VEC_CAP_MAX
+            # elements or members).
+            if (_sng_json_starved(&ps) == 1) { return SNG_ERR_OUT_OF_MEMORY; }
+            var at = bayan_json_state_error_pos(&ps);
+            if (load64(doc + 96) == 0 && at < n && load8(text + at) >= 0x80) { return _SNG_JSON_NOT_ASCII; }
+            return SNG_ERR_DESERIALIZE;
+        }
+        if (cap >= limit) { return SNG_ERR_OUT_OF_MEMORY; }
+        cap = _sng_sz_mul(2, cap);
+        if (cap > limit || cap < 0) { cap = limit; }     # 2.0.1: the last claim is the limit, not twice the last
     }
-    return o;
+    return SNG_ERR_OUT_OF_MEMORY;
 }
-
-# STAND-IN (ledger L11), pramana's: for the number token t[0, n) (JSON's grammar: −?int(.frac)?[eE][+−]?exp) whose
-# exponent has 7 or more significant digits, writes the same value at out (its significant digits d₀.d₁… and the
-# exponent of d₀) and returns the bytes written, never more than n. Past 10^400 it writes ±1e400 (bayan's ±∞, which a
-# reader refuses, as serde_json's "number out of range"), below 10^-400 a signed zero (serde_json's 0.0 or −0.0); an
-# all-zero mantissa is a signed zero too. −1 for any other token, which is copied as it is.
-#must_use
-fn _sng_json_big_exp(t, n, out): i64 {
-    var i = 0;
-    var neg = 0;
-    if (i < n && load8(t + i) == 45) {
-        neg = 1;
-        i = i + 1;
-    }
-    var ip = i;
-    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
-    var ni = i - ip;
-    if (ni == 0 || (ni > 1 && load8(t + ip) == 48)) { return 0 - 1; }
-    var fp = i;
-    var nf = 0;
-    if (i < n && load8(t + i) == 46) {
-        i = i + 1;
-        fp = i;
-        while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
-        nf = i - fp;
-        if (nf == 0) { return 0 - 1; }
-    }
-    if (i >= n || (load8(t + i) != 101 && load8(t + i) != 69)) { return 0 - 1; }
-    i = i + 1;
-    var eneg = 0;
-    if (i < n && (load8(t + i) == 43 || load8(t + i) == 45)) {
-        if (load8(t + i) == 45) { eneg = 1; }
-        i = i + 1;
-    }
-    var xp = i;
-    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
-    if (i != n || i == xp) { return 0 - 1; }
-    while (xp < n - 1 && load8(t + xp) == 48) { xp = xp + 1; }    # the exponent's leading zeros
-    var nx = n - xp;
-    if (nx < 7) { return 0 - 1; }                                 # 6 digits or fewer: the parser reads them exactly
-    # The mantissa's digits run int then frac; digit j is worth 10^(ni − 1 − j). f is the first nonzero, z the last.
-    var nd = ni + nf;
-    var f = 0 - 1;
-    var z = 0 - 1;
-    for (var j = 0; j < nd; j = j + 1) {
-        var dj = 0;
-        if (j < ni) { dj = load8(t + ip + j); } else { dj = load8(t + fp + j - ni); }
-        if (dj != 48) {
-            if (f < 0) { f = j; }
-            z = j;
-        }
-    }
-    var o = 0;
-    if (neg == 1) {
-        store8(out, 45);
-        o = 1;
-    }
-    var e = 0;                                                    # the exponent, saturated far past ±400 + n
-    var big = 0;
-    if (nx > 18) { big = 1; }
-    if (big == 0) {
-        for (var k = xp; k < n; k = k + 1) { e = e * 10 + load8(t + k) - 48; }
-        if (eneg == 1) { e = 0 - e; }
-    }
-    var eff = 0;
-    if (f >= 0 && big == 0) { eff = e + (ni - 1 - f); }
-    if (f < 0 || (big == 1 && eneg == 1) || (big == 0 && eff < 0 - 400)) {
-        store8(out + o, 48);                                      # a signed zero: 0.0 or -0.0
-        store8(out + o + 1, 46);
-        store8(out + o + 2, 48);
-        return o + 3;
-    }
-    if (big == 1 || eff > 400) {
-        store8(out + o, 49);                                      # ±1e400: bayan's ±∞
-        store8(out + o + 1, 101);
-        store8(out + o + 2, 52);
-        store8(out + o + 3, 48);
-        store8(out + o + 4, 48);
-        return o + 5;
-    }
-    for (var q = f; q <= z; q = q + 1) {
-        var dq = 0;
-        if (q < ni) { dq = load8(t + ip + q); } else { dq = load8(t + fp + q - ni); }
-        store8(out + o, dq);
-        o = o + 1;
-        if (q == f && z > f) {
-            store8(out + o, 46);
-            o = o + 1;
-        }
-    }
-    store8(out + o, 101);
-    o = o + 1;
-    if (eff < 0) {
-        store8(out + o, 45);
-        o = o + 1;
-        eff = 0 - eff;
-    }
-    if (eff >= 100) {
-        store8(out + o, 48 + eff / 100);
-        o = o + 1;
-    }
-    if (eff >= 10) {
-        store8(out + o, 48 + (eff / 10) % 10);
-        o = o + 1;
-    }
-    store8(out + o, 48 + eff % 10);
-    return o + 1;
-}
-
-# ── reading: the document ───────────────────────────────────────────────────────────────
 
 # Parses text[0, n) into the document `doc` (_SNG_JSON_DOC_SIZE bytes, the caller's): SNG_ERR_NONE with the tree at
 # `_sng_json_root(doc)`, SNG_ERR_DESERIALIZE when serde_json would refuse the text, or SNG_ERR_OUT_OF_MEMORY, with
@@ -500,62 +372,24 @@ fn _sng_json_open(doc, text, n): i64 {
     return _sng_json_open_sized(doc, text, n, _SNG_JSON_ARENA_FACTOR);
 }
 
-# `_sng_json_open` with the arena starting at `factor` bytes per byte of rewritten text (the same limit): a hint, so a
-# low one costs another parse and a high one only memory.
+# `_sng_json_open` with the arena starting at `factor` bytes per byte of text (the same limit): a hint, so a low one
+# costs another parse and a high one only memory. A text with a string that is not UTF-8 takes a second parse, from a
+# marked copy that is given back here.
 #must_use
 fn _sng_json_open_sized(doc, text, n, factor): i64 {
     store64(doc, 0);
     store64(doc + 8, 0);
     store64(doc + 16, 0 - 1);
-    # STAND-IN (ledger L4): vec_push_a ends the process when an array would double past VEC_CAP_MAX, and an array
-    # holds at most (n + 1) / 2 elements. A vec starts at 16 and doubles, so it holds at most the largest 16 · 2^k ≤
-    # VEC_CAP_MAX elements; a document that could reach that is refused as out of memory.
-    var cmax = 16;
-    while (cmax <= VEC_CAP_MAX / 2) { cmax = cmax * 2; }
-    var nmax = _sng_sz_mul(2, cmax);
-    if (nmax > 0 && n > nmax - 1) { return SNG_ERR_OUT_OF_MEMORY; }
-    var lcap = _sng_sz_add(_sng_sz_mul(2, n), 32);
-    var lb, ls = _sng_scratch_take(lcap);
-    if (lb == 0) { return SNG_ERR_OUT_OF_MEMORY; }
-    var m = _sng_json_lift(text, n, lb, lcap);
-    if (m < 0) {
-        _sng_scratch_give(lb, ls);
-        if (m == 0 - 1) { return SNG_ERR_DESERIALIZE; }
-        return SNG_ERR_OUT_OF_MEMORY;
-    }
-    var cap = _sng_sz_add(_sng_sz_mul(factor, m), _SNG_JSON_ARENA_PAD);
-    var limit = _sng_sz_add(_sng_sz_mul(_SNG_JSON_ARENA_LIMIT, m), 65536);
-    if (cap > limit) { cap = limit; }
-    var ps[_JP_STATE_SIZE];
-    while (1 == 1) {
-        var ab, asl = _sng_scratch_take(cap);
-        if (ab == 0) {
-            _sng_scratch_give(lb, ls);
-            return SNG_ERR_OUT_OF_MEMORY;
-        }
-        _sng_bump_allocator(doc + 24, doc + 64, ab, cap);
-        var v = bayan_json_v_parse_ctx_a(doc + 24, &ps, lb, m);
-        if (v != 0) {
-            _sng_scratch_give(lb, ls);            # the tree holds copies: nothing points into the text
-            store64(doc, v);
-            store64(doc + 8, ab);
-            store64(doc + 16, asl);
-            return SNG_ERR_NONE;
-        }
-        var refused = _sng_bump_refused(doc + 64);
-        _sng_scratch_give(ab, asl);
-        if (refused == 0) {
-            _sng_scratch_give(lb, ls);
-            return SNG_ERR_DESERIALIZE;
-        }
-        if (cap >= limit) {
-            _sng_scratch_give(lb, ls);
-            return SNG_ERR_OUT_OF_MEMORY;
-        }
-        cap = _sng_sz_mul(2, cap);
-        if (cap > limit || cap < 0) { cap = limit; }     # 2.0.1: the last claim is the limit, not twice the last
-    }
-    return SNG_ERR_OUT_OF_MEMORY;
+    store64(doc + 96, 0);
+    var e = _sng_json_tree(doc, text, n, factor);
+    if (e != _SNG_JSON_NOT_ASCII) { return e; }
+    var copy, slot = _sng_scratch_take(n);
+    if (copy == 0) { return SNG_ERR_OUT_OF_MEMORY; }
+    _sng_json_mark(copy, text, n);
+    store64(doc + 96, 1);
+    e = _sng_json_tree(doc, copy, n, factor);
+    _sng_scratch_give(copy, slot);
+    return e;
 }
 
 # The root node of an open document, or 0.
@@ -571,32 +405,34 @@ fn _sng_json_close(doc): i64 {
     store64(doc, 0);
     store64(doc + 8, 0);
     store64(doc + 16, 0 - 1);
+    store64(doc + 96, 0);
     return 0;
 }
 
 # ── reading: the values ─────────────────────────────────────────────────────────────────
 
-# An f64: any JSON number into out (its bits). After the pre-pass every integer bayan keeps is an i64, which
-# `f64_from` rounds correctly; ±∞ (a number past f64's range) refuses.
+# An f64: any JSON number into out (its bits), an integer as Rust's `i64 as f64` or `u64 as f64` rounds it; ±∞ (a
+# number past f64's range) refuses.
 #must_use
 fn _sng_json_f64(v, out): i64 {
     if (v == 0) { return SNG_ERR_DESERIALIZE; }
     var t = bayan_json_v_tag(v);
+    var x: f64 = 0.0;
     if (t == JTAG_FLOAT) {
-        var b = bayan_json_v_float(v);
-        if (((b >> 52) & 0x7FF) == 0x7FF) { return SNG_ERR_DESERIALIZE; }   # serde_json's "number out of range"
-        store64(out, b);
-        return SNG_ERR_NONE;
+        x = bayan_json_v_float(v);
+        if (_sng_bits_finite(load64(&x)) == 0) { return SNG_ERR_DESERIALIZE; }   # serde_json's "number out of range"
+    } elif (t == JTAG_INT) {
+        x = f64_from(bayan_json_v_int(v));
+    } elif (t == JTAG_UINT) {
+        x = f64_from_u64(bayan_json_v_uint(v));
+    } else {
+        return SNG_ERR_DESERIALIZE;
     }
-    if (t == JTAG_INT) {
-        var x: f64 = f64_from(bayan_json_v_int(v));
-        store64(out, load64(&x));
-        return SNG_ERR_NONE;
-    }
-    return SNG_ERR_DESERIALIZE;
+    store64(out, load64(&x));
+    return SNG_ERR_NONE;
 }
 
-# A usize: a JSON integer from 0 to 2⁶³ − 1 into out (ADR-005 row 5: Rust's 2⁶³ … 2⁶⁴ − 1 refuse).
+# A usize: a JSON integer from 0 to 2⁶³ − 1 into out (ADR-005 row 5: Rust's 2⁶³ … 2⁶⁴ − 1, bayan's JTAG_UINT, refuse).
 #must_use
 fn _sng_json_usize(v, out): i64 {
     if (v == 0 || bayan_json_v_tag(v) != JTAG_INT) { return SNG_ERR_DESERIALIZE; }
@@ -606,69 +442,23 @@ fn _sng_json_usize(v, out): i64 {
     return SNG_ERR_NONE;
 }
 
-# 1 when the k bytes after p[i] are continuation bytes, the first in [lo, hi].
+# 1 when s, a string or a key (a Str) of the open document doc, is UTF-8 in the document's text, else 0.
 #must_use
-fn _sng_json_utf8_cont(p, i, n, k, lo, hi): i64 {
-    if (i + k >= n) { return 0; }
-    var c1 = load8(p + i + 1);
-    if (c1 < lo || c1 > hi) { return 0; }
-    var j = 2;
-    while (j <= k) {
-        var c = load8(p + i + j);
-        if (c < 0x80 || c > 0xBF) { return 0; }
-        j = j + 1;
-    }
-    return 1;
+fn _sng_json_utf8(doc, s): i64 {
+    if (load64(doc + 96) == 0) { return 1; }                  # bayan read the text itself, which it checks
+    if (memchr(str_data(s), 0x7F, str_len(s)) < 0) { return 1; }
+    return 0;
 }
 
-# 1 when p[0, n) is UTF-8: no overlong form, no surrogate, nothing past U+10FFFF (Rust's `str::from_utf8`).
+# A String of the open document doc, the node v: out gets the decoded bytes' pointer and their length (16 bytes). The
+# bytes belong to the document's arena: copy them before `_sng_json_close`.
 #must_use
-fn _sng_json_utf8(p, n): i64 {
-    var i = 0;
-    while (i < n) {
-        var c = load8(p + i);
-        var k = 0 - 1;
-        var lo = 0x80;
-        var hi = 0xBF;
-        if (c < 0x80) {
-            k = 0;
-        } elif (c >= 0xC2 && c <= 0xDF) {
-            k = 1;
-        } elif (c == 0xE0) {
-            k = 2;
-            lo = 0xA0;
-        } elif ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
-            k = 2;
-        } elif (c == 0xED) {
-            k = 2;
-            hi = 0x9F;
-        } elif (c == 0xF0) {
-            k = 3;
-            lo = 0x90;
-        } elif (c >= 0xF1 && c <= 0xF3) {
-            k = 3;
-        } elif (c == 0xF4) {
-            k = 3;
-            hi = 0x8F;
-        }
-        if (k < 0) { return 0; }
-        if (k > 0 && _sng_json_utf8_cont(p, i, n, k, lo, hi) == 0) { return 0; }
-        i = i + k + 1;
-    }
-    return 1;
-}
-
-# A String: out gets the decoded bytes' pointer and their length (16 bytes). The bytes belong to the document's
-# arena: copy them before `_sng_json_close`.
-#must_use
-fn _sng_json_str(v, out): i64 {
+fn _sng_json_str(doc, v, out): i64 {
     if (v == 0 || bayan_json_v_tag(v) != JTAG_STR) { return SNG_ERR_DESERIALIZE; }
     var s = bayan_json_v_str(v);
-    var p = str_data(s);
-    var n = str_len(s);
-    if (_sng_json_utf8(p, n) == 0) { return SNG_ERR_DESERIALIZE; }
-    store64(out, p);
-    store64(out + 8, n);
+    if (_sng_json_utf8(doc, s) == 0) { return SNG_ERR_DESERIALIZE; }
+    store64(out, str_data(s));
+    store64(out + 8, str_len(s));
     return SNG_ERR_NONE;
 }
 
@@ -688,28 +478,29 @@ fn _sng_json_name_index(key, names, n): i64 {
     return 0 - 1;
 }
 
-# A struct, by serde derive's rules: slots[0, nf) get the nodes of the fields named names[0, nf) (C strings, in
-# declaration order). `_sng_json_struct_opt` with no optional field.
+# A struct, by serde derive's rules, from the root of the open document doc: slots[0, nf) get the nodes of the fields
+# named names[0, nf) (C strings, in declaration order). `_sng_json_struct_opt` with no optional field.
 #must_use
-fn _sng_json_struct(v, names, nf, slots): i64 {
-    return _sng_json_struct_opt(v, names, nf, slots, 0);
+fn _sng_json_struct(doc, names, nf, slots): i64 {
+    return _sng_json_struct_opt(doc, names, nf, slots, 0);
 }
 
 # A struct whose fields with bit j of `optional` set are `Option`s:
 # - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
-#   member is skipped, unread; a field named twice refuses, and so does one never named, unless it is optional. serde's
-#   derive reads a missing `Option` field as None (`missing_field`, which calls `visit_none`), and its slot stays 0
-#   for the caller to read as None (2.0.1; 2.0.0 refused it, as both models did). Every key must be UTF-8: serde_json
-#   parses a struct's keys as strings, the unknown ones too.
+#   member is skipped, unread, however often its key comes; a field named twice refuses, and so does one never named,
+#   unless it is optional. serde's derive reads a missing `Option` field as None (`missing_field`, which calls
+#   `visit_none`), and its slot stays 0 for the caller to read as None (2.0.1; 2.0.0 refused it, as both models did).
+#   Every key must be UTF-8: serde_json parses a struct's keys as strings, the unknown ones too.
 # - **The sequence form,** a JSON array of exactly nf values, in field order, the optional ones too.
 # Anything else refuses (SNG_ERR_DESERIALIZE). The fields' values are the caller's to read.
 #must_use
-fn _sng_json_struct_opt(v, names, nf, slots, optional): i64 {
+fn _sng_json_struct_opt(doc, names, nf, slots, optional): i64 {
     var i = 0;
     while (i < nf) {
         store64(slots + i * 8, 0);
         i = i + 1;
     }
+    var v = _sng_json_root(doc);
     if (v == 0) { return SNG_ERR_DESERIALIZE; }
     var t = bayan_json_v_tag(v);
     if (t == JTAG_ARR) {
@@ -726,7 +517,7 @@ fn _sng_json_struct_opt(v, names, nf, slots, optional): i64 {
     var k = 0;
     while (k < m) {
         var key = bayan_json_v_obj_key(v, k);
-        if (key == 0 || _sng_json_utf8(str_data(key), str_len(key)) == 0) { return SNG_ERR_DESERIALIZE; }
+        if (key == 0 || _sng_json_utf8(doc, key) == 0) { return SNG_ERR_DESERIALIZE; }
         var j = _sng_json_name_index(key, names, nf);
         if (j >= 0) {
             if (load64(slots + j * 8) != 0) { return SNG_ERR_DESERIALIZE; }   # serde's "duplicate field"
@@ -964,7 +755,7 @@ fn sng_error_from_json(text, n, out: *SngError, buf, cap, err: *SngError = 0): i
     var w[16];
     var s[16];
     if (e == SNG_ERR_NONE) { e = _sng_json_newtype_variant(_sng_json_root(&doc), &names, 4, &w); }
-    if (e == SNG_ERR_NONE) { e = _sng_json_str(load64(&w + 8), &s); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_str(&doc, load64(&w + 8), &s); }
     if (e == SNG_ERR_NONE) {
         var len = load64(&s + 8);
         if (len > cap) {

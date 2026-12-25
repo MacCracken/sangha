@@ -219,7 +219,7 @@ fn sng_sir_state_from_json(text, n, out: *SngSirState, err: *SngError = 0): i64 
     var wi: f64 = 0.0;
     var wr: f64 = 0.0;
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 3, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots), &ws); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &wi); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &wr); }

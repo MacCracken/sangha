@@ -7,7 +7,6 @@
 # a failed allocation at every point of a decode, and a soak that must leave the heap where it was.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/json.cyr"
@@ -173,8 +172,8 @@ fn test_error_serde_roundtrip() {
     return 0;
 }
 
-# The reader's own refusals: bad arguments, a payload longer than the buffer (the record untouched), and a text that
-# needs the big-exponent rewrite, too long for the corpus.
+# The reader's own refusals: bad arguments, a payload longer than the buffer (the record untouched), and a number whose
+# exponent takes seven digits, too long for the corpus.
 fn test_reader_edges() {
     test_group("reader_edges");
     var rec: SngError;
@@ -192,7 +191,7 @@ fn test_reader_edges() {
     assert_eq(sng_error_from_json(doc, 0 - 1, &rec, &buf, 16), SNG_ERR_COMPUTATION_ERROR, "a negative length");
     assert_eq(sng_error_from_json(doc, strlen(doc), &rec, 0, 5), SNG_ERR_COMPUTATION_ERROR, "a null buffer");
     assert_eq(sng_error_from_json("", 0, &rec, &buf, 16), SNG_ERR_DESERIALIZE, "an empty text");
-    # "0." + 999,700 zeros + "1e1000000" is exactly 1e299; the stdlib parser alone reads 0.0 (ledger L11).
+    # "0." + 999,700 zeros + "1e1000000" is exactly 1e299, which the stdlib's parser read as 0.0 until cyrius 6.7.20.
     var n = 2 + 999700 + 9;
     var big = alloc(n + 8);
     store8(big, 48);
@@ -340,9 +339,9 @@ fn tj_open_code(p): i64 {
     return e;
 }
 
-# 2.0.1 (the security review): the pre-pass refuses the 129th nested container itself. 2.0.0 left it to bayan's
-# `_JP_MAX_DEPTH`, a writable global: code that raised it let a deep document overflow the stack in bayan's descent
-# (on an 8 MiB stack, about 27,500 arrays or 9,400 objects). Brackets inside a string don't count.
+# 2.0.1 (the security review): the reader gives bayan its own depth bound. 2.0.0 left it to bayan's `_JP_MAX_DEPTH`, a
+# writable global: code that raised it let a deep document overflow the stack in bayan's descent (on an 8 MiB stack,
+# about 27,500 arrays or 9,400 objects). Brackets inside a string don't count.
 fn test_depth_is_bounded_here() {
     test_group("depth_is_bounded_here");
     assert_eq(tj_open_code(tj_nest("[", "]", 128, "")), SNG_ERR_NONE, "128 arrays read");
@@ -364,9 +363,9 @@ fn test_depth_is_bounded_here() {
     return 0;
 }
 
-# 2.0.1 (the security review): the arena's last claim is its limit, 128 bytes a byte plus 64 KiB. 2.0.0 doubled the
-# claim before it, so an array of empty arrays (about 65.7 bytes of tree a byte) opened from 4 bytes a byte made
-# claims up to 64n + 64 KiB, then 128n + 128 KiB: 64 KiB past the limit.
+# 2.0.1 (the security review): the arena's last claim is its limit, 64 bytes a byte plus 64 KiB. 2.0.0 doubled the claim
+# past it. An array of empty arrays takes about 34 bytes of tree a byte here, so from 33 bytes a byte the first claim is
+# too small, and twice it is past the limit.
 fn test_arena_stays_within_its_limit() {
     test_group("arena_stays_within_its_limit");
     var k = 100000;
@@ -382,14 +381,328 @@ fn test_arena_stays_within_its_limit() {
     }
     store8(t + n - 1, 93);
     var d[_SNG_JSON_DOC_SIZE];
-    var e = _sng_json_open_sized(&d, t, n, 4);
+    var e = _sng_json_open_sized(&d, t, n, 33);
     var span = load64(&d + 72) - load64(&d + 80);
     var used = _sng_bump_used(&d + 64);
     _sng_json_close(&d);
     assert_eq(e, SNG_ERR_NONE, "the document reads");
-    assert(used > 64 * n + 65536, "it needs more than the fifth claim");
-    assert(span <= 128 * n + 65536, "the last claim is within the limit");
+    assert(used > 33 * n + 4096, "it needs more than the first claim");
+    assert_eq(span, 64 * n + 65536, "the second claim is the limit");
     assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# The bytes of tree that the document of k copies of `unit` (which ends in a comma) between open and close takes, in
+# hundredths of a byte per byte of text; −1 when it doesn't read.
+fn tj_tree_cost(open, unit, close, k): i64 {
+    var lo = strlen(open);
+    var lu = strlen(unit);
+    var n = lo + lu * k;                               # close's one byte replaces the last comma
+    var p = alloc(n + 8);
+    memcpy(p, open, lo);
+    for (var i = 0; i < k; i = i + 1) { memcpy(p + lo + i * lu, unit, lu); }
+    memcpy(p + n - 1, close, 1);
+    var d[_SNG_JSON_DOC_SIZE];
+    var e = _sng_json_open(&d, p, n);
+    var used = _sng_bump_used(&d + 64);
+    _sng_json_close(&d);
+    if (e != SNG_ERR_NONE) { return 0 - 1; }
+    return used * 100 / n;
+}
+
+# No text needs an arena near its limit: the costliest shapes, at the lengths where a doubling array has just grown,
+# take at most 40 bytes of tree a byte (SECURITY.md's figure), so the limit of 64 refuses no document that serde_json
+# reads. A bayan whose tree grew past it would fail here first.
+fn test_tree_cost() {
+    test_group("tree_cost");
+    var most = 0;
+    var least = 1 << 40;
+    var sizes: i64[4];
+    sizes[0] = 17;
+    sizes[1] = 1025;
+    sizes[2] = 32769;
+    sizes[3] = 100000;
+    for (var i = 0; i < 4; i = i + 1) {
+        for (var j = 0; j < 8; j = j + 1) {
+            var c = 0;
+            if (j == 0) { c = tj_tree_cost("[", "[],", "]", sizes[i]); }
+            if (j == 1) { c = tj_tree_cost("[", "{},", "]", sizes[i]); }
+            if (j == 2) { c = tj_tree_cost("[", "0,", "]", sizes[i]); }
+            if (j == 3) { c = tj_tree_cost("[", "[[]],", "]", sizes[i]); }
+            if (j == 4) { c = tj_tree_cost("[", "[0],", "]", sizes[i]); }
+            if (j == 5) { c = tj_tree_cost("[", "\"\",", "]", sizes[i]); }
+            if (j == 6) { c = tj_tree_cost("{", "\"\":[],", "}", sizes[i]); }
+            if (j == 7) { c = tj_tree_cost("[", "{\"\":0},", "]", sizes[i]); }
+            if (c > most) { most = c; }
+            if (c < least) { least = c; }
+        }
+    }
+    var d[_SNG_JSON_DOC_SIZE];
+    assert_eq(_sng_json_open(&d, tj_nest("[", "]", 128, ""), 256), SNG_ERR_NONE, "128 arrays, one in the other");
+    var nested = _sng_bump_used(&d + 64) * 100 / 256;
+    _sng_json_close(&d);
+    if (nested > most) { most = nested; }
+    assert(least > 0, "every shape reads");
+    assert(most <= 4000, "and takes at most 40 bytes a byte");
+    return 0;
+}
+
+# The code of reading text[0, n) as a struct of the one f64 field `x` (serde's derive), its bits in out.
+fn tj_x(text, n, out): i64 {
+    var names[8];
+    store64(&names, "x");
+    var slot[8];
+    var d[_SNG_JSON_DOC_SIZE];
+    var e = _sng_json_open(&d, text, n);
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&d, &names, 1, &slot); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slot), out); }
+    _sng_json_close(&d);
+    if (_sng_scratch_claimed() != 0) { return 0 - 1; }
+    return e;
+}
+
+# 1 when the document (a C string) reads with x = 2.5.
+fn tj_reads(text): i64 {
+    var w[8];
+    store64(&w, 0);
+    if (tj_x(text, strlen(text), &w) != SNG_ERR_NONE) { return 0; }
+    var want: f64 = 2.5;
+    if (load64(&w) != load64(&want)) { return 0; }
+    return 1;
+}
+
+# 1 when the document (a C string) is refused as serde_json refuses it.
+fn tj_refuses(text): i64 {
+    var w[8];
+    if (tj_x(text, strlen(text), &w) == SNG_ERR_DESERIALIZE) { return 1; }
+    return 0;
+}
+
+# What a member the type doesn't have may hold (serde_json's `ignore_value`): a repeated key, a number past f64's range,
+# an integer past an i64, and a string that is not UTF-8 all read; a raw control byte or a broken escape refuses.
+fn test_skipped_members() {
+    test_group("skipped_members");
+    assert_eq(tj_reads("{\"x\":2.5}"), 1, "the field alone");
+    assert_eq(tj_reads("{\"z\":{\"a\":1,\"a\":2},\"x\":2.5}"), 1, "a repeated key inside it");
+    assert_eq(tj_reads("{\"z\":1,\"x\":2.5,\"z\":2}"), 1, "its own key twice");
+    assert_eq(tj_refuses("{\"x\":2.5,\"x\":2.5}"), 1, "the field's key twice refuses");
+    assert_eq(tj_reads("{\"z\":[1e400,-1e400],\"x\":2.5}"), 1, "a number past f64's range");
+    assert_eq(tj_refuses("{\"x\":1e400}"), 1, "which refuses where it is read");
+    assert_eq(tj_reads("{\"z\":[18446744073709551616,-9223372036854775809],\"x\":2.5}"), 1, "integers past 64 bits");
+    assert_eq(tj_refuses("{\"z\":\"\x01\",\"x\":2.5}"), 1, "a raw control byte refuses");
+    assert_eq(tj_refuses("{\"z\":\"\\q\",\"x\":2.5}"), 1, "and a broken escape");
+    return 0;
+}
+
+# A string that is not UTF-8 (each form that Rust's `str::from_utf8` refuses) reads where serde_json skips it and
+# refuses where it reads it: a struct's key, even one of no field. Outside a string such a byte refuses anywhere.
+fn test_strings_that_are_not_utf8() {
+    test_group("strings_that_are_not_utf8");
+    assert_eq(tj_reads("{\"z\":\"\xFF\",\"x\":2.5}"), 1, "a byte that starts nothing");
+    assert_eq(tj_reads("{\"z\":\"\x80\",\"x\":2.5}"), 1, "a continuation alone");
+    assert_eq(tj_reads("{\"z\":\"\xC0\xAF\",\"x\":2.5}"), 1, "an overlong form");
+    assert_eq(tj_reads("{\"z\":\"\xE0\x9F\xBF\",\"x\":2.5}"), 1, "a longer one");
+    assert_eq(tj_reads("{\"z\":\"\xED\xA0\x80\",\"x\":2.5}"), 1, "a surrogate");
+    assert_eq(tj_reads("{\"z\":\"\xF0\x8F\xBF\xBF\",\"x\":2.5}"), 1, "an overlong form of four bytes");
+    assert_eq(tj_reads("{\"z\":\"\xF4\x90\x80\x80\",\"x\":2.5}"), 1, "past U+10FFFF");
+    assert_eq(tj_reads("{\"z\":\"\xF5\x80\x80\x80\",\"x\":2.5}"), 1, "a first byte past the last");
+    assert_eq(tj_reads("{\"z\":\"\xE2\x82\",\"x\":2.5}"), 1, "a character cut short");
+    assert_eq(_sng_json_utf8_len("\xC3\xA9", 0, 2), 2, "a whole character");
+    assert_eq(_sng_json_utf8_len("\xC3\xA9", 0, 1), 0, "cut short by the text's end, not read past it");
+    assert_eq(tj_reads("{\"z\":[{\"\xFF\":0}],\"x\":2.5}"), 1, "a key inside a skipped member");
+    assert_eq(tj_reads("{\"z\":\"\x7F\\u007f\\u007F\xFF\",\"x\":2.5}"), 1, "beside a DEL and its escape");
+    assert_eq(tj_reads("{\"\x7F\":\"\xFF\",\"x\":2.5}"), 1, "beside a key that is a DEL");
+    assert_eq(tj_reads("{\"\\u007f\":\"\xFF\",\"x\":2.5}"), 1, "or its escape");
+    assert_eq(tj_reads("{\"\\u007F\":\"\xFF\",\"x\":2.5}"), 1, "or that in capitals");
+    assert_eq(tj_reads("{\"\xC3\xA9\xF4\x8F\xBF\xBF\":\"\xFF\",\"x\":2.5}"), 1, "beside a key that is UTF-8");
+    assert_eq(tj_refuses("{\"\xFF\":0,\"x\":2.5}"), 1, "a key of the struct's own refuses");
+    assert_eq(tj_refuses("{\"\xED\xA0\x80\":0,\"x\":2.5}"), 1, "a surrogate there too");
+    assert_eq(tj_refuses("{\"z\":\xFF,\"x\":2.5}"), 1, "a byte outside a string refuses");
+    assert_eq(tj_refuses("{\"z\":\xC3\xA9,\"x\":2.5}"), 1, "so does a whole character there");
+    assert_eq(tj_refuses("{\"z\":\"\xFF\",\"x\":2.5"), 1, "and a text cut short after one");
+    assert_eq(tj_refuses("{\"z\":\"\xFF\",\"x\":\x7F}"), 1, "a DEL outside a string refuses");
+    # An error's payload is read: 1.1.0's `String`.
+    var rec: SngError;
+    var buf[16];
+    var bad = "{\"InvalidNetwork\":\"a\xFFb\"}";
+    assert_eq(sng_error_from_json(bad, strlen(bad), &rec, &buf, 16), SNG_ERR_DESERIALIZE, "a payload not in UTF-8");
+    var del = "{\"InvalidNetwork\":\"a\x7Fb\\u007f\xC3\xA9\"}";
+    assert_eq(sng_error_from_json(del, strlen(del), &rec, &buf, 16), SNG_ERR_NONE, "one that holds a DEL reads");
+    assert(rec.index == 6 && memeq(rec.name, "a\x7Fb\x7F\xC3\xA9", 6) == 1, "as it is");
+    var name = "{\"Invalid\xFFNetwork\":\"a\"}";
+    assert_eq(sng_error_from_json(name, strlen(name), &rec, &buf, 16), SNG_ERR_DESERIALIZE, "a name that is not UTF-8");
+    # The marked copy and its tree are two claims. The first block, the refused tree's, serves one of them again; the
+    # other refused, the document is out of memory, with nothing left claimed.
+    var w[8];
+    var skipped = "{\"z\":\"\xFF\",\"x\":2.5}";
+    tj_fail_after_slots(0);
+    var e0 = tj_x(skipped, strlen(skipped), &w);
+    tj_fail_after_slots(1);
+    var e1 = tj_x(skipped, strlen(skipped), &w);
+    tj_fail_after_slots(2);
+    var e2 = tj_x(skipped, strlen(skipped), &w);
+    _sng_alloc_fail_after(0 - 1);
+    assert_eq(e0, SNG_ERR_OUT_OF_MEMORY, "no block");
+    assert_eq(e1, SNG_ERR_OUT_OF_MEMORY, "one block");
+    assert_eq(e2, SNG_ERR_NONE, "two serve");
+    return 0;
+}
+
+# An f64 field takes every JSON integer as Rust converts it: through i64 or u64 where one holds it, else as the decimal.
+fn test_integers_past_i64() {
+    test_group("integers_past_i64");
+    var w[8];
+    var a = "{\"x\":9223372036854775808}";
+    assert(tj_x(a, strlen(a), &w) == SNG_ERR_NONE && load64(&w) == 0x43E0000000000000, "2^63");
+    var b = "{\"x\":9223372036854776833}";
+    assert(tj_x(b, strlen(b), &w) == SNG_ERR_NONE && load64(&w) == 0x43E0000000000001, "2^63 + 1025 rounds up");
+    var c = "{\"x\":18446744073709551615}";
+    assert(tj_x(c, strlen(c), &w) == SNG_ERR_NONE && load64(&w) == 0x43F0000000000000, "2^64 - 1 rounds to 2^64");
+    var d = "{\"x\":-9223372036854775809}";
+    assert(tj_x(d, strlen(d), &w) == SNG_ERR_NONE && load64(&w) == 0xC3E0000000000000, "-2^63 - 1");
+    var z = "{\"x\":-0}";
+    assert(tj_x(z, strlen(z), &w) == SNG_ERR_NONE && load64(&w) == 0x8000000000000000, "-0 is −0.0");
+    var doc[_SNG_JSON_DOC_SIZE];
+    var u[8];
+    assert_eq(_sng_json_open(&doc, "9223372036854775807", 19), SNG_ERR_NONE, "2^63 - 1 opens");
+    assert_eq(_sng_json_usize(_sng_json_root(&doc), &u), SNG_ERR_NONE, "and is a usize");
+    assert_eq(load64(&u), 0x7FFFFFFFFFFFFFFF, "as itself");
+    _sng_json_close(&doc);
+    assert_eq(_sng_json_open(&doc, "9223372036854775808", 19), SNG_ERR_NONE, "2^63 opens");
+    assert_eq(_sng_json_usize(_sng_json_root(&doc), &u), SNG_ERR_DESERIALIZE, "and is none (ADR-005 row 5)");
+    _sng_json_close(&doc);
+    return 0;
+}
+
+# A C string: open, n copies of unit (which ends in a comma), then close, one byte, in place of the last comma. The
+# buffer is the caller's to keep.
+fn tj_wide(open, unit, close, n): i64 {
+    var lo = strlen(open);
+    var lu = strlen(unit);
+    var p = alloc(lo + lu * n + 8);
+    memcpy(p, open, lo);
+    for (var i = 0; i < n; i = i + 1) { memcpy(p + lo + i * lu, unit, lu); }
+    memcpy(p + lo + lu * n - 1, close, 1);
+    store8(p + lo + lu * n, 0);
+    return p;
+}
+
+# An array of more elements than the stdlib's bound on a vec, or an object of more members, is out of memory: not a
+# malformed text, and not the process's end. One at the bound reads, and so does either where the bound allows it.
+fn test_containers_past_the_vec_bound() {
+    test_group("containers_past_the_vec_bound");
+    var elems = tj_wide("[", "1,", "]", 17);
+    var members = tj_wide("{", "\"z\":1,", "}", 17);
+    var inner = tj_wide("{\"x\":2.5,\"z\":{", "\"z\":1,", "}", 17);
+    var whole = alloc(strlen(inner) + 8);                  # inner with its outer brace closed
+    memcpy(whole, inner, strlen(inner));
+    memcpy(whole + strlen(inner), "}", 2);
+    var w[8];
+    var was = VEC_CAP_MAX;
+    VEC_CAP_MAX = 16;
+    var e0 = tj_open_code(tj_wide("[", "1,", "]", 16));
+    var e1 = tj_open_code(elems);
+    var e2 = tj_open_code(tj_wide("{", "\"z\":1,", "}", 16));
+    var e3 = tj_open_code(members);
+    var e4 = tj_x(whole, strlen(whole), &w);
+    VEC_CAP_MAX = was;
+    assert_eq(e0, SNG_ERR_NONE, "16 elements where 16 are allowed");
+    assert_eq(e1, SNG_ERR_OUT_OF_MEMORY, "17 refuse");
+    assert_eq(e2, SNG_ERR_NONE, "16 members");
+    assert_eq(e3, SNG_ERR_OUT_OF_MEMORY, "17 refuse");
+    assert_eq(e4, SNG_ERR_OUT_OF_MEMORY, "and in a member the reader ignores");
+    assert_eq(tj_open_code(elems), SNG_ERR_NONE, "17 elements read where the bound allows them");
+    assert_eq(tj_open_code(members), SNG_ERR_NONE, "17 members");
+    assert_eq(tj_reads(whole), 1, "and in an ignored member");
+    assert_eq(_sng_scratch_claimed(), 0, "nothing left claimed");
+    return 0;
+}
+
+# A builder grows where it was made: on the freelist here, with the bump heap unmoved, its outgrown buffers given back,
+# and a refused grow reported with the text as it was.
+fn test_builder_keeps_its_allocator() {
+    test_group("builder_keeps_its_allocator");
+    var sb = str_builder_new_a(fl_allocator());
+    var bump = alloc_used();
+    var x: f64 = 0.1;
+    var bad = 0;
+    var k = 0;
+    while (k < 2000) {
+        bad = bad + _sng_json_w_f64(sb, x);
+        bad = bad + _sng_json_w_usize(sb, k);
+        bad = bad + _sng_json_w_str(sb, "a\"b", 3);
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "6,000 values written");
+    assert_eq(alloc_used(), bump, "the bump heap didn't move");
+    assert_eq(_sb_owner(sb), fl_allocator(), "and the builder is still the freelist's");
+    var rec: SngError;
+    _sng_fail_text(&rec, SNG_ERR_COMPUTATION_ERROR, "overflow");
+    tj_clear(sb);
+    assert_eq(_sng_json_w_lit(sb, "["), SNG_ERR_NONE, "a byte in it");
+    memset(load64(sb) + 1, 120, load64(sb + 16) - 1);
+    store64(sb + 8, load64(sb + 16));                  # full: the next byte must grow it
+    var held = load64(sb + 8);
+    fl_fail_after(0);
+    var e1 = _sng_json_w_f64(sb, x);
+    var e2 = _sng_json_w_usize(sb, 7);
+    var e3 = _sng_json_w_str(sb, "s", 1);
+    var e4 = _sng_json_w_lit(sb, "]");
+    var e5 = sng_error_to_json(&rec, sb);
+    fl_fail_after(0 - 1);
+    assert_eq(e1, SNG_ERR_OUT_OF_MEMORY, "an f64 refused");
+    assert_eq(e2, SNG_ERR_OUT_OF_MEMORY, "a usize");
+    assert_eq(e3, SNG_ERR_OUT_OF_MEMORY, "a string");
+    assert_eq(e4, SNG_ERR_OUT_OF_MEMORY, "a literal");
+    assert_eq(e5, SNG_ERR_OUT_OF_MEMORY, "an error record");
+    assert_eq(load64(sb + 8), held, "and the text as it was");
+    assert_eq(sng_error_to_json(&rec, sb), SNG_ERR_NONE, "then granted");
+    assert_eq(load64(sb + 8), held + strlen("{\"ComputationError\":\"overflow\"}"), "written whole");
+    return 0;
+}
+
+# The same on an arena, which takes nothing back until its reset: the builder and every buffer it grows into lie in the
+# arena, and the bump heap doesn't move. A full arena refuses the grow with the text as it was, where the default
+# allocator would have had the room, and after its reset it serves a builder again.
+fn test_builder_on_an_arena() {
+    test_group("builder_on_an_arena");
+    var al = arena_allocator(65536);
+    var arena = allocator_state(al);
+    var sb = str_builder_new_a(al);
+    var rec: SngError;
+    _sng_fail_text(&rec, SNG_ERR_COMPUTATION_ERROR, "overflow");
+    var bump = alloc_used();
+    var bad = 0;
+    var k = 0;
+    while (k < 500) {
+        bad = bad + sng_error_to_json(&rec, sb);
+        k = k + 1;
+    }
+    var n = strlen("{\"ComputationError\":\"overflow\"}");
+    assert_eq(bad, 0, "500 records written");
+    assert_eq(load64(sb + 8), 500 * n, "whole, one after the other");
+    assert_eq(alloc_used(), bump, "the bump heap didn't move");
+    assert_eq(_sb_owner(sb), al, "the builder is still the arena's");
+    var used = arena_used(arena);
+    assert(used >= 96 + load64(sb + 16) && used <= 65536, "and its buffers came out of the arena");
+    # 256 bytes hold the builder's 96 and one buffer of 128: the next grow, to 256, doesn't fit.
+    var small = arena_allocator(256);
+    var sb2 = str_builder_new_a(small);
+    bump = alloc_used();
+    var written = 0;
+    var e = SNG_ERR_NONE;
+    while (e == SNG_ERR_NONE && written < 100) {
+        e = sng_error_to_json(&rec, sb2);
+        if (e == SNG_ERR_NONE) { written = written + 1; }
+    }
+    assert_eq(e, SNG_ERR_OUT_OF_MEMORY, "a full arena refuses the grow");
+    assert_eq(written, 128 / n, "after what a buffer of 128 bytes holds");
+    assert_eq(load64(sb2 + 8), written * n, "and the text is as it was");
+    assert_eq(alloc_used(), bump, "nothing taken from the bump heap instead");
+    reset_via(small);
+    var sb3 = str_builder_new_a(small);
+    assert_eq(sng_error_to_json(&rec, sb3), SNG_ERR_NONE, "the reset arena serves a builder again");
+    assert(tj_is(sb3, "{\"ComputationError\":\"overflow\"}") == 1, "its document");
     return 0;
 }
 
@@ -406,6 +719,13 @@ fn main() {
     test_decode_soak();
     test_depth_is_bounded_here();
     test_arena_stays_within_its_limit();
+    test_tree_cost();
+    test_skipped_members();
+    test_strings_that_are_not_utf8();
+    test_integers_past_i64();
+    test_containers_past_the_vec_bound();
+    test_builder_keeps_its_allocator();
+    test_builder_on_an_arena();
     return assert_summary();
 }
 

@@ -327,7 +327,7 @@ fn sng_payoff_matrix_from_json(text, n, out: *SngPayoffMatrix, err: *SngError = 
     var cells[16];
     var words[64];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slot); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 1, &slot); }
     if (e == SNG_ERR_NONE) { e = _sng_json_fixed_array(load64(&slot), 2, &rows); }
     var i = 0;
     while (e == SNG_ERR_NONE && i < 2) {
@@ -392,7 +392,7 @@ fn sng_nash_equilibrium_from_json(text, n, out: *SngNashEquilibrium, err: *SngEr
     var s2[8];
     var pay[16];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &fields, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &fields, 3, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(load64(&slots), &names, SNG_STRATEGY_COUNT, &s1); }
     if (e == SNG_ERR_NONE) { e = _sng_json_unit_variant(load64(&slots + 8), &names, SNG_STRATEGY_COUNT, &s2); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64_pair(load64(&slots + 16), &pay); }

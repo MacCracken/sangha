@@ -33,23 +33,30 @@ A patch for bhava's Cyrius port, which pins sangha under its `sociology` feature
 kimiya's are: a program that includes sangha holds 58,144 B less static data. The migration guide maps bhava 2.1.0's
 calls. No API change, and every public function's result is 2.0.1's bit for bit. The CHANGELOG has the numbers.
 
+## v2.0.3 — cyrius 6.7.24, and the stand-ins gone (2026-12-24)
+
+The toolchain moved from cyrius 6.7.18 to 6.7.24, with ganita 1.5.1 and bayan 1.11.7. Those carry every fix that ten of
+the port plan's twelve ledger rows waited for, so the vendored `src/crmath.cyr` and `src/fmtf.cyr`, the JSON pre-pass
+and the word-by-word copies are gone, and ganita's, bayan's and the stdlib's own functions run in their place. The
+generators' lists start in the table's own block, the slab that M3's review had to decline. No API change; every
+golden row holds, and two documents that 2.0.2 refused now read as in Rust. The CHANGELOG has the list and the numbers.
+
 ## 2.0.x — upkeep
 
 - **Retire `rust-old/`** (the maintainer), after carrying over the architecture overview and the bench baseline.
-- **bhava's move to 2.0.** bhava's Cyrius port pins 2.0.x (2.0.1, re-pinning 2.0.2). The
-  [migration guide](../guides/migration-2.0.md) maps 2.1.0's calls, the staging an in-place step needs, and a
-  Shapley path with no copy.
-- **The upstream conversions.** The port plan's §8 ledger has 12 open rows (L1–L12). Each stand-in converts when its
-  library ships the fix, and its parity rows are re-run.
+- **bhava's re-pin.** bhava's Cyrius port has moved to 2.0 and pins 2.0.2. 2.0.3 needs cyrius 6.7.24's stdlib, so
+  bhava takes it when its own pin moves.
+- **The two open upstream requests.** The port plan's §8 ledger has two open rows: checked arithmetic that reports an
+  overflow (L5), and u128 → f64 (L6). Both drafts wait for the maintainer to file them. Each stand-in, a few lines,
+  converts when cyrius ships the function, and its parity rows are re-run.
 - **Performance, the same bits:**
   - `watts_strogatz` tests a rewiring target with a linear scan of the node's neighbours, so near-complete lattices
     (k ≈ n) cost O(n²) per rewired edge. A marker array makes the test O(1), and the network is the same for every
     seed (P10).
-  - The f64 writer: fmtf's exact shortest-digit printer takes about 3 µs a non-integral value. 2.0.1's integral fast
-    path covers whole numbers below 2⁵³. A faster shortest-digit printer (Ryū-class) belongs upstream in fmtf, since
-    `src/fmtf.cyr` is vendored.
-  - A streaming JSON reader. Today a reader builds bayan's whole tree first, in up to about 66 bytes a byte of text
-    (SECURITY.md). The fix is bayan's.
+  - A streaming JSON reader. Today a reader builds bayan's whole tree first, in up to about 40 bytes a byte of text
+    (SECURITY.md). It no longer waits for bayan: since 1.11.3, `bayan_json_stream_parse_opts_a` reports a
+    document's values as it parses, through a caller's Allocator and with a nesting limit. What is left is sangha's:
+    readers on events for its 26 types, giving every golden row's answer.
   - 2.0.1 declined two changes, each for a second copy of a loop: the trimmed mean mapping its keys inside its sum
     (about −4 %) and betweenness without its per-entry test (about −5 %). Take them only if a later change makes
     them free.
@@ -66,10 +73,12 @@ rounded, and the function's tolerance class tightens to match. P11 then binds th
 seeded generators stay bit-identical (P10). The 2.0.x line keeps 1.1.0's bits for any consumer that needs them. Each
 change is its own decision, with an ADR-005 row and a CHANGELOG entry giving its error before and after.
 
-**The building blocks are in the code.** Cyrius has no fma. The vendored `src/crmath.cyr` has Knuth's TwoSum
-(`_sng_km_two_sum`), Dekker's TwoProduct with Veltkamp's split (`_sng_km_two_prod`, for |a|, |b| < 2⁹⁹⁶ with no
-underflow), the correctly rounded sum of three doubles by rounding to odd (`_sng_km_rn3`; Boldo & Melquiond, IEEE TC
-57(4), 2008), and an `exp` core that takes a double-double argument (`_sng_km_exp_core`, |xh| < 1180, |xl| ≤ 2⁻⁴²).
+**The building blocks are in ganita.** They are its private functions, so 2.1 either asks ganita for public names or
+writes its own short copies: Knuth's TwoSum (`_gcr_two_sum`), Dekker's TwoProduct with Veltkamp's split
+(`_gcr_two_prod`, for |a|, |b| < 2⁹⁹⁶ with no underflow), the correctly rounded sum of three doubles by rounding to odd
+(`_gcr_rn3`; Boldo & Melquiond, IEEE TC 57(4), 2008), and an `exp` core that takes a double-double argument
+(`_gcr_exp_core`, |xh| < 1180, |xl| ≤ 2⁻⁴²). The stdlib has a fused multiply-add since cyrius 6.7.23, `f64_fma`, the
+same bits on every target, so a TwoProduct can also be p = a·b with e = fma(a, b, −p).
 
 ### 2.1.0 — exact sums
 

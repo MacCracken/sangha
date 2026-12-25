@@ -14,7 +14,7 @@
 # omits it gets the code alone; one that passes a record gets it filled on failure with the parts of 1.1.0's message:
 # the kind, the message form, the parameter's name, an index or count, the requirement and the value's bits. Nothing
 # is allocated or formatted when a call fails; `sng_error_message` writes the text on request, with Rust's Display of
-# an f64 (src/fmtf.cyr). The record is the caller's, so threads never share one.
+# an f64 (bayan's printer). The record is the caller's, so threads never share one.
 #
 # The validators below are the one source of 1.1.0's checks and messages, but they are calls. Since M2's review, a
 # function tests all its arguments' ranges inline first and runs its validators, in 1.1.0's order, only when that test
@@ -323,18 +323,11 @@ fn _sng_err_udec(buf, cap, at, n): i64 {
     return _sng_err_dec(buf, cap, at, n - q * 10);              # the last digit, n mod 10 (the product wraps)
 }
 
-# _sng_err_put of an f64 (its bits) in Rust's Display, rendered by fmtf into a 400-byte stack buffer (the longest
-# Display of an f64 is 327 characters, so the builder never grows).
+# _sng_err_put of an f64 (its bits) in Rust's Display, by bayan's printer (at most 327 characters, in a buffer of 330).
 fn _sng_err_f64(buf, cap, at, w): i64 {
-    var fb[400];
-    var fh[24];
-    store64(&fh, &fb);
-    store64(&fh + 8, 0);
-    store64(&fh + 16, 400);
-    var x: f64 = 0.0;
-    store64(&x, w);
-    _sng_fmt_f64_display(&fh, x);
-    return _sng_err_put(buf, cap, at, &fb, load64(&fh + 8));
+    var fb[336];
+    var n = bayan_f64_to_display(w, &fb);
+    return _sng_err_put(buf, cap, at, &fb, n);
 }
 
 # The text after the Display prefix (1.1.0's String payload) for the record, at buf[at..]; returns the new length.

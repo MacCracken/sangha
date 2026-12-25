@@ -4,13 +4,10 @@
 # the JSON forms, null pointers, refused allocations and a soak.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/sort.cyr"
 include "src/adjacency.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/trust.cyr"

@@ -112,6 +112,26 @@ a precomputed form is adopted only when it measures a clear win.
   is 2.0.1's on x86_64 ELF, PE and aarch64. The vendored primitives now quiet a signaling NaN, but no public function
   can pass a NaN to one, since every caller validates its arguments first.
 
+**Amended 2026-12-24 (2.0.3): ganita's tier replaces the vendored copy.** The upstream module this ADR asked for exists:
+ganita 1.3.0 has `ganita_f64_{exp,expm1,ln,log1p,pow}_cr`, kimiya's two-phase routines with pramana's `log1p`, and
+cyrius 6.7.24 carries ganita 1.5.1. So `src/math.cyr`'s shims call it, and `src/crmath.cyr`, `src/crmath_data.cyr` and
+`scripts/vendor_crmath.py` are gone (ledger row L1).
+- **The bits.** A correctly rounded value is unique, so no golden row could move, and none did: the 16,835 class-C rows
+  hold at 0 ulp on x86_64 ELF, PE and aarch64.
+- **The checks stay, on ganita's code.** `scripts/oracle/cr_verify.py` sweeps ganita's five functions, with their fast
+  and accurate paths, against MPFR on all three targets. `scripts/oracle/crmath_tables.py` recomputes from MPFR the 32
+  items (4 tables, 28 scalars, 4,217 words) that they read in `lib/ganita.cyr`. So a new pin is checked before sangha
+  relies on it, and a fault found there goes to ganita.
+- **The size.** The copy is no longer in the bundle, and a program that already includes ganita holds one copy of the
+  tables. But ganita's tables are `var` arrays, not the `const` literals that 2.0.2 moved to. The first program of
+  [`getting-started.md`](../guides/getting-started.md) now holds 62,880 B of static data on x86_64 ELF (`.data` 57,080
+  and `.bss` 5,800), against 9,672 B at 2.0.2. ganita's eight tables are 53,152 B of it: the four that sangha's five
+  functions read, 33,512 B, and those of its sine, cosine and arctangent. The whole program is smaller, 1,006,952 B
+  against 1,484,048 B.
+- **Dead-code elimination** at 6.7.24 drops a global that nothing reads, so the reason for 2.0.2's literals no longer
+  holds for a build with `CYRIUS_DCE=1`: the same program is 50,224 B with 3,984 B of static data and no table, against
+  496,912 B at 2.0.2, and one that calls all five functions keeps the 33,512 B.
+
 ## Consequences
 
 **Positive**:
@@ -119,7 +139,7 @@ a precomputed form is adopted only when it measures a clear win.
 - The Python model needs nothing beyond MPFR at 53 bits.
 
 **Negative**:
-- sangha owns another private copy of roughly 2,000 lines until upstream provides a shared module.
+- sangha owns another private copy of roughly 2,000 lines until upstream provides a shared module. (It did: 2.0.3.)
 - Correctly rounded calls cost more than the builtins. rasayan measured `pow` at about 10× its glibc counterpart.
   Speed is measured, not gated.
 

@@ -5,12 +5,9 @@
 # buffers, the JSON forms, null pointers, refused allocations and a soak.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/sort.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/coordination.cyr"
@@ -583,7 +580,7 @@ fn test_commons_nash_is_a_best_response() {
     var ok = 1;
     var step = 0;
     while (step <= 400) {
-        _sng_copy_words(&prof, &nash, 5);
+        memcpy(&prof, &nash, 5 * 8);
         var e: f64 = f64_from(step);
         store64(&prof, load64(&e));
         tc_round(&c, &prof, 5, &pay);
@@ -1307,7 +1304,7 @@ fn test_commons_round_overlap() {
     var w = 0;
     while (w <= 18) {
         memset(&blk, 0, 192);
-        _sng_copy_words(&blk + 9 * 8, &src, 6);
+        memcpy(&blk + 9 * 8, &src, 6 * 8);
         var t, v = sng_tragedy_of_commons_round(&g, &blk + 9 * 8, 6, &blk + w * 8, 6);
         if (is_ok(t) == 0 || v != 6 || memeq(&blk + w * 8, &ref, 48) == 0) { bad = bad + 1; }
         w = w + 1;

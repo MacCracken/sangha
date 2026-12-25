@@ -4,7 +4,6 @@
 # 1.1.0 has no test of its own for the representation; network.rs's and trust.rs's tests port in M3 and M5.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 include "src/adjacency.cyr"
@@ -56,6 +55,80 @@ fn ta_build(a: *SngAdjacency, n): i64 {
     return SNG_ERR_NONE;
 }
 
+# `_sng_adj_new_with`: the first blocks beside the table, in one allocation. The first, a middle and the last list are
+# filled, then outgrow theirs one at a time; each moves to a block of its own with its entries, the lists beside it
+# keep theirs, and a drop frees the two kinds apart (`_sng_free` of a block's middle would corrupt the freelist, which
+# the builds after it would show). Past `_SNG_ADJ_ONE_BLOCK_MAX` every list starts with none.
+fn test_first_blocks_beside_the_table() {
+    test_group("first_blocks_beside_the_table");
+    var a: SngAdjacency;
+    var b: SngAdjacency;
+    var live = _sng_alloc_live_blocks();
+    assert_eq(_sng_adj_new_with(&a, 7, 3), SNG_ERR_NONE, "7 nodes, 3 entries each");
+    assert_eq(_sng_alloc_live_blocks(), live + 1, "one block");
+    assert_eq(_sng_adj_new(&b, 7), SNG_ERR_NONE, "7 empty lists");
+    assert_eq(_sng_adj_eq(&a, &b), 1, "an empty adjacency like any other: a capacity is not part of it");
+    live = _sng_alloc_live_blocks();
+    var bad = 0;
+    var k = 0;
+    while (k < 21) {
+        var w: f64 = f64_from(k + 1);
+        _sng_alloc_fail_after(0);
+        if (_sng_adj_push(&a, k % 7, k, w) != SNG_ERR_NONE) { bad = bad + 1; }
+        _sng_alloc_fail_after(0 - 1);
+        if (_sng_adj_push(&b, k % 7, k, w) != SNG_ERR_NONE) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "3 entries a list, with no allocation");
+    assert_eq(_sng_adj_eq(&a, &b), 1, "each list its own");
+    live = _sng_alloc_live_blocks();
+    var i = 0;
+    while (i < 3) {
+        var node = i * 3;
+        _sng_alloc_fail_after(0);
+        assert_eq(_sng_adj_push(&a, node, 50, 0.5), SNG_ERR_OUT_OF_MEMORY, "a refused move");
+        _sng_alloc_fail_after(0 - 1);
+        assert_eq(_sng_adj_eq(&a, &b), 1, "leaves the list as it was");
+        assert_eq(_sng_adj_push(&a, node, 50, 0.5), SNG_ERR_NONE, "a list outgrows its room");
+        assert_eq(_sng_adj_push(&b, node, 50, 0.5), SNG_ERR_NONE, "in both");
+        assert_eq(_sng_adj_eq(&a, &b), 1, "with what it held, the lists beside it untouched");
+        i = i + 1;
+    }
+    assert_eq(_sng_alloc_live_blocks(), live + 3, "3 blocks for the 3 that moved");
+    k = 0;
+    while (k < 40) {
+        if (_sng_adj_push(&a, 3, k, 1.0) != SNG_ERR_NONE) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert(bad == 0 && _sng_alloc_live_blocks() == live + 3, "a moved list grows as any does, freeing what it outgrew");
+    _sng_adj_drop(&a);
+    _sng_adj_drop(&a);
+    _sng_adj_drop(&b);
+    assert_eq(_sng_adj_new(&a, 0), SNG_ERR_NONE, "nothing live but what was");
+    live = _sng_alloc_live_blocks();
+    assert_eq(_sng_adj_new_with(&a, 2978, 4), SNG_ERR_NONE, "262,072 bytes");
+    assert_eq(load64(a.table + 2977 * 24 + 16), 4, "within the limit: room in the last list");
+    _sng_adj_drop(&a);
+    assert_eq(_sng_adj_new_with(&a, 2979, 4), SNG_ERR_NONE, "262,160 bytes");
+    assert_eq(load64(a.table + 2978 * 24 + 16), 0, "past it: no room");
+    assert_eq(_sng_adj_push(&a, 2978, 1, 1.0), SNG_ERR_NONE, "a push takes a block");
+    _sng_adj_drop(&a);
+    assert_eq(_sng_alloc_live_blocks(), live, "both given back");
+    assert_eq(_sng_adj_new_with(&a, 0, 4), SNG_ERR_NONE, "0 nodes");
+    assert(a.n == 0 && a.table == 0, "nothing allocated");
+    assert_eq(_sng_adj_new_with(&a, 0 - 1, 4), SNG_ERR_COMPUTATION_ERROR, "a negative count");
+    assert_eq(_sng_adj_new_with(&a, 1, 9223372036854775807), SNG_ERR_NONE, "room past 2^63 - 1 bytes: none");
+    assert_eq(load64(a.table + 16), 0, "in the list");
+    _sng_adj_drop(&a);
+    a.n = 9;
+    a.table = 9;
+    _sng_alloc_fail_after(0);
+    assert_eq(_sng_adj_new_with(&a, 7, 3), SNG_ERR_OUT_OF_MEMORY, "the block refused");
+    _sng_alloc_fail_after(0 - 1);
+    assert(a.n == 0 && a.table == 0 && _sng_alloc_live_blocks() == live, "out empty, nothing kept");
+    return 0;
+}
+
 # Lists keep insertion order, grow from 4 entries by doubling, and free what they outgrow.
 fn test_order_and_growth() {
     test_group("order_and_growth");
@@ -88,7 +161,7 @@ fn test_order_and_growth() {
     assert(a.n == 0 && a.table == 0, "an empty adjacency, nothing allocated");
     assert_eq(_sng_adj_new(&a, 0 - 1), SNG_ERR_COMPUTATION_ERROR, "a negative count");
     assert_eq(_sng_adj_new(&a, 9223372036854775807), SNG_ERR_OUT_OF_MEMORY, "n · 24 past 2^63 - 1");
-    assert_eq(_sng_adj_new(&a, 1 << 40), SNG_ERR_OUT_OF_MEMORY, "a table the freelist refuses");
+    assert_eq(_sng_adj_new(&a, 1 << 44), SNG_ERR_OUT_OF_MEMORY, "a table past 2^48 bytes, which the freelist refuses");
     return 0;
 }
 
@@ -257,6 +330,7 @@ fn test_build_drop_soak() {
 fn main() {
     alloc_init();
     test_order_and_growth();
+    test_first_blocks_beside_the_table();
     test_pairs_find_and_retain();
     test_eq_and_clone();
     test_fault_injection();

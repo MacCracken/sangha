@@ -19,7 +19,7 @@
 #   p9_results    Result payloads, multi-value returns, structs    self-checking
 #   p11_bundle    the library files with the manifest's stdlib     self-checking
 # Then, once each:
-#   p10_f64_hygiene  holds the f64 traps on purpose: it must give exactly 8 diagnostics, and its exponent-literal
+#   p10_f64_hygiene  holds the f64 traps on purpose: it must give exactly 9 diagnostics, and its exponent-literal
 #                    trap (-D P10_EXPONENT) must be a compile error (ELF build only; nothing to run)
 #   p11_names.py     every sangha name prefixed, none defined in the stdlib or any sibling bundle (Python)
 # Everything is written under build/probes/ (gitignored), never /tmp.
@@ -80,15 +80,15 @@ done
 # p10: the toolchain's f64 diagnostics, as the pin gives them.
 if cyrius build scripts/probes/p10_f64_hygiene.cyr "$OUT/p10_f64_hygiene" > "$OUT/p10.build" 2>&1; then
     n=$(grep -c 'warning' "$OUT/p10.build")
-    echo "p10_f64_hygiene: $n diagnostics (8 expected)"
-    [ "$n" -eq 8 ] || FAILED+=("p10: $n diagnostics, not 8")
+    echo "p10_f64_hygiene: $n diagnostics (9 expected)"
+    [ "$n" -eq 9 ] || FAILED+=("p10: $n diagnostics, not 9")
 else
     FAILED+=("build p10_f64_hygiene")
 fi
 if cyrius build -D P10_EXPONENT scripts/probes/p10_f64_hygiene.cyr "$OUT/p10e" > "$OUT/p10e.build" 2>&1; then
     FAILED+=("p10: an exponent literal compiled")
 else
-    grep -qE "expected ';', got identifier 'e'" "$OUT/p10e.build" || FAILED+=("p10: the exponent literal's error changed")
+    grep -qF "exponent notation is not supported in literals" "$OUT/p10e.build" || FAILED+=("p10: the exponent literal's error changed")
     echo "p10_f64_hygiene -D P10_EXPONENT: a compile error, as expected"
 fi
 # p11: names.

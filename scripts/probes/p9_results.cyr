@@ -8,10 +8,10 @@
 #   propagating an Err code.
 # - A fallible pair (`deffuant_interaction`'s `Result<(f64, f64)>`) is one declared multi-value return
 #   `(i64, f64, f64)`: the code and both values, typed.
-# - A constructor fills the caller's struct and returns a code (no struct in a Result: the open issue
-#   small-struct-result-payload-read-as-address); a struct passed by value is a copy.
-# - The open issue field-store-of-struct-call-copies-a-field-argument: `a.f = g(b)` with a struct-returning g. Its
-#   workaround (bind the call to a local, then store) is checked; the direct form's result is recorded, not gated.
+# - A constructor fills the caller's struct and returns a code: no struct travels in a Result (ADR-005). A struct passed
+#   by value is a copy.
+# - `a.f = g(b)` with a struct-returning g and an argument read from a field, through a local and directly. The direct
+#   form stored b itself until cyrius 6.7.19.
 
 # Print a C string.
 fn p9_s(t) {
@@ -166,22 +166,14 @@ fn main() {
     ln.b.v = 16.0;
     var h: P9Pair = p9_half(ln.b);
     ln.a = h;
-    p9_check("field store through a local (the workaround): a = half(b)", ln.a.u == 4.0 && ln.a.v == 8.0);
+    p9_check("field store through a local: a = half(b)", ln.a.u == 4.0 && ln.a.v == 8.0);
     var ln2: P9Line;
     ln2.a.u = 1.0;
     ln2.a.v = 2.0;
     ln2.b.u = 8.0;
     ln2.b.v = 16.0;
     ln2.a = p9_half(ln2.b);
-    p9_s("obs field store of a struct call, direct: a = (");
-    if (ln2.a.u == 4.0 && ln2.a.v == 8.0) {
-        p9_s("4, 8): correct at this toolchain");
-    } elif (ln2.a.u == 8.0 && ln2.a.v == 16.0) {
-        p9_s("8, 16): b copied, not half(b): the open issue reproduces");
-    } else {
-        p9_s("something else)");
-    }
-    p9_nl();
+    p9_check("field store of a struct call, direct (cyrius 6.7.18 stored b itself)", ln2.a.u == 4.0 && ln2.a.v == 8.0);
     p9_s("p9_results: done");
     p9_nl();
     if (_p9_bad > 0) { return 1; }

@@ -1,6 +1,6 @@
 # Contributing to Sangha
 
-Thank you for considering a contribution! sangha 2.0.2 is a Cyrius library, the port of the Rust crate 1.1.0, which
+Thank you for considering a contribution! sangha 2.0.3 is a Cyrius library, the port of the Rust crate 1.1.0, which
 stays frozen in `rust-old/` as its functional spec. Never edit `rust-old/`: the Rust 1.x contribution guide is
 `rust-old/CONTRIBUTING.md`, kept for the record.
 
@@ -58,7 +58,7 @@ planned ones:
 - Append-only enums (`SNG_` members); `#must_use` on pure functions
 - No aborts in library code: no `+?`, `-?`, `*?`, `assert_fatal`, `result_unwrap`, `vec_push`/`vec_get`/`vec_set`
 - Every caller-sized allocation checked, and per-call scratch from the pool (ADR-008)
-- See `CLAUDE.md` for the f64 hygiene rules and the toolchain workarounds
+- See `CLAUDE.md` for the f64 hygiene rules
 
 ## Testing
 

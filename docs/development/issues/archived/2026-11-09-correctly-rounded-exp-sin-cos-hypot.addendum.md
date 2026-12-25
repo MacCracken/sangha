@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to ganita/docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md -->
 
+> **Closed in ganita 1.3.0; the stand-in went in sangha 2.0.3 (2026-12-24, cyrius 6.7.24, whose ganita is 1.5.1).**
+> ganita has the tier: `ganita_f64_{exp,expm1,ln,log1p,pow}_cr`. sangha calls it, and the vendored `src/crmath.cyr`,
+> `src/crmath_data.cyr` and `scripts/vendor_crmath.py` are gone. No golden row moved. `scripts/oracle/cr_verify.py`
+> now checks ganita's five functions against MPFR, and `scripts/oracle/crmath_tables.py` recomputes the 32 tables and
+> scalars they read (ADR-006's 2.0.3 amendment).
+
 ## Also needed: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha's port takes accuracy as its reference (its ADR-004), so it needs correctly rounded `exp`, `ln`, `expm1`,

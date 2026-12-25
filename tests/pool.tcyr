@@ -2,7 +2,6 @@
 # bump allocator, and 1.1.0's try_filled_vec (M1 part 3b; ADR-008, probes 2 and 3).
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
 
@@ -28,7 +27,8 @@ fn test_counted_allocator() {
     var live = _sng_alloc_live_blocks();
     assert_eq(_sng_alloc(0), 0, "0 bytes");
     assert_eq(_sng_alloc(0 - 8), 0, "a negative size");
-    assert_eq(_sng_alloc(1 << 40), 0, "2^40 bytes: refused, not aborted");
+    # 2^48 is past every target's address space, so no system grants it (a Linux set to overcommit grants 2^40).
+    assert_eq(_sng_alloc(1 << 48), 0, "2^48 bytes: refused, not aborted");
     assert_eq(_sng_alloc(1 << 62), 0, "2^62 bytes");
     assert_eq(_sng_alloc(9223372036854775807), 0, "2^63 - 1 bytes");
     assert_eq(_sng_alloc_live_blocks(), live, "nothing counted for a refusal");
@@ -184,27 +184,9 @@ fn test_bump_huge_sizes() {
     return 0;
 }
 
-# 2.0.1: `_sng_move_words` is memmove for words, at every overlap; `_sng_overlap` is a half-open range test.
-fn test_move_and_overlap() {
-    test_group("move_and_overlap");
-    var blk[256];
-    var bad = 0;
-    var d = 0 - 10;
-    while (d <= 10) {
-        var k = 0;
-        while (k < 32) {
-            store64(&blk + k * 8, 100 + k);
-            k = k + 1;
-        }
-        _sng_move_words(&blk + (11 + d) * 8, &blk + 88, 10);
-        k = 0;
-        while (k < 10) {
-            if (load64(&blk + (11 + d + k) * 8) != 111 + k) { bad = bad + 1; }
-            k = k + 1;
-        }
-        d = d + 1;
-    }
-    assert_eq(bad, 0, "10 words moved by −10 to +10 words");
+# 2.0.1: `_sng_overlap` is a half-open range test.
+fn test_overlap() {
+    test_group("overlap");
     assert_eq(_sng_overlap(1000, 8, 1008, 8), 0, "touching ranges don't overlap");
     assert_eq(_sng_overlap(1000, 9, 1008, 8), 1, "one byte does");
     assert_eq(_sng_overlap(1008, 8, 1000, 9), 1, "either way round");
@@ -222,7 +204,7 @@ fn main() {
     test_bump_allocator();
     test_try_filled_vec();
     test_bump_huge_sizes();
-    test_move_and_overlap();
+    test_overlap();
     return assert_summary();
 }
 

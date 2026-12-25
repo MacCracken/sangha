@@ -1,11 +1,10 @@
-# Probe 10 (port plan §4 step 9): which of CLAUDE.md's f64 traps the 6.7.18 compiler flags, and what the unflagged
+# Probe 10 (port plan §4 step 9): which of CLAUDE.md's f64 traps the pinned compiler flags, and what the unflagged
 # ones do at run time. rasayan 2.0.1's scripts/probes/p12_f64_hygiene.cyr (ushma's M0 probe 12), unchanged but for
-# this header and its P10_ names: the same toolchain pin, so the same answers are expected, and this re-checks them
-# here. Each `t*` fn holds one trap; building this file lists the diagnostics, and running it prints what the traps
-# compute. The warning-free `cyrius test` gate catches the flagged ones, so only the unflagged ones need a CLAUDE.md
-# rule of their own. This is the one probe that must NOT build warning-free: scripts/probes/run.sh requires exactly
-# its 8 diagnostics (traps 1, 2, 3, 4, 5, 6 and both diagnosed halves of 9), and that the exponent-literal trap
-# (-D P10_EXPONENT) is a compile error.
+# its comments and its P10_ names. Each `t*` fn holds one trap; building this file lists the diagnostics, and running
+# it prints what the traps compute. The warning-free `cyrius test` gate catches the flagged ones, so only the unflagged
+# ones need a CLAUDE.md rule of their own. This is the one probe that must NOT build warning-free:
+# scripts/probes/run.sh requires exactly its 9 diagnostics (traps 1 to 7 and both diagnosed halves of 9), and that the
+# exponent-literal trap (-D P10_EXPONENT) is a compile error. At cyrius 6.7.18 there were 8: trap 7 went unflagged.
 #
 #   cyrius build scripts/probes/p10_f64_hygiene.cyr build/probes/p10 2>&1 | grep -v '^note' && ./build/probes/p10
 #   cyrius build -D P10_EXPONENT scripts/probes/p10_f64_hygiene.cyr build/probes/p10e    # trap 10: a compile error
@@ -53,7 +52,8 @@ fn t6_mixed_cmp(x: f64): i64 {
     return 0;
 }
 
-# Trap 7: `if (x)` on an f64 tests the raw bits: true for -0.0, which compares equal to 0.0.
+# Trap 7: `if (x)` on an f64 tests the raw bits: true for -0.0, which compares equal to 0.0 (diagnosed since the pin
+# moved to cyrius 6.7.24).
 fn t7_truthy(x: f64): i64 {
     if (x) { return 1; }
     return 0;
@@ -122,7 +122,8 @@ fn t11_builtin_order(a: f64, b: f64, which): i64 {
 }
 
 #ifdef P10_EXPONENT
-# Trap 10: exponent notation in a literal is a compile error (`expected ';', got identifier 'e'`).
+# Trap 10: exponent notation in a literal is a compile error, `exponent notation is not supported in literals` (until
+# cyrius 6.7.20, `expected ';', got identifier 'e'`).
 fn t10_exponent(): f64 {
     var r: f64 = 1e-14;
     return r;

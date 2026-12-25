@@ -99,7 +99,7 @@ fn _sng_ct_r_pair(text, end, k0, k1, a, b): i64 {
     var doc[_SNG_JSON_DOC_SIZE];
     var slots[16];
     var e = _sng_json_open(&doc, text, end);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots), a); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), b); }
     _sng_json_close(&doc);

@@ -47,8 +47,8 @@ python3 -I -B scripts/oracle/gen.py --check .        # golden rows and generated
 python3 -I -B scripts/oracle/validate.py .           # every golden row against a second, independent model
 python3 -I -B scripts/oracle/exact.py . --check      # the accuracy report (every float row vs its exact answer)
 python3 -I -B scripts/oracle/mpfr.py                 # the MPFR binding's self-checks
-python3 -I -B scripts/oracle/crmath_tables.py        # the vendored primitives' tables against MPFR
-python3 -I -B scripts/oracle/cr_verify.py --quick    # the vendored primitives against MPFR, on three targets
+python3 -I -B scripts/oracle/crmath_tables.py        # the tables of ganita's correctly rounded primitives against MPFR
+python3 -I -B scripts/oracle/cr_verify.py --quick    # those primitives against MPFR, on three targets
 bash scripts/probes/run.sh                           # the M0 probes on x86_64, aarch64 (qemu) and PE (wine)
 ```
 
@@ -141,9 +141,9 @@ on three targets (x86_64 ELF, PE, aarch64), with logs in `build/gates/`.
   networks for every seed.
 - **Neighbour order is observable** (P8). An adjacency list keeps insertion order; never sort or dedup it in place.
 - **Rust NaN semantics are load-bearing.** `clamp01` depends on `f64::max(NaN, 0.0) = 0.0`. Use the port's
-  `_sng_min` / `_sng_max` / `_sng_clamp`, never the stdlib `f64_min` / `f64_max`, which differ on NaN and ±0.
-- **Accuracy over glibc parity.** Transcendentals are correctly rounded (`_sng_cr_*`, ADR-006) and give the same bits
-  on every target. Never pick a primitive because it matches glibc's bits.
+  `_sng_min` / `_sng_max` / `_sng_clamp`, never the stdlib `f64_min` / `f64_max`, which differ on ±0.
+- **Accuracy over glibc parity.** Transcendentals are correctly rounded (ganita's `ganita_f64_*_cr`, ADR-006) and give the
+  same bits on every target. Never pick a primitive because it matches glibc's bits.
 - **Stdlib-first.** Use the Cyrius stdlib wherever it is non-aborting. Where it falls short, ship a stand-in with an
   `UPSTREAM(Ln)` note and file the gap upstream with the numbers (port plan §8).
 - **Never skip benchmarks.** Numbers don't lie. Speed is measured, not gated. The dev box is shared: compare with
@@ -185,10 +185,6 @@ on three targets (x86_64 ELF, PE, aarch64), with logs in `build/gates/`.
 - **`>>` is logical and `>>>` arithmetic** in Cyrius — the reverse of C and Java.
 - **Results through out-pointers.** Constructors fill the caller's `out: *T` and return a code. `Vec` results go into
   a caller buffer with the count, or a freelist handle with `_drop` (ADR-005 rows 3–4).
-- **Toolchain workarounds** (open issues at the pin; port plan §2 item 13).
-  - Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles).
-  - Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
-  - Where `#must_use` warns falsely on `f()?;`, write the propagation out.
 - **Constants and tables are generated, never typed by hand.** They come from `rust-old/`'s source text; `gen.py`
   writes them and `validate.py` checks every value.
 - **Names** (ADR-004, P6): `sng_*` functions, `SNG_*` constants, enum members and error codes, `Sng<Type>` structs,

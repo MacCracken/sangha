@@ -55,15 +55,8 @@ skip() { echo "=== SKIP: $*"; }
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/mpfr.py
 PAT='current|STALE|not what|Error|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
 PAT='modules|disagree|FAILED|no model|correction|Error|Traceback|collective_data' run python3 -I -B scripts/oracle/validate.py .
-# src/fmtf.cyr is impetus's printer at its pinned hash, renamed (and, with ../rasayan, rasayan's copy renamed).
-if [ -f ../rasayan/src/fmtf.cyr ]; then
-    PAT='current|stale|DIFFERS|identical|SKIP|pinned' run python3 -I -B scripts/vendor_fmtf.py --check-rasayan
-else
-    PAT='current|stale|SKIP|pinned' run python3 -I -B scripts/vendor_fmtf.py --check
-fi
-# src/crmath*.cyr are pramana 2.0.2's correctly rounded primitives at its tag, renamed (SKIP without ../pramana); every
-# vendored table recomputed from MPFR; every primitive against MPFR on ~690,000 arguments, on three targets (ADR-006).
-PAT='current|stale|SKIP|refus|no ' run python3 -I -B scripts/vendor_crmath.py --check
+# The primitives are ganita's, as the pin carries them: every table they read recomputed from MPFR, and every primitive
+# against MPFR on ~690,000 arguments, on three targets (ADR-006).
 PAT='DIFFERS|crmath_tables|Error|Traceback' run python3 -I -B scripts/oracle/crmath_tables.py
 PAT='MISMATCH|DIFFER|cr_verify:|special values|args:' TAILN=8 \
     run python3 -I -B scripts/oracle/cr_verify.py --quick --targets elf,aarch64,pe
@@ -100,7 +93,7 @@ for t in '' --bounds --win --aarch64; do
     log="$OUT/test${t:-_elf}.log"
     echo "=== cyrius test $t"
     s=$(now)
-    # WINEDEBUG=-all: wine's own diagnostics (an `err:virtual` line when a test asks the allocator for 2^40 bytes, which
+    # WINEDEBUG=-all: wine's own diagnostics (an `err:virtual` line when a test asks the allocator for 2^48 bytes, which
     # it must refuse) are the emulator's, not the tests'; cr_verify.py runs wine the same way.
     WINEDEBUG=-all cyrius test $t > "$log" 2>&1
     rc=$?

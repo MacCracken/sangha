@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench.md -->
 
+> **Closed in cyrius 6.7.20; seen fixed in sangha 2.0.3 (2026-12-24, cyrius 6.7.24).** Run again on a small Rust crate
+> that had each of the files named here, `cyrius port` kept `CLAUDE.md`, the roadmap, `state.md`, `docs/adr/README.md`
+> and `docs/adr/template.md` as they were, and wrote `version = "${file:VERSION}"` and `bench` in `[test] stdlib`.
+> `--dry-run` names every file it would move, `target/` with a hint to run `cargo clean` first. The scaffold then
+> builds, and `cyrius audit` passes. sangha itself needed nothing: its port was a single event.
+
 ## Seen again: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha's port hit items 1–3 and 5, found by rehearsing on a `git archive` copy before the real run (sangha's port

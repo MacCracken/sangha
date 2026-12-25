@@ -13,9 +13,9 @@
 # median of three, an insertion sort below 16 elements, and a heapsort once the depth passes 2·log₂ n, so the worst
 # case is O(n log n) and the stack O(log n). Nothing is allocated, so nothing can fail but a bad argument.
 #
-# UPSTREAM(L3): cyrius: addendum to 2026-11-11-no-stable-sort (drafted in docs/development/issues/). `vec_sort_by`
-#   sorts a vec, not a slice, and `vec_select_nth` aborts on a bad k; convert to a stdlib slice sort and select with a
-#   key once there are some, and re-run the sort rows and the modules that sort (inequality, collective, network).
+# Since cyrius 6.7.21 the stdlib sorts a slice by total order too (`f64_sort_stable`, a merge sort). This one stays: it
+# needs no scratch where that takes n words, it is faster from 80 elements up (ADR-008's 2.0.3 amendment has the
+# numbers), it can sort a window, and the stdlib's selection takes a vec, not a slice.
 
 # Below this many elements a range is insertion-sorted.
 const _SNG_SORT_SMALL = 16;

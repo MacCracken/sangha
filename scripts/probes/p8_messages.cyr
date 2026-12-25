@@ -1,5 +1,5 @@
 # Probe 8 (port plan §4 step 9, P13, ADR-005 row 1): the error record and 1.1.0's message text, with Rust's Display
-# of an f64 from the vendored fmtf (src/fmtf.cyr), against scripts/probes/p8_messages.py.
+# of an f64 from bayan (`bayan_f64_to_display`), against scripts/probes/p8_messages.py.
 #
 #   cyrius build scripts/probes/p8_messages.cyr build/probes/p8_messages && ./build/probes/p8_messages
 #
@@ -12,8 +12,6 @@
 # allocated or formatted on the error path; `p8_render` writes the text on request. A call without `err` costs nothing
 # extra and records nothing, and the record is the caller's, so threads never share one.
 # Lines starting "= " are compared with the reference (scripts/probes/compare.py); the done line marks a complete run.
-
-include "src/fmtf.cyr"
 
 struct SngError {
     kind;
@@ -39,6 +37,13 @@ fn p8_nl() {
 # Print a built string.
 fn p8_str(s: Str) {
     print(str_data(s), str_len(s));
+    return 0;
+}
+
+# Appends an f64's Display, from its bits.
+fn p8_f64(sb, w) {
+    var fb[336];
+    str_builder_add(sb, str_new(&fb, bayan_f64_to_display(w, &fb)));
     return 0;
 }
 
@@ -68,8 +73,6 @@ var _p8_prefix: i64[4];
 fn p8_render(err: *SngError, sb) {
     str_builder_add_cstr(sb, _p8_prefix[err.kind]);
     var form = err.form;
-    var x: f64 = 0.0;
-    store64(&x, err.value);
     if (form == 0 || form == 1) {
         str_builder_add_cstr(sb, err.name);
         if (form == 1) {
@@ -85,11 +88,11 @@ fn p8_render(err: *SngError, sb) {
             str_builder_add_cstr(sb, err.req);
         }
         str_builder_add_cstr(sb, ", got ");
-        _sng_fmt_f64_display(sb, x);
+        p8_f64(sb, err.value);
     } elif (form == 2) {
         str_builder_add_cstr(sb, err.name);
         str_builder_add_cstr(sb, " is not finite (overflow), got ");
-        _sng_fmt_f64_display(sb, x);
+        p8_f64(sb, err.value);
     } elif (form == 3) {
         str_builder_add_cstr(sb, "cannot allocate ");
         str_builder_add_int(sb, err.index);
@@ -146,10 +149,8 @@ fn p8_display_rows() {
                 w = (w << 4) | p8_hex_digit(load8(buf + line + 10 + k));
                 k = k + 1;
             }
-            var x: f64 = 0.0;
-            store64(&x, w);
             var tb = str_builder_new();
-            _sng_fmt_f64_display(tb, x);
+            p8_f64(tb, w);
             p8_s("= display ");
             print(buf + line + 10, 16);
             p8_s(" ");

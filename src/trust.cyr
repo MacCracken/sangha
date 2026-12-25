@@ -104,7 +104,7 @@ fn sng_trust_relation_from_json(text, n, out: *SngTrustRelation, err: *SngError 
     var b[8];
     var lv[8];
     var e = _sng_json_open(&doc, text, end);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 3, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 3, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &a); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots + 8), &b); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 16), &lv); }
@@ -313,7 +313,7 @@ fn sng_trust_network_from_json(text, n, out: *SngTrustNetwork, err: *SngError = 
     var slots[16];
     var ac[8];
     var e = _sng_json_open_sized(&doc, text, end, _SNG_ADJ_JSON_ARENA);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &ac); }
     if (e == SNG_ERR_NONE) { e = _sng_adj_from_json(load64(&slots + 8), _sng_trust_adj(out)); }
     _sng_json_close(&doc);
@@ -378,7 +378,7 @@ fn sng_reputation_score_from_json(text, n, out: *SngReputationScore, err: *SngEr
     var a[8];
     var sc[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 2, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 2, &slots); }
     if (e == SNG_ERR_NONE) { e = _sng_json_usize(load64(&slots), &a); }
     if (e == SNG_ERR_NONE) { e = _sng_json_f64(load64(&slots + 8), &sc); }
     _sng_json_close(&doc);

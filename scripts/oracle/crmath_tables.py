@@ -1,22 +1,23 @@
-"""Check src/crmath_data.cyr, the vendored tables of the correctly rounded primitives, against MPFR (ADR-006).
+"""Check the tables of ganita's correctly rounded primitives, as the pinned toolchain carries them, against MPFR
+(ADR-006).
 
     python3 -I -B scripts/oracle/crmath_tables.py                 # recompute every table and compare, bit for bit
     python3 -I -B scripts/oracle/crmath_tables.py --data FILE     # check another copy (the self-test: a tampered one)
 
-src/crmath_data.cyr is copied from pramana by scripts/vendor_crmath.py (kimiya's tables, generated there from MPFR).
-This script recomputes each of its 32 items here, independently of that copy, with the generator rasayan 2.0.1 keeps
-as scripts/oracle/mathx_tables.py (ushma's, kimiya's originally): the same algorithms and the same assertions, for
-the same subset (exp, expm1, ln and pow; log1p reads only ln's tables). Every value comes from MPFR at 400 bits
-(scripts/oracle/mpfr.py's library) or from exact rationals (Python's Fraction), split into doubles, each the nearest
-double to what the previous ones leave. It then checks:
+lib/ganita.cyr is `cyrius deps`'s copy of the pinned toolchain's ganita, whose correctly rounded tier (kimiya's and
+pramana's, `_gcr_*`) sangha's exp, expm1, ln, log1p and pow call. This script recomputes each of the 32 items those
+five read here, independently of that copy, with the generator rasayan 2.0.1 keeps as scripts/oracle/mathx_tables.py
+(ushma's, kimiya's originally): the same algorithms and the same assertions, for the same subset (log1p reads only
+ln's tables). Every value comes from MPFR at 400 bits (scripts/oracle/mpfr.py's library) or from exact rationals
+(Python's Fraction), split into doubles, each the nearest double to what the previous ones leave. It then checks:
 
-1. every item of src/crmath_data.cyr equals its recomputed value, bit for bit, and has the recomputed length. Since
-   2.0.2 each table is a `const` string literal (its little-endian 64-bit words, every byte a `\\xHH` escape) and
-   each scalar a `var`; both are read;
-2. the items are exactly the `_SNG_KM_CR_*` names src/crmath.cyr reads in code: none missing, none unread, none
-   that this script cannot recompute.
+1. every item equals its recomputed value, bit for bit, and has the recomputed length: a table is a
+   `var NAME: i64[n] = { … };` of 64-bit words, a scalar a `const`;
+2. the items are exactly the `_GCR_CR_*` names that the five functions read in code, with every function they call:
+   none missing, and none that this script cannot recompute. (ganita's other functions read others, which no sangha
+   value depends on.)
 
-While recomputing, the generator asserts the properties the error analysis in src/crmath.cyr relies on, so a table
+While recomputing, the generator asserts the properties the error analysis in lib/ganita.cyr relies on, so a table
 that would break a proof fails here even if its copy matched:
 - exp: A_j has at most 26 significant bits and A_j + B_j + C_j is 2^(j/512) to 2^-128 relative; L1 has at most 33
   bits (K·L1 is exact for |K| < 2^20).
@@ -349,7 +350,7 @@ def limits():
 
 # ── the check ────────────────────────────────────────────────────────────────────────────────────
 
-PREFIX = "_SNG_KM_CR_"
+PREFIX = "_GCR_CR_"
 EXP_K_ORDER = ["INVLN2N", "L1", "L2", "L3", "L4", "P3", "P4", "P5"]
 EXPM1_ORDER = ["Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9"]
 LN_K_ORDER = ["LN2H", "LN2M", "LN2L", "C3", "C4", "C5", "C6", "C7", "C8"]
@@ -376,65 +377,62 @@ def expected():
     return out
 
 
-def vendored(text):
-    """{name without the prefix: [bit patterns]} for every item of the data file, and the names in file order: each
-    scalar a `var` (`0x…`), each table (2.0.2, pramana 2.0.2's copy of kimiya 2.0.2's form) a `const` string literal
-    on one line, `const NAME = "\\xHH…";   #skip-lint`, every byte an uppercase escape, little-endian 64-bit words."""
+def pinned(text):
+    """{name without the prefix: [bit patterns]} for every item of ganita's, and the names in file order: each scalar a
+    `const` (`0x…`), each table a `var` of words."""
     out, order = {}, []
-    found = []
-    for m in re.finditer(r"^var " + PREFIX + r"(\w+)(?:: i64\[(\d+)\])? = (\{.*?\};|0x[0-9A-Fa-f]+;)", text,
+    for m in re.finditer(r"^(?:var|const) " + PREFIX + r"(\w+)(?:: i64\[(\d+)\])? = (\{.*?\};|0x[0-9A-Fa-f]+;)", text,
                          re.M | re.S):
         words = [int(w, 16) for w in re.findall(r"0x[0-9A-Fa-f]+", m.group(3))]
         if m.group(2) is not None and int(m.group(2)) != len(words):
             words.append(None)   # a declared length the initialiser doesn't fill: never equal to the recomputed list
-        found.append((m.start(), m.group(1), words))
-    for m in re.finditer(r"^const " + PREFIX + r'(\w+) = "((?:\\x[0-9A-F]{2})*)";   #skip-lint$', text, re.M):
-        data = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-F]{2})", m.group(2)))
-        words = [int.from_bytes(data[k:k + 8], "little") for k in range(0, len(data) - 7, 8)]
-        if len(data) % 8:
-            words.append(None)   # a partial word: never equal to the recomputed list
-        found.append((m.start(), m.group(1), words))
-    for _, name, words in sorted(found):
-        out[name] = words
-        order.append(name)
-    declared = re.findall(r"^(?:var|const) (\w+)", text, re.M)
-    stray = [d for d in declared if not d.startswith(PREFIX)]
-    return out, order, stray
+        out[m.group(1)] = words
+        order.append(m.group(1))
+    return out, order
 
 
-def reads(root):
-    """The `_SNG_KM_CR_*` names src/crmath.cyr reads in code (comments stripped), without the prefix."""
-    code = "\n".join(line.split("#", 1)[0] for line in (root / "src/crmath.cyr").read_text().split("\n"))
-    return {n[len(PREFIX):] for n in re.findall(r"\b" + PREFIX + r"\w+", code)}
+ENTRIES = ["exp", "expm1", "ln", "log1p", "pow"]
+
+
+def reads(text):
+    """The `_GCR_CR_*` names that ganita's five functions read in code (comments stripped), without the prefix: from
+    `ganita_f64_<f>_cr` through every function called on the way."""
+    code = "\n".join(line.split("#", 1)[0] for line in text.split("\n"))
+    body = {m.group(1): m.group(2) for m in re.finditer(r"^fn (\w+)\((.*?)^\}", code, re.M | re.S)}
+    todo = [f"ganita_f64_{f}_cr" for f in ENTRIES]
+    seen, used = set(), set()
+    while todo:
+        fn = todo.pop()
+        if fn in seen or fn not in body:
+            continue
+        seen.add(fn)
+        used |= {n[len(PREFIX):] for n in re.findall(r"\b" + PREFIX + r"\w+", body[fn])}
+        todo += re.findall(r"\b(_gcr_\w+)\(", body[fn])
+    missing = [f for f in ENTRIES if f"ganita_f64_{f}_cr" not in body]
+    return used, missing
 
 
 def main():
     root = Path(__file__).resolve().parents[2]
     argv = sys.argv[1:]
-    data = root / "src/crmath_data.cyr"
+    data = root / "lib/ganita.cyr"
     if "--data" in argv:
         data = Path(argv[argv.index("--data") + 1]).resolve()
     want = expected()
-    got, order, stray = vendored(data.read_text(encoding="utf-8"))
-    used = reads(root)
-    fails = []
-    if stray:
-        fails.append(f"items without the {PREFIX} prefix: {stray}")
+    text = data.read_text(encoding="utf-8")
+    got, order = pinned(text)
+    used, missing = reads(text)
+    fails = [f"no ganita_f64_{f}_cr in the file" for f in missing]
     if len(order) != len(set(order)):
         fails.append("an item is declared twice")
-    unparsed = sorted(set(re.findall(r"^(?:var|const) " + PREFIX + r"(\w+)", data.read_text(encoding="utf-8"),
-                                     re.M)) - set(got))
-    if unparsed:
-        fails.append(f"items not in a form this script reads: {unparsed}")
-    for name in sorted(set(got) | set(want) | used):
+    for name in sorted(set(want) | used):
         g, w = got.get(name), want.get(name)
         if name not in used:
-            fails.append(f"{PREFIX}{name} is in the data file but src/crmath.cyr never reads it")
+            fails.append(f"{PREFIX}{name} is recomputed here but none of the five functions reads it")
         if w is None:
             fails.append(f"{PREFIX}{name} has no recomputation here")
         elif g is None:
-            if name in used:
-                fails.append(f"{PREFIX}{name} is read by src/crmath.cyr but missing from the data file")
+            fails.append(f"{PREFIX}{name} is missing, or not in a form this script reads")
         elif len(g) != len(w):
             fails.append(f"{PREFIX}{name}: {len(g)} words, recomputed {len(w)}")
         else:
@@ -445,14 +443,14 @@ def main():
                 fails.append(f"{PREFIX}{name}: {len(bad)} words differ in all")
     for f in fails:
         print(f"DIFFERS  {f}")
-    words = sum(len(v) for v in got.values())
     rel = data.relative_to(root) if data.is_relative_to(root) else data
     if fails:
         print(f"crmath_tables: {rel}: {len(fails)} problem(s) (MPFR {mpfr_ref.VERSION})")
         sys.exit(1)
-    tables = sum(1 for v in got.values() if len(v) > 1)
-    print(f"crmath_tables: {rel}: all {len(got)} items ({tables} tables, {len(got) - tables} scalars; {words:,} "
-          f"words) equal their MPFR recomputation, exactly the ones src/crmath.cyr reads (MPFR {mpfr_ref.VERSION})")
+    words = sum(len(got[n]) for n in used)
+    tables = sum(1 for n in used if len(got[n]) > 1)
+    print(f"crmath_tables: {rel}: all {len(used)} items ({tables} tables, {len(used) - tables} scalars; {words:,} "
+          f"words) that {', '.join(ENTRIES)} read equal their MPFR recomputation (MPFR {mpfr_ref.VERSION})")
 
 
 if __name__ == "__main__":

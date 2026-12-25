@@ -5,8 +5,9 @@
 
 Each block is written to build/snippets/<doc>_<k>.cyr, built from the root (so `include "dist/sangha.cyr"` reads the
 bundle as a consumer's would), and run. Each must build with no warning of its own (the stdlib's `warning:lib/` lines
-aside, as the gates' build step allows) and exit 0. Exits 1 on any failure, so a guide whose code drifts from the
-library fails the gates.
+aside, as the gates' build step allows) and exit 0. Every ```toml block that declares [deps.sangha] must pin this
+version's tag, `VERSION`: readers copy the block, and an old tag gives them an old release. Exits 1 on any failure, so
+a guide whose code or tag drifts from the library fails the gates.
 """
 import re
 import subprocess
@@ -17,8 +18,18 @@ root = Path(sys.argv[1]).resolve()
 out = root / "build/snippets"
 out.mkdir(parents=True, exist_ok=True)
 docs = [root / "README.md"] + sorted((root / "docs/guides").glob("*.md"))
-count = bad = 0
+version = (root / "VERSION").read_text().strip()
+count = tags = bad = 0
 for doc in docs:
+    for block in re.findall(r"```toml\n(.*?)```", doc.read_text(), re.S):
+        dep = re.search(r"^\[deps\.sangha\]\n((?:(?!\[).*\n)*)", block, re.M)
+        if dep is None:
+            continue
+        tags += 1
+        found = re.findall(r'^tag = "(.*)"$', dep.group(1), re.M)
+        if found != [version]:
+            bad += 1
+            print(f"FAIL  {doc.relative_to(root)}: [deps.sangha] pins {found or 'no tag'}, and VERSION is {version}")
     for k, block in enumerate(re.findall(r"```cyrius\n(.*?)```", doc.read_text(), re.S)):
         count += 1
         stem = f"{doc.stem.replace('-', '_').replace('.', '_')}_{k}"
@@ -43,5 +54,9 @@ for doc in docs:
         if ran.returncode != 0:
             bad += 1
             print(f"FAIL  {where}: exit {ran.returncode}")
-print(f"doc snippets: {count} built and run from README.md and docs/guides; {bad} problem(s)")
+if tags == 0:
+    bad += 1
+    print("FAIL  no [deps.sangha] block found in README.md or docs/guides")
+print(f"doc snippets: {count} built and run from README.md and docs/guides, {tags} dependency tag(s) read; "
+      f"{bad} problem(s)")
 sys.exit(1 if bad else 0)

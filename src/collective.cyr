@@ -72,7 +72,7 @@ fn sng_ranked_ballot_new(out: *SngRankedBallot, ranking, len, err: *SngError = 0
     if (len == 0) { return SNG_ERR_NONE; }
     var p = _sng_alloc(_sng_sz_mul(len, 8));
     if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-    _sng_copy_words(p, ranking, len);
+    memcpy(p, ranking, len * 8);
     out.ranking = p;
     out.len = len;
     return SNG_ERR_NONE;
@@ -168,7 +168,7 @@ fn sng_ranked_ballot_from_json(text, n, out: *SngRankedBallot, err: *SngError = 
     store64(&names, "ranking");
     var slots[8];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct(_sng_json_root(&doc), &names, 1, &slots); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct(&doc, &names, 1, &slots); }
     var p = 0;
     var len = 0;
     if (e == SNG_ERR_NONE) { e, p, len = _sng_json_usize_vec(load64(&slots)); }
@@ -195,7 +195,7 @@ fn sng_vote_result_new(out: *SngVoteResult, winner, scores, count, err: *SngErro
     if (count > 0) {
         var p = _sng_alloc(_sng_sz_mul(count, 8));
         if (p == 0) { return _sng_fail_plain(err, SNG_ERR_OUT_OF_MEMORY); }
-        _sng_copy_words(p, scores, count);
+        memcpy(p, scores, count * 8);
         out.scores = p;
         out.count = count;
     }
@@ -290,7 +290,7 @@ fn sng_vote_result_from_json(text, n, out: *SngVoteResult, err: *SngError = 0): 
     store64(&names + 8, "scores");
     var slots[16];
     var e = _sng_json_open(&doc, text, n);
-    if (e == SNG_ERR_NONE) { e = _sng_json_struct_opt(_sng_json_root(&doc), &names, 2, &slots, 1); }
+    if (e == SNG_ERR_NONE) { e = _sng_json_struct_opt(&doc, &names, 2, &slots, 1); }
     var winner = SNG_NO_WINNER;
     if (e == SNG_ERR_NONE) {
         var wv = load64(&slots);
@@ -562,7 +562,7 @@ fn sng_borda_count(ballots, n, candidate_count, out: *SngVoteResult, err: *SngEr
         store64(scores + k * 8, load64(&zero));
         k = k + 1;
     }
-    var nf: f64 = _sng_usize_f64(candidate_count);
+    var nf: f64 = f64_from_u64(candidate_count);
     var top: f64 = nf - 1.0;
     var b = 0;
     while (b < n) {

@@ -136,8 +136,8 @@ fn sng_network_degree(net: *SngSocialNetwork, node, err: *SngError = 0): Result 
 #must_use
 fn sng_network_average_degree(net: *SngSocialNetwork): f64 {
     if (net == 0 || net.node_count == 0) { return 0.0; }
-    var t: f64 = _sng_usize_f64(_sng_adj_entries(_sng_net_adj(net)));
-    var n: f64 = _sng_usize_f64(net.node_count);
+    var t: f64 = f64_from_u64(_sng_adj_entries(_sng_net_adj(net)));
+    var n: f64 = f64_from_u64(net.node_count);
     var r: f64 = t / n;
     return r;
 }
@@ -199,8 +199,8 @@ fn sng_density(net: *SngSocialNetwork): f64 {
     if (net == 0) { return 0.0; }
     var n = net.node_count;
     if (n >= 0 && n < 2) { return 0.0; }
-    var e: f64 = _sng_usize_f64(sng_network_edge_count(net));
-    var nf: f64 = _sng_usize_f64(n);
+    var e: f64 = f64_from_u64(sng_network_edge_count(net));
+    var nf: f64 = f64_from_u64(n);
     var num: f64 = 2.0 * e;
     var n1: f64 = nf - 1.0;
     var den: f64 = nf * n1;
@@ -276,16 +276,17 @@ fn sng_network_to_json(net: *SngSocialNetwork, sb, err: *SngError = 0): i64 {
     return SNG_ERR_NONE;
 }
 
-# serde's derive of 1.1.0's `Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }` from the node v into out (map
-# or sequence form; each entry a 2-tuple; each weight any JSON number in f64's range, so always finite). On failure
-# out holds what was read so far, for the caller to drop. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or SNG_ERR_OUT_OF_MEMORY.
+# serde's derive of 1.1.0's `Raw { node_count: usize, edges: Vec<Vec<(usize, f64)>> }` from the open document doc into
+# out (map or sequence form; each entry a 2-tuple; each weight any JSON number in f64's range, so always finite). On
+# failure out holds what was read so far, for the caller to drop. SNG_ERR_NONE, SNG_ERR_DESERIALIZE or
+# SNG_ERR_OUT_OF_MEMORY.
 #must_use
-fn _sng_net_read(v, out: *SngSocialNetwork): i64 {
+fn _sng_net_read(doc, out: *SngSocialNetwork): i64 {
     var names[16];
     store64(&names, "node_count");
     store64(&names + 8, "edges");
     var slots[16];
-    var e = _sng_json_struct(v, &names, 2, &slots);
+    var e = _sng_json_struct(doc, &names, 2, &slots);
     if (e != SNG_ERR_NONE) { return e; }
     var nc = 0;
     e = _sng_json_usize(load64(&slots), &nc);
@@ -317,7 +318,7 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
     if (end < 0) { return _sng_fail_plain(err, SNG_ERR_DESERIALIZE); }
     var doc[_SNG_JSON_DOC_SIZE];
     var e = _sng_json_open_sized(&doc, text, end, _SNG_ADJ_JSON_ARENA);
-    if (e == SNG_ERR_NONE) { e = _sng_net_read(_sng_json_root(&doc), out); }
+    if (e == SNG_ERR_NONE) { e = _sng_net_read(&doc, out); }
     _sng_json_close(&doc);
     if (e != SNG_ERR_NONE) {
         sng_network_drop(out);
@@ -342,13 +343,16 @@ fn sng_network_from_json(text, n, out: *SngSocialNetwork, err: *SngError = 0): i
 # network.
 
 # `SocialNetwork::try_new(n)`: n empty lists, or 1.1.0's ComputationError `cannot allocate {n} elements` when the
-# table can't be had (`try_filled_vec`: a capacity overflow or a refused allocation), n printed as a usize.
+# table can't be had (`try_filled_vec`: a capacity overflow or a refused allocation), n printed as a usize. Each list
+# has room for `first` entries, in the table's own block if that can be had (`_sng_adj_new_with`).
 #must_use
-fn _sng_net_try_new(out: *SngSocialNetwork, n, err: *SngError = 0): i64 {
+fn _sng_net_try_new(out: *SngSocialNetwork, n, first, err: *SngError = 0): i64 {
     out.node_count = 0;
     out.edges.n = 0;
     out.edges.table = 0;
-    if (n < 0 || _sng_adj_new(_sng_net_adj(out), n) != SNG_ERR_NONE) { return _sng_allocation_failed(n, err); }
+    if (n < 0 || _sng_adj_new_with(_sng_net_adj(out), n, first) != SNG_ERR_NONE) {
+        return _sng_allocation_failed(n, err);
+    }
     out.node_count = n;
     return SNG_ERR_NONE;
 }
@@ -377,12 +381,13 @@ fn sng_watts_strogatz_with_seed(out: *SngSocialNetwork, n, k, beta: f64, seed, e
         var c = _sng_validate_unit(beta, "beta", err);
         if (c != SNG_ERR_NONE) { return c; }
     }
-    var e = _sng_net_try_new(out, n, err);
+    var e = _sng_net_try_new(out, n, k, err);
     if (e != SNG_ERR_NONE) { return e; }
     var adj = _sng_net_adj(out);
     var half = k >> 1;
-    # Each lattice list ends with k entries: one block each, where growing from empty took three (M3b's review: the
-    # benchmark's network 497 → 355 µs). A capacity is never observable.
+    # Each lattice list ends with k entries, so each starts with room for k: in the table's own block, or, for a network
+    # too large for that, in one of its own, where growing from empty took three (M3b's review: the benchmark's
+    # network 497 → 355 µs). A capacity is never observable.
     var i = 0;
     while (i < n) {
         e = _sng_adj_reserve(adj, i, k);
@@ -461,7 +466,7 @@ fn sng_barabasi_albert_with_seed(out: *SngSocialNetwork, n, m, seed, err: *SngEr
     if (n >= 0 && n < 2) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "need at least 2 nodes"); }
     if (m == 0) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "m must be >= 1"); }
     if (_sng_uge(m, n) == 1) { return _sng_fail_text(err, SNG_ERR_INVALID_NETWORK, "m must be less than n"); }
-    var e = _sng_net_try_new(out, n, err);
+    var e = _sng_net_try_new(out, n, _SNG_ADJ_FIRST, err);
     if (e != SNG_ERR_NONE) { return e; }
     var adj = _sng_net_adj(out);
     var rng: SngLcg;
@@ -812,7 +817,7 @@ fn sng_average_clustering_coefficient(net: *SngSocialNetwork, err: *SngError = 0
         i = i + 1;
     }
     if (most > 0) { _sng_scratch_give(p, slot); }
-    var nf: f64 = _sng_usize_f64(n);
+    var nf: f64 = f64_from_u64(n);
     var mean: f64 = sum / nf;
     return Ok(load64(&mean));
 }
@@ -1255,8 +1260,8 @@ fn sng_betweenness_centrality(net: *SngSocialNetwork, node, err: *SngError = 0):
         s = s + 1;
     }
     _sng_scratch_give(p, slot);
-    var n1: f64 = _sng_usize_f64(n - 1);
-    var n2: f64 = _sng_usize_f64(n - 2);
+    var n1: f64 = f64_from_u64(n - 1);
+    var n2: f64 = f64_from_u64(n - 2);
     var norm: f64 = n1 * n2;
     var bc: f64 = centrality / norm;
     if (bc - bc != 0.0) { return Err(_sng_finite_result(bc, "betweenness centrality", err)); }

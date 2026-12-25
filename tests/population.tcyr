@@ -6,11 +6,8 @@
 # own assertions, with its tolerances.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/population.cyr"
@@ -323,9 +320,13 @@ fn test_sir_state_json_forms() {
     assert_eq(sng_sir_state_from_json(dup, strlen(dup), &st), SNG_ERR_DESERIALIZE, "a field named twice");
     var nul = "{\"s\":null,\"i\":2,\"r\":3}";
     assert_eq(sng_sir_state_from_json(nul, strlen(nul), &st), SNG_ERR_DESERIALIZE, "null for an f64");
-    var deep = "{\"s\":1,\"i\":2,\"r\":3,\"x\":1,\"x\":2}";
-    var why = "a repeated unknown key: Rust reads it, sangha refuses (ADR-005 row 14)";
-    assert_eq(sng_sir_state_from_json(deep, strlen(deep), &st), SNG_ERR_DESERIALIZE, why);
+    var twice = "{\"s\":1,\"i\":2,\"r\":3,\"x\":1,\"x\":2}";
+    assert_eq(sng_sir_state_from_json(twice, strlen(twice), &st), SNG_ERR_NONE, "a repeated unknown key is skipped");
+    assert(st.s == 1.0 && st.i == 2.0 && st.r == 3.0, "and the fields read");
+    var lone = "{\"s\":4,\"i\":5,\"r\":6,\"x\":\"\\ud800\"}";
+    var why = "a lone surrogate in an unknown member: Rust skips it, sangha refuses (ADR-005 row 14)";
+    assert_eq(sng_sir_state_from_json(lone, strlen(lone), &st), SNG_ERR_DESERIALIZE, why);
+    assert(st.s == 1.0, "and leaves the state untouched");
     var sb = str_builder_new();
     var nan: f64 = tp_f(0x7FF8000000000000);
     sng_sir_state_new(&st, nan, 0.5, -0.0);

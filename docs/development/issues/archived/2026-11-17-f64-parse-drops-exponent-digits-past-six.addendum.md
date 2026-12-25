@@ -1,5 +1,9 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-17-f64-parse-drops-exponent-digits-past-six.md -->
 
+> **Closed in cyrius 6.7.20; the stand-in went in sangha 2.0.3 (2026-12-24, cyrius 6.7.24).** The parser takes an
+> exponent of any length. `_sng_json_big_exp` is gone from `src/json.cyr`, and `tests/json.tcyr` still reads the 1 MB
+> token below as 1e299 bit for bit and refuses it with the exponent raised by 100.
+
 ## Also needed: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha's JSON readers (`sangha/src/json.cyr`, M1 part 3b) take untrusted documents, so they reach this too. Through

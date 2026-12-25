@@ -311,3 +311,53 @@ can't be detected (SECURITY.md).
   wrapped negative when rounded, passed the fit test and moved the cursor back by 2⁶³. No reader asks for one, since
   bayan's sizes are bounded by the text, but `tests/pool.tcyr` checks all eight.
 - The JSON arena's last claim is its limit (ADR-007's 2.0.1 amendment).
+
+## Amendment, 2026-12-24 (2.0.3): what cyrius 6.7.24 changed, and what stays sangha's
+
+Everything this ADR worked around in the stdlib is fixed in cyrius 6.7.24, except checked arithmetic that reports an
+overflow (ledger row L5). Each stand-in was compared with its replacement again. The numbers here are minima on one
+core of a loaded machine, old and new alternating.
+
+**The first-block slab, measured again and taken.** M3's review declined it because every block past 4 KB was a fresh
+mapping, and said to measure it again once the freelist kept large blocks. cyrius 6.7.22 keeps a freed block of up to
+256 KB, so `fl_alloc(24000)` with its `fl_free` takes 71 ns where it took 9.4 µs. Now one block wins:
+
+| Build and drop | A block a list | One block (table + first blocks) |
+|---|---|---|
+| Watts-Strogatz(1000, 10, 0.1) | 348–378 µs | 295–333 µs |
+| Watts-Strogatz(1000, 10, 0) | 195–209 µs | 115–133 µs |
+| Watts-Strogatz(100, 4, 0.1) | 17.5–19.8 µs | 12.3–12.6 µs |
+| Barabási-Albert(100, 3) | 25.8–29.8 µs | 22.1–24.5 µs |
+| Barabási-Albert(1000, 3) | 267–292 µs | 207–230 µs |
+
+(Four rounds each; best of 300 runs a round.) At 10,000 nodes the one block, 1.8 MB, is past what the freelist keeps,
+and a build took 5.5 to 8.8 ms against 4.8 to 5.2 ms. So only a block of up to 256 KB is shared
+(`_SNG_ADJ_ONE_BLOCK_MAX`), and a larger network's lists take a block each, as before.
+
+The ownership rules that change with it:
+- A table's block starts with one word, the end of the block when first blocks lie in it and 0 when none do. `table`
+  points past that word.
+- A list's block is freed only by `_sng_adj_free_list`, which leaves one that lies in the table's block alone. A list
+  that outgrows such a block moves to one of its own, and the room it leaves goes back with the table.
+- Only the generators ask for it, since they know what each list will hold: k entries for a lattice, 4 (`Vec`'s first
+  capacity) for Barabási-Albert. `sng_network_new`, the readers and the clones give each list its own block.
+
+The two generators' failures are the same codes and messages, at fewer allocations: each one is refused in turn in
+`tests/network.tcyr`, and the lists' move out of the shared block in `tests/adjacency.tcyr`.
+
+**The sort stays** (ledger row L3). `lib/sort.cyr` now has `f64_sort_stable(ptr, n, tmp)`, the total order on a slice.
+On n = 8, 80, 800, 8,000 and 80,000 incomes it took 36–52 ns, 580–625 ns, 7.3–8.4 µs, 91–100 µs and 2.15–2.24 ms;
+sangha's introsort took 40 ns, 345–470 ns, 6.0 µs, 75–82 µs and 1.74–1.96 ms, and it needs no scratch, where the
+stdlib's needs n words. Equal keys are equal bits here, so stability changes nothing.
+
+**The lists stay** (ledger row L4). `vec` through a freeing Allocator now frees what it outgrows, and `vec_push_a`
+answers −1 instead of ending the process. sangha's lists do two things a `vec` doesn't: an entry is two words, and
+`add_edge` reserves in two lists before it writes to either. The pool and the counted freelist are the design above,
+not a stand-in; the fault injection in every module's tests runs on the counter.
+
+**`memcpy` and `memmove` replace** `_sng_copy_words` and `_sng_move_words` (ledger row L12): 8,000 B copy in 2.1 µs,
+against 22 µs with 6.7.18's `memcpy`.
+
+Also changed in the tests: this machine's kernel now grants a 2⁴⁰-byte mapping (`vm.overcommit_memory` is 1), which M0's
+did not, so probe 3 and the pool's tests ask for 2⁴⁸ bytes, past every target's address space, and the adjacency's for a
+table of 2⁴⁴ nodes, which is more.

@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md -->
 
+> **Closed in cyrius 6.7.21; the stand-in went in sangha 2.0.3 (2026-12-24, cyrius 6.7.24).** A builder remembers its
+> Allocator and gives back the buffer it outgrows, and `str_builder_add_json_str_a` and `str_builder_add_a` answer −1
+> for a refused grow. sangha's writers use them, and grow a caller's builder through the Allocator it was made with;
+> until 2.0.3 they grew it through the default one. A document still reserves its whole length first, so that a builder
+> gets all of it or nothing.
+
 ## Also needed: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha's JSON writers (`sangha/src/json.cyr`, M1 part 3a) hit both halves of this issue, as pramana's did:

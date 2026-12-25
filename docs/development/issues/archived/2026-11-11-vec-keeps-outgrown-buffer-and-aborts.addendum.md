@@ -1,5 +1,11 @@
 <!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md -->
 
+> **Closed in cyrius 6.7.21 (bayan 1.11.5); no longer an upstream row since sangha 2.0.3 (2026-12-24, cyrius 6.7.24).**
+> A `vec` through a freeing Allocator frees what it outgrows, `vec_push_a` answers −1 for a refused grow and past
+> `VEC_CAP_MAX`, and `vec_free_a` releases one. So the document-size guard in front of bayan is gone: an array or an
+> object past `VEC_CAP_MAX` is out of memory where bayan meets it (`tests/json.tcyr`). The adjacency's lists and the
+> counted freelist with its scratch pool stay as sangha's own design, for the reasons in ADR-008's 2.0.3 amendment.
+
 ## Also needed: sangha (2026-12-02, cyrius 6.7.18)
 
 sangha keeps `vec` out of its library for the same reasons. Its adjacency (`Vec<Vec<(usize, f64)>>` in Rust) is

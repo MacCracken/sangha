@@ -2,11 +2,8 @@
 # the port's own: the stage names and values, the JSON forms and refusals, a negative group size.
 
 include "src/constants.cyr"
-include "src/fmtf.cyr"
 include "src/error.cyr"
 include "src/pool.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/math.cyr"
 include "src/json.cyr"
 include "src/group_data.cyr"

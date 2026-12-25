@@ -8,7 +8,8 @@
 # failure:
 # - the checked size helpers at the overflow edges (n^2 for Condorcet at n = 3037000499 and 3037000500, 2 * m * n
 #   for the Barabasi-Albert stubs, 2^20 * 8 for a 20-player game);
-# - the freelist refusing impossible requests with 0 (no abort): 2^40, 2^62 and 2^63 - 1 bytes, and a size <= 0;
+# - the freelist refusing impossible requests with 0 (no abort): 2^48, 2^62 and 2^63 - 1 bytes, and a size <= 0
+#   (2^40, asked for until 2.0.3, is granted by a Linux set to overcommit; 2^48 is past every target's address space);
 # - fault injection: the counted wrapper refuses its k-th allocation, for every k across a 50-node build; each refusal
 #   must surface as a refused build with every block it took freed;
 # - all-or-nothing add_edge: with the second reservation refused, both nodes' lists are exactly as before.
@@ -271,7 +272,7 @@ fn main() {
     p3_check("size sum past 2^63 - 1", p3_add(9223372036854775807, 1), 0 - 1);
     p3_check("a_new(2^61) refused by the size check", a_new(2305843009213693952), 0);
     # The freelist refuses impossible requests with 0.
-    p3_check("fl_alloc(2^40) refused", fl_alloc(1099511627776), 0);
+    p3_check("fl_alloc(2^48) refused", fl_alloc(281474976710656), 0);
     p3_check("fl_alloc(2^62) refused", fl_alloc(4611686018427387904), 0);
     p3_check("fl_alloc(2^63 - 1) refused", fl_alloc(9223372036854775807), 0);
     p3_check("fl_alloc(0) refused", fl_alloc(0), 0);

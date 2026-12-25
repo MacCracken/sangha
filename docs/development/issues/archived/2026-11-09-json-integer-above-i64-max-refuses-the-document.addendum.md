@@ -1,5 +1,10 @@
 <!-- Draft addendum: appended to bayan/docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md -->
 
+> **Closed in bayan 1.11.2; the stand-in went in sangha 2.0.3 (2026-12-24, cyrius 6.7.24, whose bayan is 1.11.7).**
+> bayan reads `-0` as −0.0, an integer from 2⁶³ to 2⁶⁴ − 1 as itself (`JTAG_UINT`), any other integer past an i64 as
+> the nearest f64, and refuses a raw control byte in a string. The pre-pass `_sng_json_lift` is gone from
+> `src/json.cyr`. All 44 number texts of probe 7 read right with no pre-pass, and every JSON row of the corpus holds.
+
 ## Also needed: sangha (2026-12-02, bayan as vendored by cyrius 6.7.18)
 
 sangha's probe 7 (`sangha/docs/development/port-parity.md`) reads 44 number texts with bayan, against the correctly
